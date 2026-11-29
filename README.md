@@ -1,18 +1,18 @@
 # NewPress prebuilt releases
 
-NewPress 1.0.0-beta.3
+NewPress 1.0.0-beta.4
 
-- 系统更新页统一核心、插件和主题的定时检查，并显示扩展更新概览；目录过期、单源故障、安装互斥和中断恢复有完整回归覆盖。
-- 改进公开搜索的正文缓存、批量匹配与并发处理，以及导航、内容片段影响查询和首页账号状态加载性能。
-- 导航校验值覆盖完整内容，避免备份恢复后旧版本号重复导致过期写入；修复列表刷新后的焦点恢复。
-- 增加评论邮箱策略，保持账号邮箱权威；加强代理来源、登录跳转和注册重复提交处理，并修复商店反馈与推荐流程。
+- 升级前自动创建文件或 PostgreSQL 备份，并在隔离环境验证恢复；更新页新增历史占用、备份与版本保留规则及清理操作。
+- 统一前后台操作反馈，改进弹窗关闭、长内容滚动、焦点恢复及窄屏交互。
+- 加强商店商品和服务的输入校验，修复管理、购买流程中的反馈与状态处理。
+- 汇总已发布修复、自动备份分支及当前工作目录改动；没有新增数据库迁移。
 
-提供 Linux amd64、Linux arm64 和 Windows amd64 预编译程序与运行包。Linux 一键安装直接下载部署包；Docker 使用发布端构建的镜像，无需在服务器编译。
+提供 Linux amd64、Linux arm64 和 Windows amd64 核心更新及运行包，Linux 同时提供部署包和 Docker 镜像分片。
 
-beta.2 站点可在托管模式下通过后台签名更新升级，操作前确认可恢复的备份；PostgreSQL 站点仍需有效恢复回执。本次没有新增数据库迁移。核心更新保留已安装主题和插件，各自通过独立版本目录更新。
+托管协议升级至 3。首次启用自动备份须更新托管程序或 Docker 镜像；新版镜像内置 PostgreSQL 客户端，原生 PostgreSQL 部署需兼容工具和 CREATEDB 权限。旧版托管程序继续遵守原有备份回执要求。升级保留现有业务数据和已安装主题、插件，远程对象存储及部署密钥需单独备份。
 
-下载文件用 DOWNLOAD_SHA256SUMS 核对，后台更新继续使用内置 Ed25519 公钥验证清单与核心包。
+所有下载使用 DOWNLOAD_SHA256SUMS 校验，核心清单和更新包继续使用既有 Ed25519 密钥签名。
 
-Source commit: `34782afc702b2b068088f4cb8cc44371b05b4bee`
+Source commit: `15f8c8ec523dc18d9015e3842c1bc1d9cb550814`
 
-Source development uses the main branch. The releases channel tag points to this artifact commit. Read updates/beta.json for signed core metadata and packages/1.0.0-beta.3/ for core archives. GitHub Release assets contain the full runtime, installer bundles, and Docker image parts. Historical packages remain available.
+Source development uses the main branch. The releases channel tag points to this artifact commit. Read updates/beta.json for signed core metadata and packages/1.0.0-beta.4/ for core archives. GitHub Release assets contain the full runtime, installer bundles, and Docker image parts. Historical packages remain available.
