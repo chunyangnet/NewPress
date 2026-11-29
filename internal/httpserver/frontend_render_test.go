@@ -96,11 +96,12 @@ func TestFrontendPageResourceAndLandmarkContract(t *testing.T) {
 				login := test.path == "/admin/login/"
 				for resource, want := range map[string]bool{
 					"chunnel-admin-base.css": true, "chunnel-admin-login.css": login,
-					"chunnel-admin-login.js": login, "chunnel-admin.css": false, "chunnel-admin.js": !login,
+					"chunnel-admin-login.js": login, "chunnel-admin.css": false, "chunnel-admin.js": !login && test.path != "/admin/content/new/",
 					"chunnel-admin-shared.css": !login, "chunnel-admin-workflows.css": !login,
 					"chunnel-admin-controls.css": true, "chunnel-admin-skin.css": !login,
 					"chunnel-admin-login-skin.css": login,
-					"chunnel-admin-editor.js":      test.path == "/admin/content/new/",
+					"newpress-editor-page.js":      test.path == "/admin/content/new/",
+					"chunnel-admin-editor.js":      false,
 					"chunnel-admin-menu.js":        test.path == "/admin/navigation/",
 				} {
 					if strings.Contains(body, resource) != want {
@@ -112,7 +113,7 @@ func TestFrontendPageResourceAndLandmarkContract(t *testing.T) {
 				"chunnel-admin-workspace.css":        strings.HasPrefix(test.path, "/admin/") && test.path != "/admin/appearance/",
 				"chunnel-admin-layout-workspace.css": test.path == "/admin/appearance/",
 				"chunnel-reader.css":                 test.reader || test.page, "chunnel-reader.js": test.reader,
-				"chunnel-emoji-editor.js": test.emoji, "chunnel-emoji.js": test.emoji,
+				"chunnel-emoji-editor.js": test.emoji && test.path != "/admin/content/new/", "chunnel-emoji.js": test.emoji && test.path != "/admin/content/new/",
 				"chunnel-glass.css": test.glass, "chunnel-interactions.css": test.interactions,
 				"chunnel-foundation.css": test.path != "/" && !strings.HasPrefix(test.path, "/admin/"),
 				"chunnel-explore.css":    test.path == "/explore/",
@@ -176,6 +177,7 @@ func TestHomepageResourceBudget(t *testing.T) {
 			} {
 				total := 0
 				consentTotal := 0
+				feedbackTotal := 0
 				resources := group.pattern.FindAllStringSubmatch(body, -1)
 				if group.native {
 					resources = group.pattern.FindAllStringSubmatch(response.Body.String(), -1)
@@ -207,6 +209,8 @@ func TestHomepageResourceBudget(t *testing.T) {
 					}
 					if strings.Contains(path, "/css/cookie-consent.css?") || strings.Contains(path, "/js/cookie-consent.js?") {
 						consentTotal += size
+					} else if strings.Contains(path, "/js/newpress-feedback-loader.js") {
+						feedbackTotal += size
 					} else {
 						total += size
 					}
@@ -214,6 +218,9 @@ func TestHomepageResourceBudget(t *testing.T) {
 				t.Logf("%s %s: shell = %d B (< %d B), consent = %d B (< 2048 B), total = %d B", style, group.name, total, group.limit, consentTotal, total+consentTotal)
 				if total >= group.limit {
 					t.Errorf("%s exceeds homepage budget: %d >= %d", group.name, total, group.limit)
+				}
+				if group.name == "JS" && (feedbackTotal == 0 || feedbackTotal >= 1536) {
+					t.Errorf("feedback bridge must fit its 1.5 KiB allowance: %d", feedbackTotal)
 				}
 				if consentTotal == 0 || consentTotal >= 2*1024 {
 					t.Errorf("%s consent resources missing or exceed their 2 KiB budget: %d", group.name, consentTotal)

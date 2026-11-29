@@ -1,6 +1,8 @@
 import {required,field,pageRequests,failure} from './collection-runtime';
 import {record,circleReceipt,circleLatest,circleUpload} from './collection-data';
 import type {CircleCommand,CircleFile} from './collection-data';
+import {composeSnapshot,composeSaved} from './community-draft';
+import {formFeedback} from './form-feedback';
 (() => {
   'use strict';
   const page=document.querySelector<HTMLElement>('[data-circle-page]');if(!page)return;
@@ -18,7 +20,13 @@ import type {CircleCommand,CircleFile} from './collection-data';
   });
   const endpoint=(slug: string)=>'/api/v1/community/circles/'+encodeURIComponent(slug);
   const parse=async(value:unknown)=>record(value);
-  const notify=(message: string,node: HTMLElement)=>{status.hidden=false;status.textContent=message;const local=node.closest('form')?.querySelector('[data-form-status]');if(local)local.textContent=message;};
+  const notify=(message: string,node: HTMLElement,error=false)=>{
+    const local=node.closest('form')?.querySelector<HTMLElement>('[data-form-status]');
+    formFeedback(status,message,error);status.hidden=!!local;
+    // A second page-top banner shifts the form and can move a retry button
+    // between pointerdown and pointerup while WebKit applies scroll anchoring.
+    if(local){local.hidden=false;formFeedback(local,message,error);}
+  };
   const inputFor=(node: HTMLElement)=>{
     const form=node instanceof HTMLFormElement?node:null;
     const action=form?.dataset.circleCommand||node.dataset.circleAction||'';
@@ -35,6 +43,7 @@ import type {CircleCommand,CircleFile} from './collection-data';
     if(busy||requests.lost||node.matches(':disabled'))return;
     if(node.dataset.confirm&&!window.confirm(node.dataset.confirm))return;
     const {slug,cmd}=inputFor(node);
+    const draft=node instanceof HTMLFormElement?composeSnapshot(node):undefined;
     if(cmd.action==='settings'&&cmd.visibility==='public'&&!window.confirm('公开阅读会让所有人看到圈内话题和回复，确认保存这些设置？'))return;
     const signature=JSON.stringify({slug,cmd});let attempt=attempts.get(node);
     if(!attempt||attempt.signature!==signature){attempt={signature,key:crypto.randomUUID()};attempts.set(node,attempt);}cmd.key=attempt.key;
@@ -42,7 +51,7 @@ import type {CircleCommand,CircleFile} from './collection-data';
     try{
       const response=await requests.request(endpoint(slug),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':root.dataset.csrf || ''},body:JSON.stringify(cmd)});
       const result=circleReceipt(response,slug,cmd);
-      attempts.delete(node);node.dispatchEvent(new Event('community:saved'));notify('已保存，正在打开最新内容…',node);
+      attempts.delete(node);if(node instanceof HTMLFormElement&&draft)composeSaved(node,owner,draft);notify('已保存，正在打开最新内容…',node);
       const workspace=root.hasAttribute('data-circle-workspace');
       let target=(workspace?'/admin/circles/':'/community/')+encodeURIComponent(slug)+'/';
       if(result.topic_id){target+='topics/'+result.topic_id;if(result.reply_id)target+='?page='+Math.max(1,Number(result.reply_page)||1)+'#reply-'+result.reply_id;}
@@ -51,9 +60,9 @@ import type {CircleCommand,CircleFile} from './collection-data';
       else if(!workspace&&cmd.action!=='create'&&cmd.action!=='delete_topic')target=location.pathname+location.search+(['member','remove_member','transfer'].includes(cmd.action)?'#circle-members':'');
       if(target.split('#')[0]===location.pathname+location.search){history.replaceState(null,'',target);location.reload();}else location.assign(target);
     }catch(problem){const error=failure(problem);if(requests.lost)return;
-      notify(error.name==='TimeoutError'?'响应超时。输入已保留，原样重试会识别同一请求。':error.message,node);
+      notify(error.name==='TimeoutError'?'响应超时。输入已保留，原样重试会识别同一请求。':error.message,node,true);
       if(error.status===409&&cmd.action!=='create'){
-        try{const latest=circleLatest(await requests.request(endpoint(slug)),slug,owner);pending={node,version:latest.circle.version,csrf:latest.csrf};required(conflict,'[data-circle-latest]').textContent=`${latest.circle.name} · 版本 ${latest.circle.version}\n${latest.circle.visibility_label} · ${latest.circle.join_label} · 你的身份：${latest.circle.role_label}\n介绍：${latest.circle.description||'未填写'}\n规则：${latest.circle.rules||'未填写'}\n当前输入仍在表单中。确认以上状态后，可使用新版本重试。`;conflict.hidden=false;conflict.scrollIntoView({block:'center',behavior:'smooth'});}catch{if(!requests.lost)notify('最新状态暂时无法读取，输入已保留，请稍后重试。',node);}
+        try{const latest=circleLatest(await requests.request(endpoint(slug)),slug,owner);pending={node,version:latest.circle.version,csrf:latest.csrf};required(conflict,'[data-circle-latest]').textContent=`${latest.circle.name} · 版本 ${latest.circle.version}\n${latest.circle.visibility_label} · ${latest.circle.join_label} · 你的身份：${latest.circle.role_label}\n介绍：${latest.circle.description||'未填写'}\n规则：${latest.circle.rules||'未填写'}\n当前输入仍在表单中。确认以上状态后，可使用新版本重试。`;conflict.hidden=false;conflict.scrollIntoView({block:'center',behavior:'smooth'});}catch{if(!requests.lost)notify('最新状态暂时无法读取，输入已保留，请稍后重试。',node,true);}
       }
     }finally{busy=false;root.removeAttribute('aria-busy');if(!requests.lost)controls.forEach(({control,disabled})=>control.disabled=disabled);}
   };
@@ -142,8 +151,8 @@ import type {CircleCommand,CircleFile} from './collection-data';
   }
   async function uploadAttachment(form: HTMLFormElement,input: HTMLInputElement,retrying=false){
     const file=input.files?.[0];if(!file||busy||requests.lost)return;
-    if(selectedAttachments(form).length>=8){notify('每条内容最多关联 8 个附件。',form);return;}
-    if(file.size>10*1024*1024){notify('文件上限为 10 MiB。',form);return;}
+    if(selectedAttachments(form).length>=8){notify('每条内容最多关联 8 个附件。',form,true);return;}
+    if(file.size>10*1024*1024){notify('文件上限为 10 MiB。',form,true);return;}
     const signature=[file.name,file.size,file.lastModified].join(':');
     let attempt=attempts.get(input);
     if(retrying||!attempt||attempt.file!==file){attempt={signature,key:crypto.randomUUID(),version:root.dataset.version,file};attempts.set(input,attempt);}
@@ -153,13 +162,13 @@ import type {CircleCommand,CircleFile} from './collection-data';
       const result=circleUpload(await requests.request(endpoint(root.dataset.slug || '')+'/attachments',{method:'POST',headers:{'X-CSRF-Token':root.dataset.csrf || ''},body},30000),root.dataset.slug || '',Number(attempt.version));
       root.dataset.version=String(result.version);appendAttachment(form,result.attachment);attempts.delete(input);input.value='';notify('附件已上传，发布内容后会随正文展示。',form);
     }catch(problem){const error=failure(problem);if(requests.lost)return;
-      notify(error.name==='TimeoutError'?'上传响应超时，请点击上传重试，已选择的文件仍保留。':error.message,form);
+      notify(error.name==='TimeoutError'?'上传响应超时，请点击上传重试，已选择的文件仍保留。':error.message,form,true);
       if(error.status===409){try{
         const latest=circleLatest(await requests.request(endpoint(root.dataset.slug || '')),root.dataset.slug || '',owner);
         pending={version:latest.circle.version,csrf:latest.csrf,retry:()=>uploadAttachment(form,input,true)};
         required(conflict,'[data-circle-latest]').textContent=`${latest.circle.name} · 版本 ${latest.circle.version}\n${latest.circle.visibility_label} · ${latest.circle.join_label} · ${latest.circle.role_label}\n当前输入与所选文件已保留。核对后使用新版本上传。`;
         conflict.hidden=false;conflict.scrollIntoView({block:'center',behavior:'smooth'});
-      }catch{if(!requests.lost)notify('最新状态暂时无法读取，请稍后重试。',form);}}
+      }catch{if(!requests.lost)notify('最新状态暂时无法读取，请稍后重试。',form,true);}}
     }finally{unfreeze();}
   }
   for(const form of root.querySelectorAll<HTMLFormElement>('[data-circle-command="topic"],[data-circle-command="reply"],[data-circle-command="edit_topic"],[data-circle-command="edit_reply"]')){
@@ -175,7 +184,7 @@ import type {CircleCommand,CircleFile} from './collection-data';
     const preview=document.createElement('div');preview.className='circle-rich-body circle-preview';preview.setAttribute('role','region');preview.setAttribute('aria-label','正文预览');preview.hidden=true;
     previewButton.addEventListener('click',async()=>{
       if(busy||requests.lost)return;const body={body:field(form,'body').value,format:format.value,attachments:selectedAttachments(form)};const unfreeze=freezeEditor();
-      try{const result=await parse(await requests.request(endpoint(root.dataset.slug || '')+'/preview',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':root.dataset.csrf || ''},body:JSON.stringify(body)}));if(typeof result.html!=='string')throw new Error('预览暂时不可用');preview.innerHTML=result.html;preview.hidden=false;}catch(problem){const error=failure(problem);if(requests.lost)return;notify(error.message,form);}finally{unfreeze();}
+      try{const result=await parse(await requests.request(endpoint(root.dataset.slug || '')+'/preview',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':root.dataset.csrf || ''},body:JSON.stringify(body)}));if(typeof result.html!=='string')throw new Error('预览暂时不可用');preview.innerHTML=result.html;preview.hidden=false;}catch(problem){const error=failure(problem);if(requests.lost)return;notify(error.message,form,true);}finally{unfreeze();}
     });
     toolbar.append(formatLabel,uploadLabel,uploadButton,previewButton);required(form,'[name=body]').closest('label')!.before(toolbar);
     let attachments=form.querySelector<HTMLElement>('[data-editor-attachments]');if(!attachments){attachments=document.createElement('div');attachments.dataset.editorAttachments='';attachments.className='circle-editor-attachments';toolbar.after(attachments);}

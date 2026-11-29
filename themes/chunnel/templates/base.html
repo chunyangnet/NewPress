@@ -4,6 +4,7 @@
 <html lang="{{.Site.Locale}}" data-input-style="fluent" data-choice-controls data-site-timezone="{{.Site.Timezone}}" data-style="{{if eq (index .ThemeValues "visual_style") "liquid-glass"}}liquid-glass{{else}}classic{{end}}">
 <head>
   <meta charset="utf-8">
+  <script src="/core-assets/js/newpress-dialogs.js" defer></script>
   {{$hasBadges := false}}{{range .Posts}}{{if .ArticleBadge.Kind}}{{$hasBadges = true}}{{end}}{{end}}{{range .Featured}}{{if .ArticleBadge.Kind}}{{$hasBadges = true}}{{end}}{{end}}
   {{if or (ne .BodyClass "is-home") $hasBadges}}<link rel="stylesheet" href="{{asset "css/chunnel-article-badges.css"}}" data-article-badge-styles>{{end}}
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -18,7 +19,7 @@
   {{if .Site.Generator}}<meta name="generator" content="{{.Site.Generator}}">{{end}}
   {{if and .Canonical (not .IsPreview)}}<link rel="canonical" href="{{.Canonical}}">{{end}}
   <meta name="theme-color" content="{{index .ThemeValues "paper_color"}}">
-  {{if eq .BodyClass "is-home"}}<script src="{{if eq (index .ThemeValues "visual_style") "liquid-glass"}}{{asset "js/chunnel-home-glass.js"}}{{else}}{{asset "js/chunnel-home.js"}}{{end}}?v={{.Site.ThemeVersion}}&amp;ui=color-mode-20261118-2" data-home-entry></script>{{else}}<script src="{{asset "js/chunnel-color-mode.js"}}?v={{.Site.ThemeVersion}}&amp;ui=color-mode-20261118-2"></script>{{end}}
+  {{if eq .BodyClass "is-home"}}<script src="{{if eq (index .ThemeValues "visual_style") "liquid-glass"}}{{asset "js/chunnel-home-glass.js"}}{{else}}{{asset "js/chunnel-home.js"}}{{end}}?v={{.Site.ThemeVersion}}&amp;ui=color-mode-20261118-2" data-home-entry data-home-defer-session="{{index .ThemeValues "home_defer_session"}}"></script>{{else}}<script src="{{asset "js/chunnel-color-mode.js"}}?v={{.Site.ThemeVersion}}&amp;ui=color-mode-20261118-2"></script>{{end}}
   <link rel="icon" href="{{.Site.IconURL}}">
   <link rel="apple-touch-icon" sizes="180x180" href="{{asset "images/brand/apple-touch-icon.png"}}?v={{.Site.ThemeVersion}}">
   {{if and true (not .IsPreview)}}
@@ -102,11 +103,13 @@
   {{if ne .BodyClass "is-home"}}<link rel="stylesheet" href="{{asset "css/chunnel-selects.css"}}?v={{.Site.ThemeVersion}}">{{end}}
   <link rel="stylesheet" href="{{.ThemeCSSURL}}">
   <link rel="stylesheet" href="{{asset "css/chunnel-color-mode.css"}}?v={{.Site.ThemeVersion}}&amp;ui=color-mode-20261118-2">
-{{if or (eq .Kind "single") (eq .BodyClass "is-account") (eq .BodyClass "is-author") (eq .BodyClass "is-admin is-admin-recognition")}}<link rel="stylesheet" href="/core-assets/css/newpress-recognition.css"><script src="/core-assets/js/newpress-client.js" defer></script><script src="/core-assets/js/newpress-recognition.js" defer></script>{{end}}
+{{$hasRecognition := or (eq .Kind "single") (eq .BodyClass "is-account") (eq .BodyClass "is-author") (eq .BodyClass "is-admin is-admin-recognition")}}
+{{if $hasRecognition}}<link rel="stylesheet" href="/core-assets/css/newpress-recognition.css"><script src="/core-assets/js/newpress-client.js" defer></script><script src="/core-assets/js/newpress-recognition.js" defer></script>{{end}}
   {{if eq .BodyClass "is-questions"}}<link rel="stylesheet" href="/core-assets/css/newpress-questions.css"><script src="/core-assets/js/newpress-questions.js" defer></script>{{end}}
   {{if or (and (eq .BodyClass "is-questions") (not .Questions.New) (not .Questions.Question.ID)) (and (eq .BodyClass "is-circles") .Circles.Directory)}}<link rel="stylesheet" href="{{asset "css/chunnel-channels.css"}}?v={{.Site.ThemeVersion}}">{{end}}
   {{if eq .BodyClass "is-page is-announcements"}}<link rel="stylesheet" href="{{asset "css/chunnel-announcements.css"}}?v={{.Site.ThemeVersion}}">{{end}}
 {{template "child-head" .}}
+  <link rel="stylesheet" href="/core-assets/css/newpress-dialogs.css">
 </head>
 <body class="{{.BodyClass}} {{.ThemeClass}}{{if ne .BodyClass "is-home"}} portal-site{{end}}">
   {{template "icon-sprite" .}}
@@ -138,7 +141,7 @@
   <script src="{{asset "js/chunnel.js"}}?v={{.Site.ThemeVersion}}&amp;ui=resources-20261114-1" defer></script>
   <script src="{{asset "js/chunnel-emoji-editor.js"}}?v={{.Site.ThemeVersion}}" defer></script>
   <script src="{{asset "js/chunnel-emoji.js"}}?v={{.Site.ThemeVersion}}" defer></script>
-  <script src="/core-assets/js/newpress-client.js" defer></script>
+  {{if not $hasRecognition}}<script src="/core-assets/js/newpress-client.js" defer></script>{{end}}
   {{if eq .BodyClass "is-shop"}}<script src="/core-assets/js/newpress-shop-services.js" defer></script><script src="/core-assets/js/newpress-shop.js" defer></script>{{end}}
   <script src="{{asset "js/chunnel-interactions.js"}}?v={{.Site.ThemeVersion}}" defer></script>
   {{if eq .BodyClass "is-billing"}}<script src="{{asset "js/chunnel-currency-shared.js"}}?v={{.Site.ThemeVersion}}" defer></script><script src="{{asset "js/chunnel-billing.js"}}?v={{.Site.ThemeVersion}}" defer></script>{{end}}

@@ -193,6 +193,7 @@ func ParseForm(values url.Values) (Settings, map[string]string, error) {
 	settings.Writing.SlugMode = values.Get("slug_mode")
 	settings.Discussion = DiscussionSettings{
 		RequireLogin:             boolean("comments_require_login"),
+		AllowAccountWithoutEmail: boolean("comments_allow_account_without_email"),
 		PublicSubmissionsEnabled: boolean("public_comment_submissions"), RequireModeration: boolean("comments_require_moderation"),
 		AllowReplies: boolean("comments_allow_replies"), MaxLength: integer("comment_max_length"),
 		CommentsPerPage: integer("comments_per_page"), RateLimitPerTenMinutes: integer("comment_rate_limit"),
@@ -235,7 +236,8 @@ var formFields = map[string]struct{}{
 	"default_content_status": {}, "default_category": {}, "post_comments_enabled": {}, "page_comments_enabled": {},
 	"autosave_enabled": {}, "autosave_interval_seconds": {}, "autosave_retention_hours": {}, "preview_token_minutes": {}, "browser_recovery_enabled": {},
 	"public_comment_submissions": {}, "comments_require_login": {}, "comments_require_moderation": {}, "comments_allow_replies": {},
-	"comment_max_length": {}, "comments_per_page": {}, "comment_rate_limit": {}, "comment_auto_close_days": {},
+	"comments_allow_account_without_email": {},
+	"comment_max_length":                   {}, "comments_per_page": {}, "comment_rate_limit": {}, "comment_auto_close_days": {},
 	"comment_moderation_notice": {}, "comment_privacy_notice": {},
 	"home_posts": {}, "explore_posts": {}, "admin_page_size": {}, "revision_limit": {},
 	"public_posts_enabled": {}, "public_api_default_limit": {}, "public_api_include_body": {}, "admin_content_api_enabled": {},

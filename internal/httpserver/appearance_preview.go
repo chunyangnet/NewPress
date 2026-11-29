@@ -92,6 +92,7 @@ func (s *Server) appearancePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload := withSelectAssets(html.Bytes(), templateName)
+	payload = withFeedbackAssets(payload)
 	if strings.Contains(data.Post.ContentHTML, `data-np-config=`) {
 		payload = withArticleComponentAssets(payload)
 	} else if strings.Contains(data.Post.ContentHTML, `data-np-widget="post"`) {

@@ -8,7 +8,7 @@ const test = (name, fn) => nodeTest(variant + ': ' + name, fn);
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function fixture(raw = {}) {
   const nodes = new Map(), calls = [], events = {}, storage = {}, win = {};
-  const get = s => { if (!nodes.has(s)) nodes.set(s, { hidden: true, disabled: false, textContent: '', addEventListener(k, v) { this[k] = v; } }); return nodes.get(s); };
+  const get = s => { if (!nodes.has(s)) nodes.set(s, { dataset: {}, hidden: true, disabled: false, textContent: '', addEventListener(k, v) { this[k] = v; } }); return nodes.get(s); };
   const root = { dataset: { importAccount: '2' }, querySelector: get };
   let session = { id: 2, authenticated: true };
   win.addEventListener = (k, fn) => { storage[k] = fn; };

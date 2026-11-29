@@ -1,4 +1,5 @@
 import type { GuestRecords } from './account-types';
+import { formFeedback } from './form-feedback';
 import { errorMessage, parseImport } from './account-data';
 import { required } from './account-dom';
 
@@ -36,7 +37,7 @@ export function mountGuestImport(): void {
   function lock(value: boolean): void { busy = value; check.disabled = confirm.disabled = value; }
   async function perform(preview: boolean): Promise<void> {
     if (busy) return;
-    lock(true); const request = ++sequence;
+    lock(true); const request = ++sequence; result.dataset.tone = '';
     try {
       const session = await getSession(true);
       if (request !== sequence) return;
@@ -66,12 +67,12 @@ export function mountGuestImport(): void {
         await window.ChunnelEngagement?.refresh();
       }
     } catch (error) {
-      if (request === sequence && !(error instanceof Error && error.name === 'AbortError')) result.textContent = errorMessage(error, '导入未完成，请重试。');
+      if (request === sequence && !(error instanceof Error && error.name === 'AbortError')) formFeedback(result, errorMessage(error, '导入未完成，请重试。'), true);
     } finally { lock(false); }
   }
   check.addEventListener('click', () => { void perform(true); });
   confirm.addEventListener('click', () => { void perform(false); });
   document.addEventListener('chunnel:session', event => { if (!event.detail?.authenticated || event.detail.id !== accountID) { reset(); result.textContent = ''; } });
-  window.addEventListener('storage', event => { if (!event.key || event.key === 'chunnel.preferences') { reset(); result.textContent = '本机记录有变化，请重新检查。'; } });
+  window.addEventListener('storage', event => { if (!event.key || event.key === 'chunnel.preferences') { reset(); formFeedback(result, '本机记录有变化，请重新检查。'); } });
 }
 mountGuestImport();

@@ -134,6 +134,22 @@ func strconvValue(value any) string {
 func homeEditor(values map[string]any) []homeRegionEditor  { return layout.Resolve(values) }
 func homeRequested(values map[string]any, key string) bool { return layout.Requested(values, key) }
 
+// Resolve once per request: Requested otherwise rebuilds the complete layout
+// (including custom HTML JSON) for every module and every author candidate.
+func homeLayoutSnapshot(values map[string]any) ([]homeRegionEditor, map[string]bool) {
+	regions := homeEditor(values)
+	requested := make(map[string]bool)
+	for _, region := range regions {
+		if region.Key == "aside" && !homeEnabled(values, "sidebar_enabled") {
+			continue
+		}
+		for _, block := range region.Modules {
+			requested[block.Key] = block.Visibility != "hidden"
+		}
+	}
+	return regions, requested
+}
+
 func homeQueryLink(values url.Values, key, value string) string {
 	copy := maps.Clone(values)
 	copy.Del("page")
@@ -159,13 +175,26 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 	if hasLayout && values.Get("view") == "" {
 		values.Set("view", homeString(themeValues, "feed_columns", "list"))
 	}
-	result, err := s.repository.SearchPublished(request.Context(), query)
+	var regions []homeRegionEditor
+	var requested map[string]bool
+	if hasLayout {
+		regions, requested = homeLayoutSnapshot(themeValues)
+	}
+	needRecent := requested["recent"] || requested["authors"] || requested["hero"] || requested["spotlight"] || requested["categories"] || requested["focus_list"] || requested["image_grid"]
+	// The unfiltered first page and the recommendation pool have the same
+	// ordering. Read their shared prefix once, keeping pagination at its own size.
+	shareRecent := needRecent && query.Sort == "published" && query.Offset == 0 && query.Search == "" && query.Category == ""
+	feedQuery := query
+	if shareRecent {
+		feedQuery.Limit = max(query.Limit, 24)
+	}
+	result, err := s.repository.SearchPublished(request.Context(), feedQuery)
 	if err != nil {
 		return pageView{}, err
 	}
 	data := s.baseViewContext(request.Context(), "首页", settings.Identity.Description, discoveryURL("/", values, page))
 	data.BodyClass, data.ActiveNav, data.ThemeValues = "is-home", "home", themeValues
-	data.Posts, data.SearchQuery = result.Items, query.Search
+	data.Posts, data.SearchQuery = result.Items[:min(query.Limit, len(result.Items))], query.Search
 	data.Category, data.CategorySlug = query.Category, query.Category
 	data.Discovery = newDiscoveryView("/", values, query, page, result.Total)
 	if !hasLayout {
@@ -193,8 +222,9 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 	}
 
 	recent := content.PublishedPage{}
-	needRecent := homeRequested(themeValues, "recent") || homeRequested(themeValues, "authors") || homeRequested(themeValues, "hero") || homeRequested(themeValues, "spotlight") || homeRequested(themeValues, "categories") || homeRequested(themeValues, "focus_list") || homeRequested(themeValues, "image_grid")
-	if needRecent {
+	if shareRecent {
+		recent = content.PublishedPage{Items: slices.Clone(result.Items[:min(24, len(result.Items))]), Total: result.Total}
+	} else if needRecent {
 		recent, err = s.repository.SearchPublished(request.Context(), content.PublishedQuery{Sort: "published", Limit: 24})
 		if err != nil {
 			return pageView{}, err
@@ -217,14 +247,14 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 		}
 		data.Featured = selected.Items
 	}
-	h.SpotlightDesktop, h.SpotlightMobile = homeSpotlight(themeValues, data.Featured)
+	h.SpotlightDesktop, h.SpotlightMobile = homeSpotlightForLayout(themeValues, data.Featured, regions)
 	h.FocusPosts = data.Featured[:min(5, len(data.Featured))]
 	h.EntryCards = s.homeEntryCards(themeValues)
 	h.TopicURL = homeString(themeValues, "home_topic_url", "")
 	if !s.moduleURLAvailable(h.TopicURL) {
 		h.TopicURL = ""
 	}
-	if homeRequested(themeValues, "notice_list") {
+	if requested["notice_list"] {
 		state, readErr := s.announcements.Snapshot(request.Context())
 		if readErr != nil {
 			slog.Warn("homepage announcements unavailable", "error", readErr)
@@ -240,10 +270,10 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 			}
 		}
 	}
-	if homeRequested(themeValues, "reading_guide") {
+	if requested["reading_guide"] {
 		h.GuideLinks = s.homeGuideLinks(themeValues)
 	}
-	if homeRequested(themeValues, "updated") {
+	if requested["updated"] {
 		updated, queryErr := s.repository.SearchPublished(request.Context(), content.PublishedQuery{Sort: "updated", Limit: max(3, homeLimit(themeValues, "home_updated_count", 4, 5))})
 		if queryErr != nil {
 			slog.Warn("homepage updates unavailable", "error", queryErr)
@@ -252,7 +282,7 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 		}
 	}
 	categories := content.TermList{}
-	if homeRequested(themeValues, "categories") || homeRequested(themeValues, "feed") || homeRequested(themeValues, "stats") {
+	if requested["categories"] || requested["feed"] || requested["stats"] {
 		categories, err = s.repository.ListTerms(request.Context(), content.TermQuery{Taxonomy: content.TaxonomyCategory, Limit: 500})
 		if err != nil {
 			return pageView{}, err
@@ -286,7 +316,7 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 	}
 	h.TotalCategories = len(data.Categories)
 
-	if s.moduleEnabled("series") && (homeRequested(themeValues, "series") || homeRequested(themeValues, "stats")) {
+	if s.moduleEnabled("series") && (requested["series"] || requested["stats"]) {
 		limit := homeLimit(themeValues, "home_series_count", 4, 8)
 		for offset := 0; offset < content.MaxSeries; offset += 100 {
 			series, err := s.repository.ListSeries(request.Context(), content.SeriesQuery{PublicOnly: true, Limit: 100, Offset: offset})
@@ -300,12 +330,12 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 					h.Series = append(h.Series, item)
 				}
 			}
-			if len(h.Series) == limit || offset+len(series.Items) >= series.Total || len(series.Items) == 0 || !homeRequested(themeValues, "series") {
+			if len(h.Series) == limit || offset+len(series.Items) >= series.Total || len(series.Items) == 0 || !requested["series"] {
 				break
 			}
 		}
 	}
-	if homeRequested(themeValues, "tags") {
+	if requested["tags"] {
 		tags, err := s.repository.ListTerms(request.Context(), content.TermQuery{Taxonomy: content.TaxonomyTag, Limit: 100})
 		if err != nil {
 			slog.Warn("homepage tags unavailable", "error", err)
@@ -323,7 +353,7 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 		initial, _ := utf8.DecodeRuneInString(post.AuthorName)
 		h.Initials[post.AuthorName] = string(initial)
 		key := post.AuthorURL()
-		if !homeRequested(themeValues, "authors") || len(h.Authors) >= 4 || seenAuthors[key] {
+		if !requested["authors"] || len(h.Authors) >= 4 || seenAuthors[key] {
 			continue
 		}
 		seenAuthors[key] = true
@@ -337,7 +367,7 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 		}
 		h.Authors = append(h.Authors, author)
 	}
-	if s.moduleEnabled("community") && homeRequested(themeValues, "community") && s.config.CommunityEnabled && s.circles != nil {
+	if s.moduleEnabled("community") && requested["community"] && s.config.CommunityEnabled && s.circles != nil {
 		items, err := s.circles.List(request.Context())
 		if err != nil {
 			slog.Warn("homepage circles unavailable", "error", err)
@@ -349,7 +379,7 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 			}
 		}
 	}
-	if homeRequested(themeValues, "checkin") {
+	if requested["checkin"] {
 		chosen, coin, _ := s.resolveHomeCheckIn(request.Context())
 		h.CheckIn = chosen
 		if chosen.Source == "wallet" {
@@ -380,7 +410,7 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 		"community": len(h.Circles) > 0, "welcome": true, "checkin": h.CheckIn.Enabled,
 		"recent": len(h.Recent) > 0, "authors": len(h.Authors) > 0, "tags": len(h.Tags) > 0, "stats": true, "subscribe": data.Site.PublicAPIEnabled,
 	}
-	for _, region := range homeEditor(themeValues) {
+	for _, region := range regions {
 		if region.Key == "aside" && !homeEnabled(themeValues, "sidebar_enabled") {
 			continue
 		}

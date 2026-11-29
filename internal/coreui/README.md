@@ -7,6 +7,7 @@
 - defaults.json 和 assets/css/core-defaults.css：核心外观快照，与活动主题 schema 和设置无关。修改两者应保持一致。
 - assets/：本包资源。scripts/build_core_ui.mjs 读取本包源码、仓库级 frontend/ 的 TS 入口及声明的第三方构建输入，不读取安装主题；npm run build:frontend 汇总核心与 Chunnel 的构建，npm run check:frontend 检查产物。
 - assets/js/newpress-client.js：公开可选请求/会话客户端，由 frontend/shared/newpress-client.ts 及全局适配器生成，不依赖本包 DOM 或 Chunnel UI；保留 NewPressClient v1 和既有资源 URL。
+- assets/js/newpress-feedback-loader.js：全站提示入口，核心模板加载，安装主题由 httpserver/feedback_assets.go 补齐。交互或错误出现时加载 newpress-feedback.js 和配套 CSS。新表单使用 formFeedback(element, message, error) 更新局部说明，或以 data-tone="error" / data-error="true" 标记失败；统一提示固定在视口内，错误保持到关闭或解决，可定位原说明。已有 Chunnel/ChunnelAdmin.showToast 转发到同一入口。历史日志或无需全局提示的区域可标记 data-feedback-silent；提示控制器不拦截网络请求。
 - assets/js/chunnel-selects.js 与 chunnel-choice-menu.js：由 frontend/shared/selects.ts、choice-menu.ts 生成，与 Chunnel 共用单份 TS 源码；choice-types.ts 定义按需菜单协议。修改选择逻辑时不要重建旧 .source.js 副本，配套 CSS 仍按现有源码构建。
 - assets/js/chunnel-color-mode.js 与 chunnel-color-reveal.js：由 frontend/shared/color-mode.ts、color-reveal.ts 生成，配套类型位于 color-types.ts。前者保留样式前同步应用偏好，后者按用户交互加载；两端共用 TS 源码，保留全局 API、存储键和外观事件。
 - assets/js/chunnel-admin-workbench.js：由 frontend/core/admin-workbench.ts 按顺序组合时间工具、admin-ui.ts、admin-navigation.ts 和 admin-feature-status.ts。非登录后台只加载此入口；登录继续使用独立时间工具。业务生效状态读取后端投影，保存后重读，并随列表局部更新重新挂载；状态判断与页面覆盖见 `../httpserver/feature_status.go` 及同包 `feature_status_*.go`。data-choice-entry 保留在合包 script 上，延迟出现的 select 仍可加载增强器。

@@ -43,6 +43,14 @@ for (const name of names) {
     if (code && path.endsWith('/newpress-shop.js')) return route.fulfill({ contentType: 'text/javascript', body: code });
     if (path.startsWith('/fixture/')) return route.continue();
     if (method === 'GET' || method === 'HEAD') {
+      if (request.resourceType() === 'document' && mode === 'legacy-dialogs') {
+        const response = await route.fetch();
+        const html = (await response.text())
+          .replace(/<header class="shop-dialog-header">(<h2[^>]*>.*?<\/h2>)(<button.*?<\/button>)<\/header>/g, '$2$1')
+          .replace(/<div class="shop-dialog-body"[^>]*>([\s\S]*?)<\/div>\s*<\/dialog>/g, '$1</dialog>')
+          .replace(/<dialog (class="shop-market-coupons[^]*?)<\/dialog>/, '<section $1</section>');
+        return route.fulfill({ response, body: html });
+      }
       if (path === '/api/v1/shop/catalog' && catalogFail) return json(route, { error: { message: '目录暂时失败' } }, 503);
       if (path === '/api/v1/shop/catalog' && mode === 'bad-catalog') { const result = structuredClone(actualCatalog); result.catalog.products[0].price = '1e3'; return json(route, result); }
       if (path === '/api/v1/shop/catalog' && cutoff) { const result = structuredClone(actualCatalog); result.catalog.products.find(p => p.key === 'draw').raffle.draw_at = new Date(Date.now() - 60000).toISOString(); result.server_time = new Date().toISOString(); return json(route, result); }
@@ -57,7 +65,7 @@ for (const name of names) {
       const match = path.match(/^\/api\/v1\/shop\/orders\/(so_[a-f0-9]+)(\/review)?$/);
       if (match && orders.has(match[1])) {
         if (mode === 'order-read-fail') return json(route, { error: { message: '订单读取暂时失败' } }, 503);
-        if (match[2]) return json(route, { review: reviews.get(match[1]) || null, eligible: orders.get(match[1]).status === 'completed', note: '' });
+        if (match[2]) return json(route, { review: reviews.get(match[1]) || null, eligible: !reviews.has(match[1]) && orders.get(match[1]).status === 'completed', note: '' });
         return json(route, { order: orders.get(match[1]), payments: payments.get(match[1]) || [] });
       }
       return route.continue();
@@ -99,11 +107,12 @@ for (const name of names) {
         if (mode === 'unsafe-payment') payment.checkout.url = 'https://account:secret@payments.example.test/pay';
         payments.set(order.id, [{ ...payment, index: body.index }]);
         if (mode === 'refresh-fail') { catalogFail = true; sessionFail = true; }
+        if (mode === 'hold-payment') { held = () => json(route, { order, payment }); return; }
         return json(route, { order, payment });
       }
       if (operation === 'sync') return json(route, { order, sync_pending: false });
       if (operation === 'review') {
-        const review = F.ownReview({ ...body, order_id: order.id, user_id: owner, product: order.product, title: order.title }); reviews.set(order.id, review);
+        const { review } = await responseFor('review', { ...body, order_id: order.id, product: order.product, variant: order.variant }); reviews.set(order.id, review);
         if (mode === 'review-refresh-fail') catalogFail = true;
         return json(route, { review });
       }
@@ -127,17 +136,51 @@ for (const name of names) {
     mode = 'valid'; held = null; catalogFail = false; sessionFail = false; quote = null; cutoff = false;
     await page.evaluate(() => sessionStorage.clear());
   };
-  const quoteProduct = async product => {
+  const quoteProduct = async (product, periods) => {
     await ready(product);
     if (['physical', 'deposit', 'installment', 'bundle'].includes(product)) { await page.locator('[name=recipient]').fill('验收买家'); await page.locator('[name=phone]').fill('123456789'); await page.locator('[name=address]').fill('验收地址'); }
+    if (periods) await page.locator(`label:has([name=shop_periods_choice][value="${periods}"])`).click();
     await page.locator('[data-shop-buy]').click(); await page.locator('[data-shop-checkout]').waitFor({ state: 'visible' });
   };
   const submit = async () => { await page.locator('[data-shop-confirm] [name=accepted]').check(); await page.locator('[data-shop-confirm-button]').click(); };
   const counts = path => writes.filter(v => v.path === path).length;
+  const scrollDialog = async (dialogSelector, bodySelector, closeSelector, screenshot) => {
+    const dialog = page.locator(dialogSelector), body = dialog.locator(bodySelector), dismiss = dialog.locator(closeSelector);
+    await dismiss.waitFor();
+    const before = await dismiss.boundingBox(), pageScroll = await page.evaluate(() => scrollY);
+    assert.ok(before.width >= 44 && before.height >= 44, 'Close control must have a 44px touch target');
+    const content = await body.evaluate(el => { el.scrollTop = el.scrollHeight; return { height: el.clientHeight, scroll: el.scrollTop }; });
+    assert.ok(content.height > 60 && content.scroll > 40, 'Long dialog content must actually scroll');
+    await page.waitForFunction(({ dialogSelector, closeSelector }) => {
+      const close = document.querySelector(dialogSelector).querySelector(closeSelector), rect = close.getBoundingClientRect();
+      return rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth && close.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    }, { dialogSelector, closeSelector });
+    const after = await dismiss.boundingBox();
+    assert.ok(Math.abs(before.y - after.y) < 1 && Math.abs(before.x - after.x) < 1, 'Close control must stay in place while content scrolls');
+    assert.equal(await dialog.evaluate(el => el.scrollTop), 0, 'Only the body should scroll');
+    assert.equal(await page.evaluate(() => scrollY), pageScroll, 'Dialog scroll must not move the page');
+    await page.mouse.move(after.x + after.width / 2, after.y + after.height / 2); await page.mouse.wheel(0, 450);
+    await page.mouse.move(2, 2); await page.mouse.wheel(0, 450); await page.waitForTimeout(150);
+    assert.equal(await page.evaluate(() => scrollY), pageScroll, 'Wheel gestures on the header and backdrop must not scroll the page');
+    assert.ok(await body.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Dialog content must fit horizontally');
+    await page.screenshot({ path: resolve(directory, name + '-' + screenshot + '-scrolled.png') });
+    return { x: after.x + after.width / 2, y: after.y + after.height / 2, pageScroll };
+  };
   try {
     await open('/shop/'); await page.locator('.shop-product').first().waitFor({ state: 'visible' });
     if (await page.locator('[data-cookie-consent] [data-cookie-reject]').isVisible()) await page.locator('[data-cookie-consent] [data-cookie-reject]').click();
     assert.equal(await page.locator('.shop-product').count(), actualCatalog.catalog.products.length); check('Real catalog loads all product kinds, purchase modes and wallet settlement.');
+    const couponNavigations=[];
+    const trackCouponNavigation=request=>{if(request.isNavigationRequest()&&request.frame()===page.mainFrame())couponNavigations.push(request.url());};
+    page.on('request',trackCouponNavigation);
+    await open('/shop/?coupons=1');
+    await page.locator('[data-shop-market-coupons][open]').waitFor();
+    await page.locator('[data-shop-claim="PHOTO-5"]').waitFor();
+    await settled();page.off('request',trackCouponNavigation);
+    assert.equal(couponNavigations.length,1,'direct coupon entry must not reload the catalog');
+    await page.locator('[data-shop-coupons-close]').click();
+    assert.equal(await page.locator('[data-shop-catalog]').isVisible(),true);
+    check('Direct coupon entry opens the dialog once and keeps the product catalog usable.');
     for (const product of ['digital','physical','cdk','donation','raffle','draw','bundle','presale','deposit','installment','group']) {
       await quoteProduct(product); assert.equal(quote.product, product);
       const expected = '¥' + (BigInt(quote.total) / 100n) + '.' + String(BigInt(quote.total) % 100n).padStart(2, '0');
@@ -151,8 +194,18 @@ for (const name of names) {
     await page.locator('[data-shop-checkout-close]').click(); mode = 'valid'; await page.locator('[data-shop-buy]').click(); await text('[data-shop-order-message]', '已恢复上次下单结果');
     assert.deepEqual(writes.filter(v => v.path === '/api/v1/shop/orders').at(-1).body, original); assert.equal(await page.evaluate(key => sessionStorage.getItem(key), key), null); check('Malformed create preserves recovery; the next action replays exactly the original request before clearing it.');
     await reset(); await quoteProduct('digital'); mode = 'hold-create'; await submit(); await until(() => held); const duplicate = counts('/api/v1/shop/orders');
+    await page.keyboard.press('Escape'); await page.mouse.click(2, 2);
+    assert.equal(await page.locator('[data-shop-checkout]').isVisible(), true);
+    assert.equal(await page.locator('[data-shop-checkout-close]').isDisabled(), true);
+    check('Escape and backdrop clicks preserve an in-flight order submission.');
     await page.locator('[data-shop-confirm]').evaluate(form => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     assert.equal(counts('/api/v1/shop/orders'), duplicate); mode = 'valid'; await held(); held = null; await text('[data-shop-order-message]', '支付单已生成'); check('Repeated confirmation creates only one order while a request is pending.');
+    await reset(); await quoteProduct('digital'); mode = 'hold-payment'; await submit(); await until(() => held);
+    await page.keyboard.press('Escape'); await page.mouse.click(2, 2);
+    assert.equal(await page.locator('[data-shop-order-dialog]').isVisible(), true);
+    assert.equal(await page.locator('[data-shop-order-close]').isDisabled(), true);
+    mode = 'valid'; await held(); held = null; await text('[data-shop-order-message]', '支付单已生成');
+    check('Order dismissal waits for the active payment request to complete.');
     await reset(); await quoteProduct('digital'); mode = 'refresh-fail'; await submit(); await text('[data-shop-order-message]', '支付单已生成'); assert.equal(await page.evaluate(key => sessionStorage.getItem(key), key), null); check('Confirmed create and payment remain successful when later catalog and balance reads fail.');
     await reset(); await ready('digital'); await page.evaluate(key => sessionStorage.setItem(key, '{broken'), key); const beforeCorrupt = counts('/api/v1/shop/orders');
     await page.locator('[data-shop-buy]').click(); await text('[data-shop-detail-message]', '恢复记录无法读取'); assert.equal(counts('/api/v1/shop/orders'), beforeCorrupt); check('Corrupt recovery blocks replacement purchases instead of silently allocating a new request.');
@@ -187,9 +240,10 @@ for (const name of names) {
     orders.set(completed.id, completed); await reset(); await open('/shop/orders/?order=' + completed.id); await page.locator('[data-shop-received]').click(); await text('[data-shop-order-message]', '收货已确认');
     await page.locator('[data-shop-order-review] input[name=rating][value="5"]').check(); await page.locator('[data-shop-order-review] textarea').fill('商品交付及时，验收评价'); mode = 'review-refresh-fail';
     await page.locator('[data-shop-order-review] button[type=submit]').click(); await text('[data-shop-order-review]', '评价已提交'); check('Received and review receipts are validated; a later catalog failure retains the confirmed review.');
-    catalogFail = false; await page.locator('[data-shop-refund]').click(); await text('[data-shop-order-message]', '退款申请已提交'); check('Refund requests retain paid history and clear payment controls.');
-    await reset(); await open('/shop/?coupons=1'); const claim = page.locator('[data-shop-claim="PHOTO-5"]'); await claim.waitFor(); mode = 'bad-claim'; await claim.click(); await text('[data-shop-message]', '领取回执未确认');
-    const claimBefore = counts('/api/v1/shop/coupons/claim'); mode = 'valid'; await claim.click(); await text('[data-shop-message]', '已核对上次领取结果'); assert.equal(counts('/api/v1/shop/coupons/claim'), claimBefore); check('Reconciling a successful uncertain coupon claim never submits another claim.');
+    catalogFail = false; await page.reload(); await text('[data-shop-order-review]', '商品交付及时，验收评价'); assert.equal(await page.locator('[data-shop-order-review] form').count(), 0); assert(!(await page.locator('[data-shop-order-review]').innerText()).includes('回执未匹配')); check('Reload reads the saved Go review receipt without showing an error or another submission form.');
+    await page.locator('[data-shop-refund]').click(); await text('[data-shop-order-message]', '退款申请已提交'); check('Refund requests retain paid history and clear payment controls.');
+    await reset(); await open('/shop/?coupons=1'); const claim = page.locator('[data-shop-claim="PHOTO-5"]'); await claim.waitFor(); mode = 'bad-claim'; await claim.click(); await text('[data-shop-coupon-message]', '领取回执未确认');
+    const claimBefore = counts('/api/v1/shop/coupons/claim'); mode = 'valid'; await claim.click(); await text('[data-shop-coupon-message]', '已核对上次领取结果'); assert.equal(counts('/api/v1/shop/coupons/claim'), claimBefore); check('Reconciling a successful uncertain coupon claim never submits another claim.');
     await reset(); await quoteProduct('digital'); mode = 'hold-create'; await submit(); await until(() => held); const switched = await page.evaluate(() => {
       document.dispatchEvent(new CustomEvent('chunnel:session', { detail: { authenticated: true, id: 999, csrf_token: 'other-token' } })); return true;
     }); assert.ok(switched); await held().catch(() => {}); held = null; await page.waitForTimeout(80); assert.equal(await page.locator('[data-shop-order-dialog]').isVisible(), false); assert.ok(await page.evaluate(key => sessionStorage.getItem(key), key)); check('An old account receipt cannot open an order or erase its recovery after identity changes.');
@@ -199,15 +253,63 @@ for (const name of names) {
     await page.evaluate(({ owner, token }) => document.dispatchEvent(new CustomEvent('chunnel:session', { detail: { authenticated: true, id: Number(owner), csrf_token: token } })), { owner, token: session.csrf_token });
     await settled(); await text('[data-shop-products]', '商城暂时无法加载');
     assert.equal(await page.locator('.shop-product').count(), 0); check('Malformed catalog data stays unavailable after a late account refresh, without fabricated prices or stock.');
-    for (const [style, scheme, width] of [['classic', 'light', 1365], ['liquid-glass', 'dark', 390]]) {
-      await context.request.post(fixture.url + '/fixture/style/' + style); await page.setViewportSize({ width, height: 960 }); await page.emulateMedia({ colorScheme: scheme });
+    for (const [style, scheme, width, height] of [['classic', 'light', 1365, 860], ['liquid-glass', 'dark', 390, 700], ['classic', 'light', 320, 568], ['classic', 'light', 844, 390]]) {
+      const layout = style + '-' + width;
+      await context.request.post(fixture.url + '/fixture/style/' + style); await page.setViewportSize({ width, height }); await page.emulateMedia({ colorScheme: scheme });
       await reset(); await open('/shop/'); await page.locator('.shop-product').first().waitFor();
-      await page.screenshot({ path: resolve(directory, name + '-' + style + '-catalog.png'), fullPage: true });
-      await ready('digital'); await page.screenshot({ path: resolve(directory, name + '-' + style + '-product.png'), fullPage: true });
-      await quoteProduct('installment'); await page.screenshot({ path: resolve(directory, name + '-' + style + '-checkout.png') });
+      await page.screenshot({ path: resolve(directory, name + '-' + layout + '-catalog.png'), fullPage: true });
+      await ready('digital'); await page.screenshot({ path: resolve(directory, name + '-' + layout + '-product.png'), fullPage: true });
+      await quoteProduct('installment', 12); await page.screenshot({ path: resolve(directory, name + '-' + layout + '-checkout.png') });
+      const checkoutClose = await scrollDialog('[data-shop-checkout]', '.shop-dialog-body', '[data-shop-checkout-close]', layout + '-checkout');
+      // Click its original on-screen position: Locator.click() could hide the bug by scrolling it into view.
+      await page.mouse.click(checkoutClose.x, checkoutClose.y);
+      await page.locator('[data-shop-checkout]').waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('[data-shop-buy]').evaluate(el => document.activeElement === el), true);
+      assert.equal(await page.evaluate(() => scrollY), checkoutClose.pageScroll);
+      await page.locator('[data-shop-buy]').click(); await page.locator('[data-shop-checkout]').waitFor();
+      assert.equal(await page.locator('[data-shop-checkout] .shop-dialog-body').evaluate(el => el.scrollTop), 0);
+      await page.keyboard.press('Escape'); await page.locator('[data-shop-checkout]').waitFor({ state: 'hidden' });
+      await page.locator('[data-shop-buy]').click(); await page.locator('[data-shop-checkout]').waitFor();
+      await page.mouse.click(2, 2); await page.locator('[data-shop-checkout]').waitFor({ state: 'hidden' });
+      await page.locator('[data-shop-buy]').click(); await page.locator('[data-shop-checkout]').waitFor();
+      await submit(); await text('[data-shop-order-message]', '支付单已生成');
+      const orderClose = await scrollDialog('[data-shop-order-dialog]', '.shop-dialog-body', '[data-shop-order-close]', layout + '-order');
+      await page.mouse.click(orderClose.x, orderClose.y); await page.locator('[data-shop-order-dialog]').waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('[data-shop-buy]').evaluate(el => document.activeElement === el), true);
+      assert.equal(await page.evaluate(() => scrollY), orderClose.pageScroll);
+      const currentOrder = [...orders.values()].at(-1);
+      await open('/shop/orders/');
+      const orderLauncher = page.locator(`[data-shop-order="${currentOrder.id}"]`).first();
+      await orderLauncher.click(); await page.locator('[data-shop-order-dialog]').waitFor();
+      assert.equal(await page.locator('[data-shop-order-dialog] .shop-dialog-body').evaluate(el => el.scrollTop), 0);
+      await page.keyboard.press('Escape'); await page.locator('[data-shop-order-dialog]').waitFor({ state: 'hidden' });
+      assert.equal(await orderLauncher.evaluate(el => document.activeElement === el), true);
+      check(layout + ': long checkout and order bodies scroll independently; close, Escape and backdrop dismissal preserve focus and reopen at the top.');
+      await open('/shop/'); await page.locator('.shop-product').first().waitFor();
+      const couponLauncher = page.locator('[data-shop-shortcut="coupon"]'); await couponLauncher.click();
+      await page.locator('[data-shop-market-coupons][open]').waitFor(); await settled();
+      // Expand the real coupon list to exercise overflow independently of how many coupons a store has.
+      await page.locator('[data-shop-market-coupon-list]').evaluate(list => { const card = list.firstElementChild; for (let i = 0; i < 8; i++) list.append(card.cloneNode(true)); });
+      const couponClose = await scrollDialog('[data-shop-market-coupons]', '[data-shop-market-coupon-list]', '[data-shop-coupons-close]', layout + '-coupons');
+      await page.mouse.click(couponClose.x, couponClose.y); await page.locator('[data-shop-market-coupons]').waitFor({ state: 'hidden' });
+      assert.equal(await couponLauncher.evaluate(el => document.activeElement === el), true);
+      assert.equal(await page.evaluate(() => scrollY), couponClose.pageScroll);
+      await couponLauncher.click(); await page.locator('[data-shop-market-coupons][open]').waitFor();
+      assert.equal(await page.locator('[data-shop-market-coupon-list]').evaluate(el => el.scrollTop), 0);
+      await page.keyboard.press('Escape'); await page.locator('[data-shop-market-coupons]').waitFor({ state: 'hidden' });
+      await couponLauncher.click(); await page.locator('[data-shop-market-coupons][open]').waitFor();
+      await page.mouse.click(2, 2); await page.locator('[data-shop-market-coupons]').waitFor({ state: 'hidden' });
+      check(layout + ': long coupon lists keep the close control visible with click, Escape and backdrop dismissal.');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     }
     await context.request.post(fixture.url + '/fixture/style/classic');
+    await page.setViewportSize({ width: 390, height: 700 }); await reset(); mode = 'legacy-dialogs';
+    await quoteProduct('installment', 12);
+    const legacyCheckout = await scrollDialog('[data-shop-checkout]', '.shop-dialog-body', '[data-shop-checkout-close]', 'legacy-checkout');
+    await page.mouse.click(legacyCheckout.x, legacyCheckout.y); await page.locator('[data-shop-checkout]').waitFor({ state: 'hidden' });
+    await open('/shop/?coupons=1'); await page.locator('dialog[data-shop-market-coupons][open]').waitFor();
+    await page.locator('[data-shop-coupons-close]').click(); await page.locator('[data-shop-market-coupons]').waitFor({ state: 'hidden' });
+    check('Installed themes with the old dialog markup receive fixed headers and retain their coupon entry.');
     assert.deepEqual(errors, []); assert.deepEqual(external, []); check('Desktop and mobile render without overflow, script errors or external traffic.');
     await writeFile(resolve(directory, name + '-' + variant + '-writes.json'), JSON.stringify(writes, null, 2));
   } catch (error) {

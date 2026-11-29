@@ -7,7 +7,7 @@ const source = process.env.NEWPRESS_FORMS_TS==='1'?compile('frontend/shared/feed
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function fixture() {
   const events = {}, documentEvents = {}, windowEvents = {}, calls = [], navigations = [];
-  const status = { hidden: true, textContent: '' }, latest = {}, strong = {};
+  const status = { dataset: {}, hidden: true, textContent: '' }, latest = {}, strong = {};
   const conflict = { hidden: true, querySelector: selector => selector === 'strong' ? strong : latest };
   const form = { dataset: { feedbackForm: 'submit' }, fields: { title: '改进收藏功能', body: '支持分类和按日期筛选', kind: 'suggestion' }, disabled: false,
     matches: selector => selector === 'form', closest: selector => selector === '[data-feedback-form]' ? form : null,

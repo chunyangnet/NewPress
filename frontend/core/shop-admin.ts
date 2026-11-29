@@ -1,4 +1,5 @@
-import { create } from '../shared/newpress-client';
+import { create, APIError } from '../shared/newpress-client';
+import { ProductInputError, productInput, productFieldLabel, validateProductControls, createProductFeedback } from '../shared/shop-product-validation';
 import { failure } from '../shared/ledger-data';
 import { moneyUnits, moneyText, mergeCatalog, dateInput, raffleDrawTime, equal } from '../shared/shop-admin-helpers';
 import { createAdminActions } from '../shared/shop-admin-actions';
@@ -310,10 +311,38 @@ function controls(form: HTMLFormElement) {
     editor.scrollTop = 0;
   }
   editor.querySelectorAll<HTMLElement>('[data-shop-editor-tab]').forEach(button => button.addEventListener('click', () => editorTab(button.dataset.shopEditorTab || 'settings')));
-  productForm.addEventListener('invalid', event => { if (!(event.target instanceof Element)) return; const target=event.target; editorTab(target.closest<HTMLElement>('[data-shop-description-fields]') ? 'description' : 'settings'); }, true);
+  const productFeedback = createProductFeedback(productForm, $('[data-shop-editor-status]'), target => {
+    editorTab(target.closest('[data-shop-description-fields]') ? 'description' : target.closest('[data-shop-services-fields]') ? 'services' : 'settings');
+    if (target.matches('[data-content-source]')) productForm.querySelector<HTMLButtonElement>('[data-composer-mode="source"]')?.click();
+  });
+  // Validate once on submit, including controls in another editor tab, so the
+  // browser cannot stop submission with an invisible or unnamed invalid field.
+  productForm.noValidate = true;
+  function showProductError(error: unknown, key?: string) {
+    if (retired || !editor.open) return;
+    if (error instanceof APIError && error.details && typeof error.details === 'object') {
+      const detail = error.details as Record<string, unknown>;
+      if (detail.product === key && typeof detail.field === 'string') {
+        const field = detail.field, index = Number.isInteger(detail.index) ? Number(detail.index) : -1;
+        const groups = { variants: ['[data-shop-variant]', 'variant_'], bundle: ['[data-shop-bundle-item]', 'bundle_'], 'raffle.tiers': ['[data-shop-tier]', 'tier_'] } as const;
+        let target: HTMLElement | null = null;
+        for (const [path, [selector, prefix]] of Object.entries(groups)) if (field.startsWith(path + '.') && index >= 0) {
+          const suffix = field.slice(path.length + 1), name = prefix + (suffix === 'win_bps' ? 'rate' : suffix === 'winners' ? 'count' : suffix);
+          target = productForm.querySelectorAll<HTMLElement>(selector)[index]?.querySelector<HTMLElement>(`[name="${CSS.escape(name)}"]`) || null;
+        }
+        if (field.startsWith('services.')) target = serviceEditor.revealError(index, field.slice('services.'.length));
+        const names: Record<string, string> = { 'group.price': 'group_price', 'group.size': 'group_size', 'group.hours': 'group_hours', 'installment.periods': 'periods', 'installment.interval_days': 'interval_days', 'installment.interest_bps': 'interest_rate', 'raffle.mode': 'raffle_mode', 'raffle.prize': 'raffle_prize', 'raffle.draw_at': 'draw_at', 'raffle.win_bps': 'win_rate', 'raffle.winners': 'winners', 'raffle.campaign': 'raffle_campaign', 'raffle.ticket_limit': 'raffle_tickets', 'raffle.user_limit': 'raffle_user', 'raffle.order_limit': 'raffle_order' };
+        const sections: Record<string, string> = { variants: '[data-shop-add-variant]', bundle: '[data-shop-add-bundle]', 'raffle.tiers': '[data-shop-add-tier]', services: '[data-service-mode="custom"]' };
+        target ||= productForm.querySelector<HTMLElement>(sections[field] || `[name="${CSS.escape(names[field] || field)}"]`);
+        if (target && !target.matches(':disabled')) error = new ProductInputError(target, error.message);
+      }
+    }
+    productFeedback.show(error);
+  }
   function openEditor(index: number, opener: HTMLElement) {
     if (state.busy) return;
     if (drafts.has('product')) { message('商品有未保存修改，请先保存或取消。', true); return; }
+    productFeedback.clear();
     productBaseline = structuredClone(catalog()); state.editing = index; editorOpener = opener; clearDraft('product');
     state.product = structuredClone(index >= 0 ? required(catalog().products[index]) : newProduct());
     $('#shop-editor-title').textContent = index >= 0 ? '编辑商品' : '添加商品';
@@ -354,6 +383,7 @@ function controls(form: HTMLFormElement) {
     const instant = mode === 'instant';
     const values = rows.length ? rows.map(row => queryControl(row, instant ? '[name=tier_rate]' : '[name=tier_count]').value)
       : [controls(productForm)(instant ? 'win_rate' : 'winners').value];
+    values.forEach((value, index) => productInput(rows[index] ? queryControl(required(rows[index]), instant ? '[name=tier_rate]' : '[name=tier_count]') : controls(productForm)(instant ? 'win_rate' : 'winners'), () => raffleAllocation(mode, [value], rows.length > 0)));
     return { ...raffleAllocation(mode, values, rows.length > 0), rows };
   }
   function refreshRaffleSummary() {
@@ -371,7 +401,7 @@ function controls(form: HTMLFormElement) {
   function bundleRow(item = { product: '', quantity: 1 }) {
     const choices: Record<string, string> = { '': '选择子商品' };
     for (const p of catalog().products) if (p.key !== product().key && p.kind !== 'bundle' && p.kind !== 'raffle' && p.kind !== 'donation' && p.mode === 'direct' && !p.variants?.length) choices[p.key] = `${p.title}（${kinds[p.kind]}）`;
-    return `<div class="sa-bundle-row" data-shop-bundle-item>${field('bundle_product', '包含的商品', item.product, { options: choices, required: true })}${field('bundle_quantity', '数量', item.quantity, { type: 'number', required: true, min: 1, max: 100 })}<button type="button" class="sa-remove" data-shop-remove-row aria-label="移除此组合商品">移除</button></div>`;
+    return `<div class="sa-bundle-row" data-shop-bundle-item>${field('bundle_product', '包含的商品', item.product, { options: choices, required: true })}${field('bundle_quantity', '数量', item.quantity, { type: 'number', required: true, min: 1, max: 99 })}<button type="button" class="sa-remove" data-shop-remove-row aria-label="移除此组合商品">移除</button></div>`;
   }
   function raffleLimitFields(plan: Partial<ShopRafflePlan>) {
     const activities = Object.fromEntries([['', '独立商品'], ...(catalog().raffle_campaigns || []).map(c => [c.key, c.title])]);
@@ -433,49 +463,53 @@ function controls(form: HTMLFormElement) {
     return p;
   }
   function collectProduct(): ShopAdminProduct {
-    const p = structuredClone(product()), fields = controls(productForm), text = (name: string) => fields(name).value.trim(), amount = (name: string) => moneyUnits(text(name), precision(fields('currency').value));
-    const integer = (name: string, min: number, max: number) => { const value = text(name); if (!/^-?\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < min || Number(value) > max) throw new Error('数量或库存超出允许范围。'); return Number(value); };
-    const timestamp = (name: 'release_at' | 'balance_due_at') => raffleDrawTime(text(name), product()[name]);
-    p.key = text('key'); if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(p.key)) throw new Error('商品编号请使用小写字母、数字、连字符或下划线。');
+    validateProductControls(productForm);
+    const p = structuredClone(product()), fields = controls(productForm), text = (name: string) => fields(name).value.trim(), amount = (name: string) => productInput(fields(name), () => moneyUnits(text(name), precision(fields('currency').value)));
+    const invalid = (name: string, reason: string): never => { throw new ProductInputError(fields(name), `${productFieldLabel(fields(name))}：${reason}`); };
+    const integer = (name: string, min: number, max: number) => { const value = text(name); if (!/^-?\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < min || Number(value) > max) invalid(name, `请输入 ${min} 至 ${max} 之间的整数。`); return Number(value); };
+    const timestamp = (name: 'release_at' | 'balance_due_at') => productInput(fields(name), () => raffleDrawTime(text(name), product()[name]));
+    p.key = text('key'); if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(p.key)) invalid('key', '请以小写字母或数字开头，仅使用小写字母、数字、连字符或下划线，最多 64 字符。');
     p.title = text('title'); p.summary = text('summary'); p.category = text('category'); p.image = text('image'); p.kind = selectedKind(text('kind')); p.mode = selectedMode(text('mode')); p.currency = text('currency'); p.precision = precision(p.currency); p.enabled = inputControl(fields('enabled')).checked;
     const imageList = (name: string) => [...new Set(text(name).split(/\r?\n/).map(value => value.trim()).filter(Boolean))];
     p.images = imageList('images').filter(value => value !== p.image); p.detail_images = imageList('detail_images'); p.description_source = text('description_source'); p.description = '';
     p.services = serviceEditor.collect();
-    if (new TextEncoder().encode(p.description_source).length > 262144) throw new Error('商品详细介绍超过 256 KiB，请缩短后保存。');
-    if (p.images.length + (p.image ? 1 : 0) > 12 || p.detail_images.length > 12) throw new Error('商品图组和详情长图分别最多支持 12 张。');
+    if (new TextEncoder().encode(p.description_source).length > 262144) invalid('description_source', '详细介绍超过 256 KiB，请缩短文字或移除部分内容后保存。');
+    if (p.images.length + (p.image ? 1 : 0) > 12) invalid('images', `含封面最多支持 12 张，当前有 ${p.images.length + (p.image ? 1 : 0)} 张，请删除多余图片。`);
+    if (p.detail_images.length > 12) invalid('detail_images', `最多支持 12 张，当前有 ${p.detail_images.length} 张，请删除多余图片。`);
     p.price = amount('price'); p.compare_at = amount('compare_at'); p.stock = String(integer('stock', -1, 1000000000)); p.shipping_fee = ['physical', 'bundle'].includes(p.kind) ? amount('shipping_fee') : '0';
     p.variants = ['virtual', 'physical', 'cdk'].includes(p.kind) ? [...productForm.querySelectorAll<HTMLElement>('[data-shop-variant]')].map(row => {
       const get = (name: string) => queryControl(row, `[name="${name}"]`).value.trim();
-      const stock = get('variant_stock'); if (!/^-?\d+$/.test(stock) || Number(stock) < -1 || Number(stock) > 1000000000) throw new Error('规格库存格式无效。');
-      return { key: get('variant_key'), title: get('variant_title'), image: get('variant_image'), price: moneyUnits(get('variant_price'), precision(p.currency)), stock };
+      const stock = get('variant_stock'); if (!/^-?\d+$/.test(stock) || Number(stock) < -1 || Number(stock) > 1000000000) throw new ProductInputError(queryControl(row, '[name=variant_stock]'), `${productFieldLabel(queryControl(row, '[name=variant_stock]'))}：请输入 -1 至 1000000000 之间的整数，-1 表示不限量。`);
+      return { key: get('variant_key'), title: get('variant_title'), image: get('variant_image'), price: productInput(queryControl(row, '[name=variant_price]'), () => moneyUnits(get('variant_price'), precision(p.currency))), stock };
     }) : [];
     p.delivery = p.kind === 'virtual' ? text('delivery') : '';
     p.codes = p.kind === 'cdk' ? text('codes').split(/\r?\n/).map(code => code.trim()).filter(Boolean) : [];
-    if (new Set(p.codes).size !== p.codes.length) throw new Error('卡密列表中存在重复值，请移除重复卡密。');
+    if (new Set(p.codes).size !== p.codes.length) invalid('codes', '列表中存在重复值，请移除重复卡密，每条卡密只能出现一次。');
     p.bundle = p.kind === 'bundle' ? [...productForm.querySelectorAll<HTMLElement>('[data-shop-bundle-item]')].map(row => ({ product: queryControl(row, '[name="bundle_product"]').value, quantity: Number(queryControl(row, '[name="bundle_quantity"]').value) })) : [];
-    if (p.kind === 'bundle' && p.bundle.length === 0) throw new Error('捆绑包至少需要包含一个商品。');
+    if (p.kind === 'bundle' && p.bundle.length === 0) throw new ProductInputError($button('[data-shop-add-bundle]'), '捆绑包内容：至少需要包含一个商品，请点击“添加组合商品”。');
     p.max_donation = p.kind === 'donation' ? amount('max_donation') : '0';
     p.release_at = ['presale', 'deposit'].includes(p.mode) ? timestamp('release_at') : zeroDate;
     p.deposit = p.mode === 'deposit' ? amount('deposit') : '0'; p.balance_due_at = p.mode === 'deposit' ? timestamp('balance_due_at') : zeroDate;
     p.installment = null; p.group = null; p.raffle = null;
     if (p.mode === 'installment') {
       const periods = text('periods').split(/[,，\s]+/).filter(Boolean).map(Number);
-      if (!periods.length || periods.some(n => !Number.isInteger(n) || n < 2 || n > 36) || new Set(periods).size !== periods.length) throw new Error('分期期数请输入 2 至 36 之间的不重复整数。');
-      const interestBPS = Number(moneyUnits(text('interest_rate'))); if (interestBPS > 10000) throw new Error('每期费率不能超过 100%。');
+      if (!periods.length || periods.some(n => !Number.isInteger(n) || n < 2 || n > 36) || new Set(periods).size !== periods.length) invalid('periods', '请输入 2 至 36 之间的不重复整数，用逗号分隔，例如 3, 6, 12。');
+      const interestBPS = productInput(fields('interest_rate'), () => Number(moneyUnits(text('interest_rate')))); if (interestBPS > 10000) invalid('interest_rate', '不能超过 100%，填写 0 表示免息。');
       p.installment = { periods: periods.sort((a, b) => a - b), interval_days: integer('interval_days', 1, 365), interest_bps: interestBPS };
     }
     if (p.mode === 'group') p.group = { size: integer('group_size', 2, 100), price: amount('group_price'), hours: integer('group_hours', 1, 720) };
     if (p.kind === 'raffle') {
       const mode = selectedRaffle(text('raffle_mode')), instant = mode === 'instant';
       const allocation = editorAllocation(mode);
-      if (!allocation.valid) throw new Error(allocation.message);
+      if (!allocation.valid) throw new ProductInputError(allocation.rows.length ? queryControl(required(allocation.rows[allocation.rows.length - 1]), instant ? '[name=tier_rate]' : '[name=tier_count]') : fields(instant ? 'win_rate' : 'winners'), `${allocation.message}；${instant ? '总中奖概率不能超过 100%' : '中奖名额合计不能超过 1000 个'}，请调整。`);
       const tiers = allocation.rows.map((row, i) => ({
         prize: queryControl(row, '[name=tier_prize]').value.trim(),
         [instant ? 'win_bps' : 'winners']: required(allocation.amounts[i])
       }));
-      if (new Set(tiers.map(t => t.prize)).size !== tiers.length) throw new Error('请为每个奖项填写不同的名称。');
+      const duplicate = tiers.findIndex((tier, index) => tiers.findIndex(other => other.prize === tier.prize) !== index);
+      if (duplicate >= 0) throw new ProductInputError(queryControl(required(allocation.rows[duplicate]), '[name=tier_prize]'), `第 ${duplicate + 1} 个奖项 · 奖项名称：与前面的奖项重复，请填写不同的名称。`);
       const previous = product().raffle;
-      p.raffle = { mode, draw_at: instant ? zeroDate : raffleDrawTime(text('draw_at'), previous?.draw_at),
+      p.raffle = { mode, draw_at: instant ? zeroDate : productInput(fields('draw_at'), () => raffleDrawTime(text('draw_at'), previous?.draw_at)),
         winners: instant ? (previous?.mode === mode ? previous.winners : 1) : allocation.total,
         win_bps: instant ? allocation.total : (previous?.mode === mode ? previous.win_bps : 0), prize: text('raffle_prize'), tiers: [], campaign: '', ticket_limit: 0, user_limit: 0, order_limit: 0 };
       p.raffle.campaign = text('raffle_campaign');
@@ -603,7 +637,7 @@ function controls(form: HTMLFormElement) {
   for (const selector of ['[data-shop-search]', '[data-shop-kind-filter]']) $(selector).addEventListener('input', renderProducts);
   for (const selector of ['[data-shop-order-search]', '[data-shop-order-filter]']) $(selector).addEventListener('input', renderOrders);
   productForm.addEventListener('input', event => { if (!(event.target instanceof Element)) return; const target=event.target; if (target.matches('[data-service-search]')) return; touch('product'); if (target.closest<HTMLElement>('[data-shop-kinds=raffle]')) refreshRaffleSummary(); if (target.closest<HTMLElement>('[data-shop-product-fields]')) serviceEditor.refreshPreview(); });
-  productForm.addEventListener('change', event => { if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) return; const target=event.target; if (['kind','mode','raffle_mode'].includes(target.name)) syncEditorVisibility(); });
+  productForm.addEventListener('change', event => { if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) return; const target=event.target; if (['kind','mode','raffle_mode'].includes(target.name)) { productFeedback.clear(); syncEditorVisibility(); } });
   $form('[data-shop-coupon-form]').addEventListener('input',()=>{touch('coupon')});
   $form('[data-shop-coupon-form]').addEventListener('change',event=>{if(!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement))return;const target=event.target;if(target.name==='kind'||target.name==='currency'){const f=controls($form('[data-shop-coupon-form]'));const pct=f('kind').value==='percent';$('[data-shop-coupon-value-hint]').textContent=pct?'填写折扣百分比，如 8.5 表示优惠 8.5%。':`按 ${select(f('currency')).selectedOptions[0]?.textContent||'所选货币'} 输入立减金额。`;}});
   $form('[data-shop-coupon-form]').addEventListener('submit', async event => {
@@ -622,8 +656,9 @@ function controls(form: HTMLFormElement) {
   });
   editor.addEventListener('cancel', event => { if (state.busy) event.preventDefault(); else clearDraft('product'); });
   productForm.addEventListener('submit', async event => {
-    event.preventDefault(); if (readOnly || state.busy) return;
-    let product; try { product = collectProduct(); } catch (caught) { const error = failure(caught); if (error.message.includes('详细介绍')) editorTab('description'); if (error.message.includes('服务说明')) editorTab('services'); message(error.message, true, $('[data-shop-editor-status]')); return; }
+    event.preventDefault(); if (readOnly || retired || state.busy) return;
+    productFeedback.clear();
+    let product; try { product = collectProduct(); } catch (error) { showProductError(error); return; }
     const revision = revisions.get('product'), base = required(productBaseline), next = structuredClone(base); if (state.editing < 0) next.products.push(product); else next.products[state.editing] = product;
     busy(true); message('正在保存商品…', false, $('[data-shop-editor-status]'));
     try {
@@ -638,7 +673,7 @@ function controls(form: HTMLFormElement) {
       }
       message('“' + product.title + '”已保存。' + (drafts.has('product') ? '保存期间的新输入尚未提交。' : ''));
     }
-    catch (caught) { const error = failure(caught); message(error.message, true, $('[data-shop-editor-status]')); }
+    catch (error) { busy(false); showProductError(error, product.key); }
     finally { busy(false); }
   });
   $form('[data-shop-settings]').addEventListener('submit', async event => {

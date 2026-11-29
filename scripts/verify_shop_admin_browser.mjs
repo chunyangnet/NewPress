@@ -110,6 +110,70 @@ for (const name of names) {
       assert.ok(businessWrites() <= before + 1);
     }
     check('Every product kind and purchase mode opens and saves against actual Go validation.');
+
+    const focusedError = async (control, expected) => {
+      await text('[data-shop-editor-status]', expected);
+      assert.equal(await control.getAttribute('aria-invalid'), 'true');
+      assert.equal(await control.evaluate(el => document.activeElement === el), true, expected + ': focus');
+      const visible = await control.evaluate(el => {
+        const box = el.getBoundingClientRect(), dialog = el.closest('dialog').getBoundingClientRect();
+        return box.top >= Math.max(dialog.top, 0) && box.bottom <= Math.min(dialog.bottom, innerHeight);
+      });
+      assert.equal(visible, true, expected + ': visible in dialog');
+      const description = await control.getAttribute('aria-describedby');
+      assert.ok(description); assert.ok(await page.locator('#' + description.split(' ').at(-1)).innerText());
+    };
+    for (const width of [1365, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await reset(); await edit('physical'); await field('title').fill(''); await field('price').fill('1.234');
+      await page.locator('[data-shop-editor-tab="description"]').click();
+      let validationWrites = businessWrites();
+      await page.locator('[data-shop-product-save]').click();
+      await focusedError(field('title'), '商品名称：此项不能为空');
+      assert.equal(await page.locator('[data-shop-editor-tab="settings"]').getAttribute('aria-pressed'), 'true');
+      assert.equal(businessWrites(), validationWrites);
+      await field('title').fill('校验后的商品名称'); assert.equal(await field('title').getAttribute('aria-invalid'), null);
+      await page.locator('[data-shop-product-save]').click(); await focusedError(field('price'), '售价：金额最多支持 2 位小数');
+      assert.equal(businessWrites(), validationWrites);
+      await page.locator('[data-shop-editor]').evaluate(el => { el.scrollTop = 0; });
+      await page.locator('.sa-error-jump').click(); await focusedError(field('price'), '售价：金额最多支持');
+      await field('price').fill('0'); await page.locator('[data-shop-product-save]').click(); await idle();
+      await focusedError(field('price'), '售价必须大于 0');
+      await field('price').fill('19.90'); await page.locator('[data-shop-product-save]').click(); await page.locator('[data-shop-editor]').waitFor({ state: 'hidden' });
+      await edit('physical'); assert.equal(await page.locator(form + ' [aria-invalid="true"]').count(), 0); await closeProduct();
+      check(`${width}px: required fields, decimal precision and server price errors focus a visible red field; corrections save and clear stale feedback.`);
+    }
+    await page.setViewportSize({ width: 1365, height: 960 });
+    await reset(); await edit('digital');
+    const variantRows = page.locator('[data-shop-variant]');
+    await variantRows.nth(1).locator('[name="variant_key"]').fill(await variantRows.nth(0).locator('[name="variant_key"]').inputValue());
+    await page.locator('[data-shop-editor-tab="services"]').click(); await page.locator('[data-shop-product-save]').click(); await idle();
+    await focusedError(variantRows.nth(1).locator('[name="variant_key"]'), '第 2 个规格：规格编号与前面的规格重复');
+    assert.equal(catalog.products.find(p => p.key === 'digital').variants[1].key, 'studio'); await closeProduct();
+    await edit('group'); await field('group_price').fill(await field('price').inputValue()); await page.locator('[data-shop-product-save]').click(); await idle();
+    await focusedError(field('group_price'), '拼团价必须大于 0 且低于商品售价'); await closeProduct();
+    check('Actual server field metadata identifies the duplicate variant row and the rejected group price without changing stored products.');
+
+    await edit('physical'); await page.locator('[data-shop-editor-tab="services"]').click();
+    await page.locator('[data-service-mode="custom"]').click(); await page.locator('[data-service-add]').click();
+    const serviceIndex = await page.locator('[data-service-row]').count() - 1;
+    const serviceRow = () => page.locator(`[data-service-row="${serviceIndex}"]`);
+    await serviceRow().locator('[data-service-field="title"]').fill('售后说明');
+    await serviceRow().locator('[data-service-field="link"]').fill('javascript:alert(1)');
+    await serviceRow().locator('[data-service-edit]').click(); await page.locator('[data-shop-editor-tab="description"]').click();
+    const serviceWrites = businessWrites(); await page.locator('[data-shop-product-save]').click();
+    await focusedError(serviceRow().locator('[data-service-field="link"]'), '跳转地址请使用站内路径或 HTTPS 地址');
+    assert.equal(await page.locator('[data-shop-editor-tab="services"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(businessWrites(), serviceWrites);
+    await page.screenshot({ path: resolve(directory, `${name}-product-field-error.png`) });
+    await serviceRow().locator('[data-service-field="link"]').fill('/shop/orders/');
+    await page.locator('[data-shop-product-save]').click(); await page.locator('[data-shop-editor]').waitFor({ state: 'hidden' });
+    check('Invalid service links open their collapsed row and focus the link rather than the title, including when saving from another tab.');
+
+    await edit('physical'); await page.evaluate(() => { const source = document.querySelector('[data-content-source]'); source.value = '字'.repeat(90000); source.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.locator('[data-shop-product-save]').click(); await focusedError(field('description_source'), '详细介绍超过 256 KiB');
+    assert.equal(await page.locator('[data-shop-editor-tab="description"]').getAttribute('aria-pressed'), 'true'); await closeProduct();
+    check('Oversized rich descriptions reveal the source editor and focus its error without losing the draft.');
     await reset(); await edit('cdk');
     const oldCodes = await field('codes').inputValue(); assert.ok(oldCodes.includes('TEST-KEY-001'));
     await field('title').fill('卡密商品新标题');

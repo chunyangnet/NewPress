@@ -87,6 +87,14 @@ for(const name of selected){
     assert.equal(await input.inputValue(),'继续输入的新搜索');assert.ok(new URL(page.url()).searchParams.toString().includes(encodeURIComponent('首页')));
     const successful=await page.locator('[data-discovery-results]').innerHTML();discoveryMode='fail';await input.press('Enter');await text('body','内容加载失败');
     assert.ok((await page.locator('[data-discovery-results]').innerHTML()).includes('home-browser'));discoveryMode='real';
+    const retainedURL=page.url();discoveryMode='hold';await input.fill('超时后保留的搜索');await input.press('Enter');await until(()=>releaseDiscovery);
+    await page.getByText('加载超时，已保留当前列表，请再次操作重试。',{exact:true}).waitFor({timeout:20000});
+    assert.equal(await input.inputValue(),'超时后保留的搜索');assert.equal(page.url(),retainedURL);
+    assert.equal(await page.locator('[data-discovery-results]').innerHTML(),successful);
+    assert.equal(await page.locator('[data-discovery-results]').getAttribute('aria-busy'),null);
+    await releaseDiscovery().catch(()=>{});releaseDiscovery=null;discoveryMode='real';
+    await input.fill('首页');await input.press('Enter');await page.waitForFunction(()=>!document.querySelector('[data-discovery]').classList.contains('is-loading'));
+    check('Stalled discovery reads time out, retain input and results, and recover after an explicit retry.');
     await page.locator('[data-view-toggle=list]').click();assert.equal(new URL(page.url()).searchParams.get('view'),'list');
     assert.ok(successful.length>0&&before.length>0);check('Discovery commits only ready results, preserves ongoing search typing, and retains usable content after a failed fetch.');
 

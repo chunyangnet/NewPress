@@ -81,12 +81,15 @@ func (s *Service) SaveCatalog(ctx context.Context, in Catalog) (Catalog, error) 
 			}
 		}
 		for _, p := range in.Products {
-			if p.Stock >= 0 && p.Stock+reserved[p.Key] > 1_000_000_000 || len(p.Codes)+codes[p.Key] > 10000 {
-				return ErrInvalid
+			if p.Stock >= 0 && p.Stock+reserved[p.Key] > 1_000_000_000 {
+				return productInvalid(p, "stock", -1, "库存加上待处理订单预留的库存不能超过 1000000000，请减少库存。")
 			}
-			for _, v := range p.Variants {
+			if len(p.Codes)+codes[p.Key] > 10000 {
+				return productInvalid(p, "codes", -1, "可用卡密加上待处理订单预留的卡密不能超过 10000 条，请减少卡密。")
+			}
+			for i, v := range p.Variants {
 				if v.Stock >= 0 && v.Stock+variants[p.Key+":"+v.Key] > 1_000_000_000 {
-					return ErrInvalid
+					return productInvalid(p, "variants.stock", i, "规格库存加上待处理订单预留的库存不能超过 1000000000，请减少规格库存。")
 				}
 			}
 		}

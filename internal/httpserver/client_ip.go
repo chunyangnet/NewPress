@@ -18,9 +18,9 @@ const (
 )
 
 // clientIPResolver accepts X-Forwarded-For only across an explicitly trusted
-// TCP boundary. It strictly parses the bounded chain, removes trusted hops
-// from right to left and returns the nearest untrusted address, so a
-// client-controlled value cannot override the first untrusted hop.
+// TCP boundary. It bounds the entire chain, then parses hops from right to left
+// until the nearest untrusted address or a verified CDN. Client-controlled
+// values to the left cannot override or invalidate that source.
 type clientIPResolver struct {
 	trustedProxyCIDRs []netip.Prefix
 	cdnProxies        []config.CDNProxy
@@ -91,19 +91,14 @@ func (resolver clientIPResolver) resolve(request *http.Request) clientIPResoluti
 		return fallback
 	}
 
-	addresses := make([]netip.Addr, len(parts))
-	for index, part := range parts {
-		candidate, err := parseForwardedAddress(part)
+	// Walk from the application toward the client. Once a source is confirmed,
+	// stop: earlier values may be arbitrary input supplied by that client. An
+	// invalid hop encountered before that boundary must never be skipped.
+	for index := len(parts) - 1; index >= 0; index-- {
+		candidate, err := parseForwardedHop(parts[index])
 		if err != nil {
 			return fallback
 		}
-		addresses[index] = candidate
-	}
-
-	// Walk from the application toward the client. The nearest untrusted hop
-	// is authoritative; values before it may have been supplied by that client.
-	for index := len(addresses) - 1; index >= 0; index-- {
-		candidate := addresses[index]
 		if provider := resolver.provider(candidate); provider != "" {
 			return resolver.fromCDN(request, candidate, provider)
 		}
@@ -230,6 +225,21 @@ func directPeerAddress(request *http.Request) (netip.Addr, bool) {
 		return netip.Addr{}, false
 	}
 	return normalizeIPAddress(address)
+}
+
+// Some load balancers append the source port to XFF. Accept only unambiguous
+// IP:port / [IPv6]:port endpoints; a bare IPv6 suffix is part of the address.
+// CDN-specific single-address headers continue to use parseForwardedAddress.
+func parseForwardedHop(value string) (netip.Addr, error) {
+	value = strings.TrimSpace(value)
+	if address, err := parseForwardedAddress(value); err == nil {
+		return address, nil
+	}
+	endpoint, err := netip.ParseAddrPort(value)
+	if err != nil || endpoint.Addr().Zone() != "" {
+		return netip.Addr{}, errInvalidForwardedAddress
+	}
+	return endpoint.Addr().Unmap(), nil
 }
 
 func parseForwardedAddress(value string) (netip.Addr, error) {

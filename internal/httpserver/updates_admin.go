@@ -41,6 +41,7 @@ func (s *Server) adminUpdates(w http.ResponseWriter, r *http.Request) {
 		}
 		data.Updates = snapshot
 	}
+	data.UpdateExtensions = s.updateExtensionSummaries(p, ro)
 	s.render(w, http.StatusOK, "admin-updates", data)
 }
 
@@ -63,7 +64,8 @@ func (s *Server) updateError(w http.ResponseWriter, r *http.Request, err error) 
 }
 
 func (s *Server) adminUpdateStatus(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := s.requireAdminJSONReadCapability(w, r, auth.CapabilitySystemUpdate); !ok {
+	p, ro, ok := s.requireAdminJSONReadCapability(w, r, auth.CapabilitySystemUpdate)
+	if !ok {
 		return
 	}
 	if _, ok := s.strictAPIQuery(w, r, nil); !ok {
@@ -77,7 +79,7 @@ func (s *Server) adminUpdateStatus(w http.ResponseWriter, r *http.Request) {
 		s.updateError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, value)
+	writeJSON(w, 200, updateCenterSnapshot{Snapshot: value, Extensions: s.updateExtensionSummaries(p, ro)})
 }
 func (s *Server) adminUpdateConfigure(w http.ResponseWriter, r *http.Request) {
 	if !s.updateWrite(w, r) {

@@ -7,11 +7,13 @@ import type { MediaPicker, ComponentMediaSelection, EditorSourceSelection } from
 import type { ScrollAPI } from '../shared/scroll-types';
 import type { MotionAPI } from '../shared/motion-types';
 import type { CookieConsentAPI } from '../shared/consent-types';
+import type { FeedbackAPI } from '../shared/feedback-types';
 
 declare global {
   interface Window {
     ChunnelTime: SiteTime;
     NewPressClient?: NewPressClientAPI;
+    NewPressFeedback?: FeedbackAPI;
     NewPressAnalytics?: { mount: () => void };
     NewPressSelects?: boolean;
     NewPressChoiceMenu?: ChoiceMenuAPI;
@@ -24,6 +26,7 @@ declare global {
     NewPressComponentMedia?: (launcher: HTMLElement, onSelect: ComponentMediaSelection) => void;
     ChunnelEmoji?: {
       close(): void;
+      render(root?: ParentNode): void;
       fragment(text: string): DocumentFragment;
       enhance(root: Element): void;
       validateReplacement(input: HTMLInputElement | HTMLTextAreaElement, text: string, range?: EditorSourceSelection): string;

@@ -1,5 +1,6 @@
 import { parseCustomBlocks, customBlocksError, MAX_CUSTOM_BLOCKS, isHomeVisibility } from './layout-data';
 import type { HomeCustomBlock } from './layout-data';
+import { formFeedback } from '../shared/form-feedback';
 // The list editor and visual canvas share module and custom HTML controls.
 (() => {
   const form = document.querySelector<HTMLFormElement>('#theme-settings-form');
@@ -9,8 +10,8 @@ import type { HomeCustomBlock } from './layout-data';
   const lists = editors.map(editor => editor.querySelector<HTMLOListElement>('.home-editor-list')!);
   if (lists.some(list => !list)) return;
   let restoreError = '';
-  const status = (message: string) => { const node = form.querySelector<HTMLElement>('[data-home-editor-status]'); if (node) node.textContent = message; };
-  const report = (error: unknown) => { restoreError = error instanceof Error ? error.message : 'HTML 组件格式不正确'; status(restoreError); };
+  const status = (message: string, error = false) => formFeedback(form.querySelector<HTMLElement>('[data-home-editor-status]'), message, error);
+  const report = (error: unknown) => { restoreError = error instanceof Error ? error.message : 'HTML 组件格式不正确'; status(restoreError, true); };
   // Reveal invalid controls before the browser attempts to focus them.
   form.addEventListener('invalid', event => {
     const panel = event.target instanceof Element ? event.target.closest<HTMLDetailsElement>('[data-home-config]') : null;
@@ -282,7 +283,7 @@ import type { HomeCustomBlock } from './layout-data';
   document.addEventListener('appearance-preview-change', restore);
   form.addEventListener('submit', event => {
     try { if (payload) { const blocks = parseCustomBlocks(payload.value), error = customBlocksError(blocks, payload.value); if (error) throw new Error(error); } }
-    catch (error) { event.preventDefault(); status(error instanceof Error ? error.message : 'HTML 组件格式不正确'); }
+    catch (error) { event.preventDefault(); status(error instanceof Error ? error.message : 'HTML 组件格式不正确', true); }
   }, true);
   restore();
 })();

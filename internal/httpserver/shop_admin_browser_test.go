@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -254,8 +255,12 @@ func registerShopAdminBrowserResponses(t *testing.T, mux *http.ServeMux, server 
 		}
 		status := 200
 		if err != nil {
-			status = 422
-			result = map[string]any{"error": map[string]string{"message": err.Error()}}
+			recorder := httptest.NewRecorder()
+			server.shopError(recorder, r, err)
+			status = recorder.Code
+			if decodeErr := json.Unmarshal(recorder.Body.Bytes(), &result); decodeErr != nil {
+				t.Fatal(decodeErr)
+			}
 		}
 		final, readErr := backend.Read(r.Context())
 		if readErr != nil {

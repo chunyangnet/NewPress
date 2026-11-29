@@ -1,10 +1,12 @@
+import { formFeedback } from '../shared/form-feedback';
+
 (() => {
   const panel = document.querySelector<HTMLDetailsElement>('[data-resource-panel]');
   if (!panel) return;
   const status = panel.querySelector<HTMLElement>('[data-resource-editor-status]');
   let script: HTMLScriptElement | null = null, stylesheet: HTMLLinkElement | null = null;
   let scriptLoaded = false;
-  const failed = () => { if (status) status.textContent = '资源编辑器加载失败，请收起后重新打开。'; };
+  const failed = () => formFeedback(status, '资源编辑器加载失败，请收起后重新打开。', true);
   const load = () => {
     if (!panel.open) return;
     if (!panel.dataset.resourceCss || !panel.dataset.resourceScript) { failed(); return; }

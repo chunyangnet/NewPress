@@ -103,6 +103,7 @@ type pageView struct {
 	MenuAdmin           adminNavigationView
 	Tools               adminToolsView
 	Updates             update.Snapshot
+	UpdateExtensions    []updateExtensionSummary
 	Archive             taxonomyArchiveView
 	Community           communityView
 	Account             accountView

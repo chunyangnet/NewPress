@@ -5,7 +5,7 @@ import { couponCatalog, couponSession, shopCurrencyKey } from './shop-coupon-dat
 import { serviceConfig } from './shop-service-data';
 import { paymentOrder } from './payment-data';
 import { shopKinds, shopModes, shopStatuses } from './shop-types';
-import type { ShopProduct, ShopCatalog, ShopRafflePlan, ShopRaffleQuota, ShopRaffleRound, ShopReviewSummary, ShopCatalogResponse, ShopAddress, ShopQuoteInput, ShopQuote, ShopPurchase, ShopInstallment, ShopOrder, ShopTicket, ShopOrderResponse, ShopPublicReview, ShopOwnReview, ShopReviews, ShopPending } from './shop-types';
+import type { ShopProduct, ShopCatalog, ShopRafflePlan, ShopRaffleQuota, ShopRaffleRound, ShopReviewSummary, ShopCatalogResponse, ShopAddress, ShopQuoteInput, ShopQuote, ShopPurchase, ShopInstallment, ShopOrder, ShopTicket, ShopOrderResponse, ShopPublicReview, ShopReviewReceipt, ShopOwnReview, ShopReviews, ShopPending } from './shop-types';
 
 const zero = '0001-01-01T00:00:00Z';
 const text = (value: unknown, max = 16000) => { const result = string(value); if ([...result].length > max) throw new Error('商城文字数据过长'); return result; };
@@ -174,11 +174,15 @@ export function shopReviews(value: unknown, page: number): ShopReviews {
   const v = record(value), result = { reviews: unique(v.reviews, publicReview, v => v.id, 100), summary: summary(v.summary), total: number(v.total), page: number(v.page, 1, 10000), page_size: number(v.page_size, 1, 100) };
   if (result.page !== page || result.reviews.length > result.page_size) throw new Error('评价分页未匹配请求'); return result;
 }
-export function ownShopReview(value: unknown, order: Pick<ShopOrder, 'id' | 'user_id' | 'product'>): ShopOwnReview {
+export function shopReviewReceipt(value: unknown, order: Pick<ShopOrder, 'id' | 'user_id' | 'product'>): ShopReviewReceipt {
   const v = record(value); if (v.order_id !== order.id || v.user_id !== order.user_id || v.product !== order.product) throw new Error('评价回执未匹配当前订单');
+  return { ...publicReview(v), order_id: order.id, user_id: order.user_id, product: order.product };
+}
+export function ownShopReview(value: unknown, order: Pick<ShopOrder, 'id' | 'user_id' | 'product'>): ShopOwnReview {
+  const v = record(value), receipt = shopReviewReceipt(v, order);
   integer(v.moderator_id);
-  return { ...publicReview(v), order_id: order.id, user_id: order.user_id, product: order.product, title: text(v.title, 240), hidden: boolean(v.hidden), hidden_reason: text(v.hidden_reason, 1000), updated_at: shopTime(v.updated_at, false), version: identifier(v.version), moderator_id: string(v.moderator_id) };
+  return { ...receipt, title: text(v.title, 240), hidden: boolean(v.hidden), hidden_reason: text(v.hidden_reason, 1000), updated_at: shopTime(v.updated_at, false), version: identifier(v.version), moderator_id: string(v.moderator_id) };
 }
 export function shopOrderReview(value: unknown, order: ShopOrder) {
-  const v = record(value); return { eligible: boolean(v.eligible), note: text(v.note), review: v.review === null ? null : ownShopReview(v.review, order) };
+  const v = record(value); return { eligible: boolean(v.eligible), note: text(v.note), review: v.review === null ? null : shopReviewReceipt(v.review, order) };
 }

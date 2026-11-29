@@ -10,7 +10,7 @@ import type { ShopKind } from '../shared/shop-service-types';
 import type { CouponOption, ShopCurrency, PendingCoupon } from '../shared/shop-coupon-data';
 import { couponClaim, pendingCoupon } from '../shared/shop-coupon-data';
 import type { PaymentOrder, PublicChannel } from '../shared/payment-data';
-import { shopCatalogResponse, shopSession, shopQuote, matchQuote, createdShopOrder, shopOrderResponse, shopOrderList, shopPayment, shopReviews, shopOrderReview, ownShopReview, shopOrderID, shopOrderUpdate } from '../shared/shop-data';
+import { shopCatalogResponse, shopSession, shopQuote, matchQuote, createdShopOrder, shopOrderResponse, shopOrderList, shopPayment, shopReviews, shopOrderReview, shopReviewReceipt, shopOrderID, shopOrderUpdate } from '../shared/shop-data';
 import { money as formatMoney, amountText, units, isDate, optionsFor, safeURL, raffleDeadline, rafflePhase, rafflePurchaseCapacity, raffleCountdown } from '../shared/shop-helpers';
 import { resolve as resolveServices } from '../shared/shop-services';
 
@@ -82,8 +82,40 @@ const modeLabel = (value: string) => Object.hasOwn(modes, value) ? modes[value a
   const time = createSiteTime(() => document.documentElement.dataset.siteTimezone);
   const date = (value: unknown) => isDate(value) ? time.formatDateTime(value) : '—';
   function message(text = '', target = '[data-shop-message]', error = false) { const el = $(target); el.textContent = text; el.hidden = !text; el.dataset.error = String(error); }
-  function show(dialog: HTMLDialogElement) { if (!dialog.open) dialog.showModal(); }
-  function close(dialog: HTMLDialogElement) { dialog.close(); if (dialog === checkout && !productPage.hidden) $button('[data-shop-buy]').focus(); else opener?.focus(); }
+  // Installed themes can still use the original, single scrolling dialog.
+  for (const dialog of [checkout, orderDialog]) {
+    if (dialog.querySelector(':scope > .shop-dialog-header')) continue;
+    const title = required(dialog.querySelector('h2')), dismiss = required(dialog.querySelector('.shop-close'));
+    const header = node('header', 'shop-dialog-header'), body = node('div', 'shop-dialog-body');
+    title.tabIndex = -1; body.tabIndex = 0; body.setAttribute('role', 'region'); body.setAttribute('aria-labelledby', title.id);
+    header.append(title, dismiss); body.append(...dialog.childNodes); dialog.append(header, body);
+  }
+  function syncDialogScrollLock() { document.documentElement.classList.toggle('shop-modal-open', !!root.querySelector('dialog[open]')); }
+  function show(dialog: HTMLDialogElement) {
+    if (dialog.open) return;
+    dialog.showModal(); syncDialogScrollLock(); dialog.scrollTop = 0;
+    const body = dialog.querySelector('.shop-dialog-body'); if (body) body.scrollTop = 0;
+    dialog.querySelector<HTMLElement>('.shop-dialog-header h2')?.focus({ preventScroll: true });
+  }
+  function close(dialog: HTMLDialogElement) {
+    if (state.busy) return;
+    dialog.close();
+    const launcher = !productPage.hidden ? $button('[data-shop-buy]') : opener;
+    launcher?.focus({ preventScroll: true });
+  }
+  function bindDialogDismiss(dialog: HTMLDialogElement, dismiss: () => void) {
+    let startedOutside = false;
+    const outside = (event: MouseEvent) => {
+      const rect = dialog.getBoundingClientRect();
+      return event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom);
+    };
+    dialog.addEventListener('pointerdown', event => { startedOutside = outside(event); });
+    dialog.addEventListener('pointercancel', () => { startedOutside = false; });
+    dialog.addEventListener('click', event => { if (startedOutside && outside(event)) dismiss(); startedOutside = false; });
+    dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
+    dialog.addEventListener('close', syncDialogScrollLock);
+  }
+  for (const dialog of [checkout, orderDialog]) bindDialogDismiss(dialog, () => close(dialog));
   function setBusy(value: boolean) { state.busy = value; required(purchase.querySelector('fieldset')).disabled = value; if (state.product) updateSelection(); updateConfirmButton(); applyRaffleCutoff(); confirm.querySelectorAll('input').forEach(el=>{el.disabled=value;}); root.querySelectorAll<HTMLInputElement>('[data-shop-order-channel] input').forEach(el=>{el.disabled=value;}); $buttons('[data-shop-checkout-close],[data-shop-order-close],[data-shop-order-sync],[data-shop-order-cancel]').forEach(el => { el.disabled = value; }); }
   const tag = (text: string, accent = false) => { const el = node('span', 'shop-tag', text); el.dataset.accent = String(accent); return el; };
   const empty = (title: string, text: string) => { const el = node('div', 'shop-empty'); el.append(node('strong', '', title), node('p', '', text)); return el; };
@@ -229,14 +261,17 @@ const modeLabel = (value: string) => Object.hasOwn(modes, value) ? modes[value a
   if (!couponDialog.querySelector('[data-shop-coupon-message]')) {
     const feedback=node('p','shop-coupon-feedback');feedback.dataset.shopCouponMessage='';feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');couponDialog.querySelector('[data-shop-market-coupon-list]')?.before(feedback);
   }
+  const couponList = $('[data-shop-market-coupon-list]');
+  couponList.tabIndex = 0; couponList.setAttribute('role', 'region'); couponList.setAttribute('aria-label', '优惠券列表');
   couponDialog.addEventListener('close', () => { couponLauncher?.focus({preventScroll:true}); });
-  couponDialog.addEventListener('click', event => { if (event.target !== couponDialog) return; const rect = couponDialog.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) couponDialog.close(); });
-  function showMarketCoupons() {
+  bindDialogDismiss(couponDialog, () => couponDialog.close());
+  function showMarketCoupons(launcher?: HTMLElement) {
     if ($('[data-shop-catalog]').hidden) { location.href = '/shop/?coupons=1'; return; }
     const dialog = $('[data-shop-market-coupons]') as HTMLDialogElement;
-    couponLauncher = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    renderMarketCoupons(); if (!dialog.open) dialog.showModal();
-    dialog.querySelector<HTMLElement>('[data-shop-coupons-close]')?.focus();
+    couponLauncher = launcher ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    renderMarketCoupons(); if (!dialog.open) dialog.showModal(); syncDialogScrollLock();
+    $('[data-shop-market-coupon-list]').scrollTop = 0;
+    dialog.querySelector<HTMLElement>('[data-shop-coupons-close]')?.focus({ preventScroll: true });
   }
   function renderProducts() {
     if (!state.catalog) return;
@@ -632,7 +667,7 @@ const modeLabel = (value: string) => Object.hasOwn(modes, value) ? modes[value a
       const footer=node('div','shop-review-form-footer'),anonymous=node('label','shop-review-anonymous'),check=node('input'),count=node('output','','0 / 2000');check.type='checkbox';check.name='anonymous';anonymous.append(check,document.createTextNode('匿名评价'));footer.append(anonymous,count);textarea.addEventListener('input',()=>count.textContent=`${textarea.value.length} / 2000`);fieldset.append(footer);
       const submit=node('button','ui-button ui-button-primary','提交评价');submit.type='submit';fieldset.append(submit);const status=node('p','shop-note');status.setAttribute('role','status');form.append(fieldset,status);host.append(form,node('p','shop-note','每笔订单可评价一次。公开昵称会作部分隐藏处理，请勿填写联系方式或订单密钥。'));
       form.addEventListener('submit',async event=>{event.preventDefault();if(fieldset.disabled||state.busy)return;const input={rating:Number(new FormData(form).get('rating')),content:textarea.value.trim(),anonymous:check.checked};if(!input.content){status.textContent='请填写评价内容。';return;}fieldset.disabled=true;status.textContent='正在提交评价…';
-        try{const result=await api(`/orders/${encodeURIComponent(id)}/review`,'POST',input);if(!active(epoch)||state.order?.id!==id||state.owner!==owner)return;const review=ownShopReview(result.review,o);if(review.rating!==input.rating||review.content!==input.content||review.anonymous!==input.anonymous)throw new Error('评价回执未匹配，请先刷新核对已有评价');host.replaceChildren(node('h3','','商品评价'),reviewCard(review),node('p','shop-note','评价已提交'));if(state.product?.key===o.product)void loadReviews();void loadCatalog().catch(()=>{});}
+        try{const result=await api(`/orders/${encodeURIComponent(id)}/review`,'POST',input);if(!active(epoch)||state.order?.id!==id||state.owner!==owner)return;const review=shopReviewReceipt(result.review,o);if(review.rating!==input.rating||review.content!==input.content||review.anonymous!==input.anonymous)throw new Error('评价回执未匹配，请先刷新核对已有评价');host.replaceChildren(node('h3','','商品评价'),reviewCard(review),node('p','shop-note','评价已提交'));if(state.product?.key===o.product)void loadReviews();void loadCatalog().catch(()=>{});}
         catch(caught){if(!active(epoch)||state.order?.id!==id||state.owner!==owner)return;status.textContent=failure(caught).message;fieldset.disabled=false;}
       });
     }catch(caught){const error = failure(caught);if(state.order?.id!==id||state.owner!==owner||serial!==state.orderReviewSerial)return;host.replaceChildren(node('p','shop-note',error.message));const retry=button('重新读取评价');retry.addEventListener('click',()=>loadOrderReview(o));host.append(retry);}
@@ -946,12 +981,12 @@ const modeLabel = (value: string) => Object.hasOwn(modes, value) ? modes[value a
     const target = event.target; if (retired || !(target instanceof Element)) return;
     const category=target.closest<HTMLElement>('[data-shop-category]');if(category){state.category=(category.dataset.shopCategory || '');renderProducts();}
     const currency=target.closest<HTMLElement>('[data-shop-currency]');if(currency){state.currency=(currency.dataset.shopCurrency || '');renderProducts();}
-    const shortcut=target.closest<HTMLElement>('[data-shop-shortcut]');if(shortcut){if((shortcut.dataset.shopShortcut || '')==='coupon')showMarketCoupons();else{state.filter=(shortcut.dataset.shopShortcut || '')==='kind'?(shortcut.dataset.value || ''):'all';state.modeFilter=(shortcut.dataset.shopShortcut || '')==='mode'?(shortcut.dataset.value || ''):'';renderProducts();}}
+    const shortcut=target.closest<HTMLElement>('[data-shop-shortcut]');if(shortcut){if((shortcut.dataset.shopShortcut || '')==='coupon')showMarketCoupons(shortcut);else{state.filter=(shortcut.dataset.shopShortcut || '')==='kind'?(shortcut.dataset.value || ''):'all';state.modeFilter=(shortcut.dataset.shopShortcut || '')==='mode'?(shortcut.dataset.value || ''):'';renderProducts();}}
     const featured=target.closest<HTMLElement>('[data-shop-featured] button[data-shop-featured]');if(featured){state.featuredIndex=Number((featured.dataset.shopFeatured || ''));renderFeatured();}
     if(target.closest<HTMLElement>('[data-shop-featured-prev]')){state.featuredIndex--;renderFeatured();}if(target.closest<HTMLElement>('[data-shop-featured-next]')){state.featuredIndex++;renderFeatured();}
     const filters=target.closest<HTMLElement>('[data-shop-filter-toggle]');if(filters){const panel=$('#shop-market-filter-panel');panel.hidden=!panel.hidden;filters.setAttribute('aria-expanded',String(!panel.hidden));}
     const density=target.closest<HTMLElement>('[data-shop-density]');if(density){const compact=density.getAttribute('aria-pressed')!=='true';density.setAttribute('aria-pressed',String(compact));density.setAttribute('aria-label',compact?'切换为大图商品网格':'切换为紧凑商品网格');$('[data-shop-products]').dataset.compact=String(compact);}
-    if(target.closest<HTMLElement>('[data-shop-rail-coupons]'))showMarketCoupons();if(target.closest<HTMLElement>('[data-shop-coupons-close]'))($('[data-shop-market-coupons]') as HTMLDialogElement).close();
+    const couponRail = target.closest<HTMLElement>('[data-shop-rail-coupons]'); if(couponRail)showMarketCoupons(couponRail);if(target.closest<HTMLElement>('[data-shop-coupons-close]'))($('[data-shop-market-coupons]') as HTMLDialogElement).close();
     const couponTabButton = target.closest<HTMLElement>('[data-shop-coupon-tab]'); if (couponTabButton) { message('', '[data-shop-coupon-message]'); couponTab = couponTabButton.dataset.shopCouponTab || 'available'; renderMarketCoupons(); }
     if(target.closest<HTMLElement>('[data-shop-top]'))window.scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
     const claim=target.closest<HTMLElement>('[data-shop-claim]');if(claim instanceof HTMLButtonElement){state.pendingCouponClaim=(claim.dataset.shopClaim || '');claim.disabled=true;claimCoupon((claim.dataset.shopClaim || '')).catch(error=>couponMessage(error.message,true)).finally(()=>{if(claim.isConnected)claim.disabled=false;});}
@@ -1008,7 +1043,6 @@ const modeLabel = (value: string) => Object.hasOwn(modes, value) ? modes[value a
   $('[data-shop-orders-refresh]').addEventListener('click', () => loadOrders().catch(e => message(e.message, '[data-shop-message]', true)));
   inputField(purchase, 'quantity').addEventListener('input', event => { const input=inputField(purchase, 'quantity');if(input.value!==''&&Number.isFinite(Number(input.value)))updateSelection(); });
   $input('[data-shop-quantity-range]').addEventListener('input',event=>{inputField(purchase, 'quantity').value=$input('[data-shop-quantity-range]').value;updateSelection();});
-  checkout.addEventListener('cancel', event => { if (state.busy) event.preventDefault(); });
   orderDialog.addEventListener('close', () => { clearTimeout(state.poll); state.orderSerial++;state.orderReviewSerial=(state.orderReviewSerial||0)+1; $('[data-shop-payment]').replaceChildren(); $('[data-shop-order-review]').replaceChildren();state.order = null; });
   document.addEventListener('chunnel:session', event => {
     if (retired || !event.detail || typeof event.detail.authenticated !== 'boolean') return;
@@ -1045,8 +1079,9 @@ const modeLabel = (value: string) => Object.hasOwn(modes, value) ? modes[value a
     const productRoute = Boolean(productMatch);
     root.dataset.shopView = productRoute ? 'product' : ordersPage ? 'orders' : 'catalog';
     $$('[data-shop-rail]').forEach(el=>{if((el.dataset.shopRail==='orders')===ordersPage)el.setAttribute('aria-current','page');});
-    if(new URLSearchParams(location.search).has('coupons')&&!ordersPage&&!productRoute)showMarketCoupons();
     $('[data-shop-catalog]').hidden = ordersPage || productRoute; $('[data-shop-orders]').hidden = !ordersPage; productPage.hidden = !productRoute; productContent.hidden = true; productLoading.hidden = !productRoute;
+    // Publish the page view before opening coupons; a hidden catalog redirects.
+    if(new URLSearchParams(location.search).has('coupons')&&!ordersPage&&!productRoute)showMarketCoupons();
     $('[data-shop-store-crumb]').hidden = productRoute; $('[data-shop-store-heading]').hidden = productRoute; $('[data-shop-store-tabs]').hidden = productRoute;
     $$('[data-shop-tab]').forEach(el => { if ((el.dataset.shopTab === 'orders') === ordersPage) el.setAttribute('aria-current', 'page'); });
     try { const session = await client.getSession(); if (retired) return; identity(session); await loadCatalog(); if (retired) return; if(session.authenticated)await loadPersonal(session); const query = new URLSearchParams(location.search);if(query.has('claim')){const clean = new URL(location.href); clean.searchParams.delete('claim'); history.replaceState(history.state, '', clean.pathname + clean.search + clean.hash);state.pendingCouponClaim=(query.get('claim') || '');if(session.authenticated)await claimCoupon(state.pendingCouponClaim);else{document.querySelector<HTMLElement>('[data-account-login]')?.click();message('登录后即可领取这张优惠券。');}} if (ordersPage && session.authenticated) await loadOrders(); if (query.has('order') && session.authenticated) await openOrder((query.get('order') || '')); const requestedProduct = productRoute ? routeProduct : query.get('product'); if (requestedProduct && !productRoute) { location.replace(`${productURL(requestedProduct)}${location.search}`); return; } if (requestedProduct) { const opened = openProduct(requestedProduct); if (opened && state.product?.mode === 'group' && query.has('group')) inputField(purchase, 'group_id').value = (query.get('group') || ''); if (opened && query.has('coupon') && chooseValue($('[data-shop-coupon-choices]'),'coupon',(query.get('coupon') || ''))) updateSelection(); if (opened && !productRoute) history.replaceState(null, '', `${productURL(requestedProduct)}${location.search}`); } }

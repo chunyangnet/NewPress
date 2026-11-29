@@ -704,7 +704,7 @@ html[data-theme=dark] .shop-raffle-gift { opacity: .35; }
 .shop-coupon-tabs { display:flex; gap:20px; padding:0 28px; border-bottom:1px solid var(--shop-line); }
 .shop-coupon-tabs button { border:0; border-bottom:2px solid transparent; background:none; color:var(--muted); padding:13px 0; font:inherit; font-size:13px; cursor:pointer; }
 .shop-coupon-tabs button[aria-pressed=true] { color:var(--shop-accent); border-bottom-color:var(--shop-accent); font-weight:650; }
-.shop-room .shop-coupon-dialog .shop-coupon-list { padding:24px 28px; overflow-y:auto; overscroll-behavior:contain; gap:16px; grid-template-columns:1fr; }
+.shop-room .shop-coupon-dialog .shop-coupon-list { min-height:0; padding:24px 28px; overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; gap:16px; grid-template-columns:1fr; }
 .shop-room .shop-coupon-dialog .shop-market-coupon { padding:20px; border-radius:12px; gap:18px; background:color-mix(in srgb,var(--shop-accent) 3%,var(--shop-surface)); }
 .shop-room .shop-coupon-dialog .shop-market-coupon>strong { min-width:100px; font-size:30px; text-align:center; font-variant-numeric:tabular-nums; }
 .shop-room .shop-coupon-dialog .shop-market-coupon>div { padding-left:18px; border-left:1px dashed var(--shop-line); gap:7px; }
@@ -718,3 +718,58 @@ html[data-theme=dark] .shop-raffle-gift { opacity: .35; }
 @media(prefers-reduced-motion:reduce) { .shop-room .shop-coupon-dialog[open] { animation:none; } }
 
 .shop-coupon-feedback[data-error=true] { color:var(--danger,#bd3b42); }.shop-coupon-login { justify-self:center; padding:10px 20px; border:0; border-radius:8px; background:var(--shop-accent); color:var(--shop-surface); cursor:pointer; }
+
+/* Keep the title and dismissal control outside the scrolling content. */
+html.shop-modal-open,html.shop-modal-open body { overflow:hidden; }
+html.shop-modal-open { scrollbar-gutter:stable; }
+.shop-room :is(.shop-checkout-dialog,.shop-order-dialog) {
+  position:fixed; inset:0; box-sizing:border-box; margin:auto; padding:0;
+  max-height:calc(100dvh - 32px); border-radius:16px; overflow:hidden;
+}
+.shop-room :is(.shop-checkout-dialog,.shop-order-dialog)[open] { display:flex; flex-direction:column; }
+.shop-dialog-header {
+  display:flex; flex:none; align-items:center; justify-content:space-between; gap:20px;
+  padding:18px 24px; border-bottom:1px solid var(--shop-line); background:var(--shop-surface);
+}
+.shop-room .shop-dialog-header h2 { min-width:0; margin:0; font-size:22px; line-height:1.4; overflow-wrap:anywhere; }
+.shop-dialog-header h2:focus { outline:none; }
+.shop-dialog-body { min-height:0; padding:8px 24px 24px; overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; }
+.shop-room :is(.shop-dialog-body,.shop-coupon-list):focus-visible { outline:2px solid var(--shop-accent); outline-offset:-3px; }
+.shop-room :is(.shop-dialog-header .shop-close,[data-shop-coupons-close]) {
+  position:static; display:grid; place-items:center; flex:0 0 44px; box-sizing:border-box;
+  width:44px; height:44px; min-width:44px; min-height:44px; margin:0; padding:0;
+  border:1px solid transparent; border-radius:12px; background:var(--shop-soft); color:var(--muted);
+  cursor:pointer; transition:background-color .15s,color .15s,border-color .15s;
+}
+.shop-room :is(.shop-dialog-header .shop-close,[data-shop-coupons-close]) .icon { display:block; width:20px; height:20px; }
+.shop-room :is(.shop-dialog-header .shop-close,[data-shop-coupons-close]):hover:not(:disabled) {
+  background:color-mix(in srgb,var(--shop-accent) 10%,var(--shop-surface)); color:var(--shop-accent); border-color:var(--shop-line);
+}
+.shop-room :is(.shop-dialog-header .shop-close,[data-shop-coupons-close]):focus-visible { outline:2px solid var(--shop-accent); outline-offset:3px; }
+.shop-room :is(.shop-dialog-header .shop-close,[data-shop-coupons-close]):disabled { opacity:.45; cursor:wait; }
+.shop-coupon-tabs,.shop-coupon-feedback { flex:none; }
+.shop-room .shop-coupon-dialog>header { gap:16px; }
+.shop-room .shop-coupon-dialog>header>div { min-width:0; }
+@media(max-width:760px) {
+  .shop-dialog-header { gap:12px; padding:12px 16px; }
+  .shop-room .shop-dialog-header h2 { font-size:20px; }
+  .shop-dialog-body { padding:4px 16px max(20px,env(safe-area-inset-bottom)); }
+}
+@media(max-width:600px) {
+  .shop-room .shop-coupon-dialog .shop-market-coupon { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.4fr); gap:12px; }
+  .shop-room .shop-coupon-dialog .shop-market-coupon>strong { min-width:0; font-size:clamp(18px,5.6vw,24px); overflow-wrap:anywhere; }
+  .shop-room .shop-coupon-dialog .shop-market-coupon>div { min-width:0; padding-left:12px; }
+  .shop-room .shop-coupon-dialog .shop-market-coupon>button { grid-column:2; justify-self:end; margin-left:0; }
+}
+@media(max-height:480px) {
+  .shop-room .shop-coupon-dialog>header { padding:12px 18px; align-items:center; }
+  .shop-room .shop-coupon-dialog h2 { margin:0; font-size:20px; }
+  .shop-coupon-eyebrow,.shop-coupon-dialog>header p { display:none; }
+  .shop-coupon-dialog>footer { padding-block:10px; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .shop-room :is(.shop-dialog-header .shop-close,[data-shop-coupons-close]) { transition:none; }
+}
+@media(forced-colors:active) {
+  .shop-room :is(.shop-dialog-header .shop-close,[data-shop-coupons-close]) { border-color:ButtonText; color:ButtonText; }
+}

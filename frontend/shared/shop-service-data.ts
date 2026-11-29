@@ -40,14 +40,14 @@ export function collectServices(config: Required<ServiceConfig>, library: Servic
   if (result.items.length > library.limit) throw new Error(`最多添加 ${library.limit} 项服务说明。`);
   for (const [index, item] of result.items.entries()) {
     item.title = item.title.trim(); item.description = item.description.trim(); item.link = (item.link || '').trim();
-    const error = !item.title || [...item.title].length > 24 || /[<>\r\n\u0000]/.test(item.title) ? '标题需填写 1 至 24 字'
-      : [...item.description].length > 100 || /[<>\u0000]/.test(item.description) ? '说明最多 100 字，不能包含标签'
-      : item.link && !safeLink(item.link) ? '链接请使用站内路径或 HTTPS 地址'
-      : !library.icons.some(icon => icon.key === item.icon) ? '请选择有效图标'
-      : item.template && (selected.has(item.template) || !library.templates.some(template => template.template === item.template)) ? '模板不存在或重复' : '';
-    if (error) throw new ServiceInputError(index, `服务说明第 ${index + 1} 项：${error}。`);
+    const invalid = (field: string, message: string): never => { throw new ServiceInputError(index, `服务说明第 ${index + 1} 项：${message}。`, field); };
+    if (!item.title || [...item.title].length > 24 || /[<>\r\n\u0000]/.test(item.title)) invalid('title', '标题需填写 1 至 24 字，不能包含标签或换行');
+    if ([...item.description].length > 100 || /[<>\u0000]/.test(item.description)) invalid('description', '说明最多 100 字，不能包含标签');
+    if (item.link && !safeLink(item.link)) invalid('link', '跳转地址请使用站内路径或 HTTPS 地址');
+    if (!library.icons.some(icon => icon.key === item.icon)) invalid('icon', '请选择有效图标');
+    if (item.template && (selected.has(item.template) || !library.templates.some(template => template.template === item.template))) invalid('template', '模板不存在或重复，请移除此项后重新选择');
     if (item.template) selected.add(item.template);
   }
   return result.mode === 'auto' && !result.items.length ? null : result;
 }
-export class ServiceInputError extends Error { constructor(readonly index: number, message: string) { super(message); } }
+export class ServiceInputError extends Error { constructor(readonly index: number, message: string, readonly field = 'title') { super(message); } }

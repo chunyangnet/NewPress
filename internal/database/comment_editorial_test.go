@@ -13,11 +13,11 @@ func TestCommentEditAndStaffReplyKeepPostgreSQLTransactionContracts(t *testing.T
 	}
 	text := string(source)
 	assertTransactionMarkers(t, isolateCommentRepositoryMethod(t, text, "Edit", "RestoreRevision"), []string{
-		"comment.NormalizeEditInput(input)",
 		"repository.pool.Begin(ctx)",
 		"defer tx.Rollback(ctx)",
 		"FOR UPDATE",
 		"current.Version != mutation.ExpectedVersion",
+		"comment.NormalizeEditInput(input, current.UserID)",
 		"INSERT INTO np_comment_revisions",
 		"UPDATE np_comments",
 		"INSERT INTO np_audit_events",

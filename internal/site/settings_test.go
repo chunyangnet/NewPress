@@ -21,7 +21,7 @@ func TestManagerPersistsAtomicallyAndRejectsStaleRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	initial := manager.Snapshot()
-	if initial.Revision == "" || initial.FieldCount != 107 || len(initial.Groups) != 14 {
+	if initial.Revision == "" || initial.FieldCount != 108 || len(initial.Groups) != 14 {
 		t.Fatalf("initial snapshot = %#v", initial)
 	}
 	if initial.Settings.Discussion != defaultDiscussionSettings() {

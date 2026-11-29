@@ -243,6 +243,35 @@ func shopFrontendBrowserFixture(t *testing.T, directory string, admin bool) {
 				return
 			}
 			writeJSON(w, 200, map[string]any{"order": shop.PublicOrder(order)})
+		case "review":
+			var input struct {
+				OrderID string `json:"order_id"`
+				Product string `json:"product"`
+				Variant string `json:"variant"`
+				shop.ReviewInput
+			}
+			if err = json.Unmarshal([]byte(r.URL.Query().Get("input")), &input); err != nil {
+				http.Error(w, err.Error(), 422)
+				return
+			}
+			order, err := clone.Create(r.Context(), shop.Purchase{QuoteInput: shop.QuoteInput{Product: input.Product, Variant: input.Variant, Quantity: 1}, UserID: user, Version: state.Catalog.Version, RequestID: "browser-review-receipt", Accepted: true})
+			if err != nil {
+				s.shopError(w, r, err)
+				return
+			}
+			if _, err = clone.MarkPaid(r.Context(), shop.PaymentReceipt{OrderID: order.ID, UserID: user, Index: 0, Reference: "browser-review-payment", Amount: order.Total, Currency: order.Currency}); err != nil {
+				s.shopError(w, r, err)
+				return
+			}
+			review, err := clone.CreateReview(r.Context(), user, order.ID, "验收买家", input.ReviewInput)
+			if err != nil {
+				s.shopError(w, r, err)
+				return
+			}
+			// The browser owns synthetic orders; only bind the real service receipt
+			// to its order ID. Keep every other field from the production projection.
+			review.OrderID = input.OrderID
+			writeJSON(w, 200, map[string]any{"review": review})
 		default:
 			http.NotFound(w, r)
 		}

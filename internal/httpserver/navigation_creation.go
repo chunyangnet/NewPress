@@ -23,7 +23,15 @@ func (s *Server) createNavigationAPISubmission(writer http.ResponseWriter, reque
 	if s.replayNavigationCreation(writer, request, creation) {
 		return
 	}
+	principal, ok := s.refreshNavigationWrite(writer, request)
+	if !ok {
+		return
+	}
+	creation.Actor = navigationAPIActor(principal)
 	result, err := s.navigation.CreateOnce(request.Context(), creation)
+	if !s.recheckNavigationAccess(writer, request) {
+		return
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, idempotency.ErrConflict), errors.Is(err, idempotency.ErrCapacity):
@@ -40,6 +48,9 @@ func (s *Server) createNavigationAPISubmission(writer http.ResponseWriter, reque
 
 func (s *Server) replayNavigationCreation(writer http.ResponseWriter, request *http.Request, creation navigation.Creation) bool {
 	result, err := s.navigation.FindCreation(request.Context(), creation.Key, creation.Fingerprint)
+	if !s.recheckNavigationAccess(writer, request) {
+		return true
+	}
 	if errors.Is(err, navigation.ErrNotFound) {
 		return false
 	}
@@ -55,6 +66,9 @@ func (s *Server) replayNavigationCreation(writer http.ResponseWriter, request *h
 
 func (s *Server) writeNavigationCreationResult(writer http.ResponseWriter, request *http.Request, id int64, replayed bool) {
 	menu, err := s.navigation.Get(request.Context(), id)
+	if !s.recheckNavigationAccess(writer, request) {
+		return
+	}
 	if err != nil {
 		slog.Error("load idempotent navigation result", "id", id, "error", err, "request_id", request.Header.Get("X-Request-ID"))
 		s.writeAPIError(writer, request, http.StatusConflict, "request.idempotency_result_unavailable", "幂等请求已完成，但原菜单暂时不可读取", map[string]any{"resource_id": id})
@@ -63,7 +77,7 @@ func (s *Server) writeNavigationCreationResult(writer http.ResponseWriter, reque
 	if replayed {
 		writer.Header().Set("Idempotency-Replayed", "true")
 	}
-	s.writeNavigationMenuAPISuccess(writer, http.StatusCreated, menu, true)
+	s.writeNavigationMenuAPISuccess(writer, request, http.StatusCreated, menu, true)
 }
 
 func (s *Server) writeNavigationCreationUnconfirmed(writer http.ResponseWriter, request *http.Request, err error) {

@@ -224,7 +224,7 @@ func NormalizeCreateInput(input CreateInput) (CreateInput, map[string]string) {
 	if !validText(input.AuthorName, 1, MaxAuthorNameRunes, false) {
 		fields["author_name"] = fmt.Sprintf("称呼需为 1–%d 个字符且不能包含控制字符", MaxAuthorNameRunes)
 	}
-	if len(input.AuthorEmail) > MaxAuthorEmailBytes || !validEmail(input.AuthorEmail) {
+	if !validAuthorEmail(input.AuthorEmail, input.UserID) {
 		fields["author_email"] = "请输入有效且不超过 320 字节的邮箱地址"
 	}
 	if !ValidStatus(input.Status) {
@@ -242,7 +242,9 @@ func NormalizeCreateInput(input CreateInput) (CreateInput, map[string]string) {
 	return input, fields
 }
 
-func NormalizeEditInput(input EditInput) (EditInput, map[string]string) {
+// NormalizeEditInput receives the immutable author identity from the stored
+// comment, never from editable form fields. Account comments may omit email.
+func NormalizeEditInput(input EditInput, userID int64) (EditInput, map[string]string) {
 	fields := make(map[string]string)
 	if !utf8.ValidString(input.AuthorEmail) {
 		fields["author_email"] = "邮箱地址必须是有效的 UTF-8 文本"
@@ -254,7 +256,7 @@ func NormalizeEditInput(input EditInput) (EditInput, map[string]string) {
 	if !validText(input.AuthorName, 1, MaxAuthorNameRunes, false) {
 		fields["author_name"] = fmt.Sprintf("称呼需为 1–%d 个字符且不能包含控制字符", MaxAuthorNameRunes)
 	}
-	if len(input.AuthorEmail) > MaxAuthorEmailBytes || !validEmail(input.AuthorEmail) {
+	if !validAuthorEmail(input.AuthorEmail, userID) {
 		fields["author_email"] = "请输入有效且不超过 320 字节的邮箱地址"
 	}
 	if !validText(input.ContentSource, 1, MaxContentRunes, true) || len(input.ContentSource) > MaxContentBytes {
@@ -280,7 +282,7 @@ func NormalizeReplyInput(input ReplyInput) (ReplyInput, map[string]string) {
 	}
 	normalized, editFields := NormalizeEditInput(EditInput{
 		AuthorName: input.AuthorName, AuthorEmail: input.AuthorEmail, ContentSource: input.ContentSource,
-	})
+	}, input.UserID)
 	input.AuthorName = normalized.AuthorName
 	input.AuthorEmail = normalized.AuthorEmail
 	input.ContentSource = normalized.ContentSource
@@ -449,6 +451,10 @@ func containsDisallowedControl(value string, allowNewline bool) bool {
 		return true
 	}
 	return false
+}
+
+func validAuthorEmail(value string, userID int64) bool {
+	return value == "" && userID > 0 || len(value) <= MaxAuthorEmailBytes && validEmail(value)
 }
 
 func validEmail(value string) bool {

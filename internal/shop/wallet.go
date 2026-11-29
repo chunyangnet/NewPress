@@ -96,8 +96,11 @@ func (s *Service) validateCurrencies(ctx context.Context, c *Catalog) error {
 		if err != nil {
 			return err
 		}
-		if cfg.Precision != p.Precision || p.Enabled && !cfg.Enabled {
-			return ErrInvalid
+		if cfg.Precision != p.Precision {
+			return productInvalid(*p, "currency", -1, "计价货币的金额精度已变化，请重新读取商品后选择计价货币。")
+		}
+		if p.Enabled && !cfg.Enabled {
+			return productInvalid(*p, "currency", -1, "所选计价货币已停用，请选择已启用的货币后上架商品。")
 		}
 	}
 	return nil

@@ -2,6 +2,7 @@ package content
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 )
@@ -18,10 +19,59 @@ var publicSearchCase = func() map[rune]rune {
 // NormalizePublicSearchText has a versioned, locale-independent SQL equivalent.
 // It folds simple lowercase and whitespace, without stemming or accent removal.
 func NormalizePublicSearchText(value string) string {
+	// Most stored labels and repeated query fields already satisfy the frozen
+	// rules. Return that immutable string without allocating a second copy.
+	// Once a change is needed, normalize only the remaining suffix; the prefix
+	// was checked byte-for-byte and can be copied directly.
+	for index, c := range value {
+		changed := false
+		if c < utf8.RuneSelf {
+			changed = c >= 'A' && c <= 'Z' || c >= '\t' && c <= '\r' ||
+				c == ' ' && (index == 0 || index+1 == len(value) || value[index-1] == ' ')
+		} else if strings.ContainsRune(publicSearchSpaces, c) {
+			changed = true
+		} else if _, ok := publicSearchCase[c]; ok {
+			changed = true
+		} else if c == utf8.RuneError {
+			_, size := utf8.DecodeRuneInString(value[index:])
+			changed = size == 1
+		}
+		if !changed {
+			continue
+		}
+		// Let the suffix normalizer handle a preceding space too. Otherwise
+		// a following whitespace change could emit a duplicate/trailing space.
+		if index > 0 && value[index-1] == ' ' {
+			index--
+		}
+		return normalizePublicSearchChanged(value, index)
+	}
+	return value
+}
+
+// Normalize complete fields directly. Unlike HTML text tokens, these have no
+// pending UTF-8 bytes, so the loop can fold ASCII without a per-rune method call.
+func normalizePublicSearchChanged(value string, start int) string {
 	var out strings.Builder
 	out.Grow(len(value))
+	out.WriteString(value[:start])
 	space := false
-	for _, c := range value {
+	for _, c := range value[start:] {
+		if c < utf8.RuneSelf {
+			if c == ' ' || c >= '\t' && c <= '\r' {
+				space = out.Len() > 0
+				continue
+			}
+			if space {
+				out.WriteByte(' ')
+				space = false
+			}
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			out.WriteByte(byte(c))
+			continue
+		}
 		if strings.ContainsRune(publicSearchSpaces, c) {
 			space = out.Len() > 0
 			continue
@@ -42,17 +92,16 @@ func NormalizePublicSearchText(value string) string {
 // Attributes, comments, scripts and dynamic widget data are not searchable.
 func PublicSearchBody(contentHTML string) string {
 	tokens := html.NewTokenizer(strings.NewReader(contentHTML))
-	var text strings.Builder
-	text.Grow(len(contentHTML))
+	var text publicSearchNormalizer
 	ignored := 0
 	for {
 		kind := tokens.Next()
 		switch kind {
 		case html.ErrorToken:
-			return NormalizePublicSearchText(text.String())
+			return text.finish()
 		case html.TextToken:
 			if ignored == 0 {
-				text.Write(tokens.Text())
+				text.write(tokens.Text())
 			}
 		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
 			name, _ := tokens.TagName()
@@ -66,7 +115,7 @@ func PublicSearchBody(contentHTML string) string {
 				}
 			}
 			if ignored == 0 && publicSearchBlock(tag) {
-				text.WriteByte(' ')
+				text.write([]byte{' '})
 			}
 		}
 	}
@@ -88,6 +137,13 @@ func PublicSearchScore(post Post, normalizedNeedle string) int {
 	if normalizedNeedle == "" {
 		return 0
 	}
+	return publicSearchScore(post, normalizedNeedle, PublicSearchBody(post.ContentHTML))
+}
+
+func publicSearchScore(post Post, normalizedNeedle, normalizedBody string) int {
+	if normalizedNeedle == "" {
+		return 0
+	}
 	score := 0
 	for _, field := range []struct {
 		value  string
@@ -105,7 +161,7 @@ func PublicSearchScore(post Post, normalizedNeedle string) int {
 			}
 		}
 	}
-	if strings.Contains(PublicSearchBody(post.ContentHTML), normalizedNeedle) {
+	if strings.Contains(normalizedBody, normalizedNeedle) {
 		score++
 	}
 	return score

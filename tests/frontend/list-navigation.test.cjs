@@ -6,7 +6,7 @@ const {loadModule} = require('./helpers/typescript.cjs');
 
 function fixture(kind) {
   const home = kind === 'home';
-  const requests = [], redirects = [], positions = [], entries = [], timers = new Map();
+  const requests = [], redirects = [], positions = [], entries = [], timers = new Map(), events = new Map(), classes = new Set();
   let timerID = 0;
   const location = new URL(`https://example.test/${home ? '' : 'explore/'}`);
   location.assign = url => redirects.push(url);
@@ -24,7 +24,7 @@ function fixture(kind) {
     replaceState(state, title, url) { this.state = state; if (url) location.href = url; },
     pushState(state, title, url) { entries.push(this.state); this.state = state; location.href = url; },
   };
-  const window = { scrollY: 780, scrollTo({ top }) { positions.push(top); this.scrollY = top; } };
+  const window = { scrollY: 780, scrollTo({ top }) { positions.push(top); this.scrollY = top; }, addEventListener(type, callback) { events.set(type, callback); } };
   const errors = [];
   window.ChunnelScroll = {
     keep(change, position = {}) { const top = position.top ?? window.scrollY; const result = change(); if (top !== window.scrollY) window.scrollTo({ top }); return result; },
@@ -38,12 +38,13 @@ function fixture(kind) {
   };
   const count = { innerHTML: '9' }, facts = { innerHTML: '9 articles, updated' };
   const discovery = {
-    classList: { add() {}, remove() {} },
+    classList: { add(name) { classes.add(name); }, remove(name) { classes.delete(name); } },
+    addEventListener() {},
     querySelector: selector => selector === '[data-discovery-results]' ? region : ({ '[data-discovery-search]': form, '.explore-hero h1 .portal-count': count, '.explore-facts': facts })[selector] || null,
     querySelectorAll: () => [],
   };
   const context = {
-    URL, AbortController, history, location, window, document: { title: 'initial', querySelector() { return null; } }, discovery,
+    URL, AbortController, history, location, window, document: { title: 'initial', querySelector() { return null; }, addEventListener() {} }, discovery,
     feedRequest: null, discoveryRequest: null, feedScrollTimer: null, discoveryScrollTimer: null,
     feedLocation: location.pathname + location.search, discoveryLocation: location.pathname + location.search,
     setTimeout(callback, delay) { timers.set(++timerID, { callback, delay }); return timerID; },
@@ -56,7 +57,7 @@ function fixture(kind) {
     fetch(url, options) {
       return new Promise((resolve, reject) => requests.push({
         url, signal: options.signal, reject,
-        resolve(label, values = {}) { resolve({ ok: true, headers: { get: () => 'text/html' }, text: async () => ({ label, ...values }) }); },
+        resolve(label, values = {}) { resolve({ ok: true, url: values.url, headers: { get: () => 'text/html' }, text: async () => ({ label, ...values }) }); },
       }));
     },
     DOMParser: class {
@@ -79,12 +80,63 @@ function fixture(kind) {
   if (home) {
     context.document.querySelector = context.$;
     context.document.addEventListener = () => {};
-    window.addEventListener = () => {};
     const controller = loadModule('frontend/themes/chunnel/home-feed-controller.ts',context).createHomeFeed();
     context.navigate = controller.loadFeed; context.switchView = controller.applyFeedView; context.ensureBadgeStyles = controller.ensureBadgeStyles;
-  } else context.navigate=loadModule('frontend/shared/discovery.ts',context).createDiscovery(discovery,{$:context.$,optional:context.$,$$:()=>[]},()=>{}).loadDiscovery;
-  return { ...context, requests, redirects, positions, entries, hidden, field, count, facts, errors, timers, region: () => region };
+  } else {
+    const controller=loadModule('frontend/shared/discovery.ts',context).createDiscovery(discovery,{$:context.$,optional:context.$,$$:()=>[]},()=>{});
+    context.navigate=controller.loadDiscovery; context.mount=controller.mount;
+  }
+  return { ...context, requests, redirects, positions, entries, hidden, field, count, facts, errors, timers, events, classes, region: () => region };
 }
+
+test('discovery deadlines release a stalled list and allow an explicit retry', async () => {
+  const f=fixture('discovery');
+  const task=f.navigate(new URL('?q=stalled',f.location).href);
+  f.field.value='next draft';
+  const deadline=[...f.timers.values()].find(timer=>timer.delay===15000);
+  assert.ok(deadline,'a stalled document request must have a deadline');
+  f.requests[0].signal.addEventListener('abort',()=>f.requests[0].reject(Object.assign(new Error('aborted'),{name:'AbortError'})));
+  deadline.callback(); await task;
+  assert.equal(f.region().innerHTML,'initial');
+  assert.equal(f.field.value,'next draft');
+  assert.equal(f.location.search,'');
+  assert.equal(f.classes.has('is-loading'),false);
+  assert.equal(f.region().attributes.has('aria-busy'),false);
+  assert.match(f.errors[0],/超时/);
+  assert.equal(f.timers.size,0);
+  const retry=f.navigate(new URL('?q=retry',f.location).href);
+  f.requests[1].resolve('retry');await retry;
+  assert.equal(f.region().innerHTML,'retry');
+  assert.equal(f.timers.size,0);
+});
+
+test('discovery refuses HTML redirected outside its public route', async () => {
+  for(const url of ['https://other.test/explore/','https://example.test/account/access/']) {
+    const f=fixture('discovery');
+    const task=f.navigate(new URL('?q=redirect',f.location).href);
+    f.requests[0].resolve('wrong page',{url});await task;
+    assert.equal(f.region().innerHTML,'initial');
+    assert.equal(f.location.search,'');
+    assert.equal(f.errors.length,1);
+  }
+});
+
+test('discovery suspends pending work before a cached page is restored', async () => {
+  const f=fixture('discovery');f.mount();
+  const task=f.navigate(new URL('?q=old',f.location).href,{history:'none'});
+  f.events.get('pagehide')();
+  assert.equal(f.requests[0].signal.aborted,true);
+  assert.equal(f.classes.has('is-loading'),false);
+  assert.equal(f.region().attributes.has('aria-busy'),false);
+  assert.equal(f.history.scrollRestoration,'auto');
+  f.events.get('pageshow')({persisted:true});
+  const retry=f.navigate(new URL('?q=new',f.location).href);
+  f.requests[0].resolve('old');await task;
+  assert.equal(f.classes.has('is-loading'),true,'late cleanup must not clear a newer request');
+  f.requests[1].resolve('new');await retry;
+  assert.equal(f.region().innerHTML,'new');
+  assert.equal(f.errors.length,0);
+});
 
 test('home layout switches reuse article nodes, update filter URLs and cancel stale requests', async () => {
   const f = fixture('home');

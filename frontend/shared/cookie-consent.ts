@@ -145,7 +145,7 @@ import type { ConsentChoice } from './consent-types';
     if (opener?.getClientRects().length) opener.focus({ preventScroll: true });
   });
   dialog.addEventListener('click', event => {
-    if (event.target !== dialog) return;
+    if (dialog.hasAttribute('data-public-dialog') || event.target !== dialog) return;
     const rect = dialog.getBoundingClientRect();
     if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) closeDialog();
   });

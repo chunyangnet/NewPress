@@ -68,8 +68,8 @@ func Catalog() []Region {
 // Resolve appends unplaced blocks in catalog order.
 // Each known block is placed exactly once, with explicit placements taking priority.
 func Resolve(values map[string]any) []Region {
-	result := catalogFor(values)
 	defaults := catalogFor(values)
+	result := slices.Clone(defaults)
 	blocks := map[string]Block{}
 	used := map[string]bool{}
 	for i := range result {

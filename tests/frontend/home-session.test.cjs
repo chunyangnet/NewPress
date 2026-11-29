@@ -4,9 +4,9 @@ const assert = require('node:assert/strict');
 const {loadModule} = require('./helpers/typescript.cjs');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture({ progression = false, messaging = true } = {}) {
+function fixture({ progression = false, messaging = true, enhanced = false } = {}) {
   const nodes = new Map(), requests = [], timers = new Map(), paints = [], loads = [];
-  let nextTimer = 0, channel, ready = false;
+  let nextTimer = 0, channel, ready = enhanced;
   class Element extends EventTarget {
     constructor() { super(); this.hidden = false; this.textContent = ''; this.attributes = new Map(); }
     setAttribute(key, value) { this.attributes.set(key, value); }
@@ -42,6 +42,21 @@ function fixture({ progression = false, messaging = true } = {}) {
   function $$(selector) { return many(selector); }
   return { document, window, node, requests, timers, channel, paints, loads, featuresReady:()=>{ready=true;} };
 }
+
+test('deferred initialization after interaction preserves membership refresh without background polling', async () => {
+  const f = fixture({ progression: true, enhanced: true });
+  assert.equal(f.channel.closed, true);
+  f.node('[data-home-checkin-label]').textContent = '本轮已领取';
+  f.requests[0].resolve({ authenticated: true, id: 7, name: 'Reader' }); await flush();
+  f.requests[1].resolve({ unread: 0 }); f.requests[2].resolve({ unread: 0 });
+  f.requests[3].resolve({ account: { user_id: '7' } }); await flush();
+  assert.equal(f.paints.length, 1); assert.equal(f.timers.size, 0);
+  assert.equal(f.node('[data-home-checkin-label]').textContent, '本轮已领取');
+  f.document.dispatchEvent(new Event('chunnel:checkin'));
+  assert.equal(f.requests.length, 5);
+  f.window.dispatchEvent(new Event('pagehide'));
+  assert.equal(f.requests[4].signal.aborted, true);
+});
 
 test('read-only homepage session restores identity and unread counts without an enhancement script', async () => {
   const f = fixture();

@@ -1,4 +1,5 @@
 import type { Savebar } from '../core/admin-types';
+import {formFeedback} from './form-feedback';
 import {required,field as valueField,checked,pageRequests,failure} from './collection-runtime';
 import {linkMetadata,linkReceipt} from './collection-data';
 import type {LinkCommand} from './collection-data';
@@ -14,7 +15,7 @@ import type {LinkCommand} from './collection-data';
   const requests = pageRequests(Number(root.dataset.userId),()=>{root.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('button,input,select,textarea').forEach(node=>node.disabled=true);notice.hidden=false;notice.textContent='登录状态已变化，请重新打开页面；当前输入仍保留。';});
   const deleteAttempts = new WeakMap<HTMLButtonElement, {signature:string;key:string}>();
   const mark = (form: HTMLFormElement | null) => { if (form) { const controller = controllers.get(form); if (controller && !controller.dirty()) edits.delete(form); else edits.set(form, (edits.get(form) || 0) + 1); controller?.refresh(); } dirty = edits.size > 0; };
-  const show = (text: string) => { notice.hidden = false; notice.textContent = text; notice.scrollIntoView({ block: 'nearest' }); };
+  const show = (text: string, error = false) => { notice.hidden = false; formFeedback(notice, text, error); };
   const request = async (path: string, body: LinkCommand | {url: string}) => {
     try { return await requests.request(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':root.dataset.csrf || ''},body:JSON.stringify({...body,expected_user_id:Number(root.dataset.userId)})}); }
     catch (problem) { const error=failure(problem); if (!requests.lost && error.status===409) { const box=$('[data-links-conflict]');box.hidden=false;$<HTMLAnchorElement>('a',box).href=location.href; } throw error; }
@@ -23,7 +24,7 @@ import type {LinkCommand} from './collection-data';
     if (busy || requests.lost || button.matches(':disabled')) return;
     if (controller && !controller.start()) return;
     busy = true; button.disabled = true; button.setAttribute('aria-busy', 'true');
-    try { await fn(); } catch (problem) { if(requests.lost)return;const e=failure(problem);if (controller) controller.fail(e.message || '网络暂不可用，输入已保留。'); else show(e.message || '网络暂不可用，输入已保留。'); }
+    try { await fn(); } catch (problem) { if(requests.lost)return;const e=failure(problem);if (controller) controller.fail(e.message || '网络暂不可用，输入已保留。'); else show(e.message || '网络暂不可用，输入已保留。', true); }
     finally { busy = false; if (requests.lost) return; if (controller) controller.refresh(true); else button.disabled = false; button.removeAttribute('aria-busy'); }
   };
   root.addEventListener('input', event => { mark(event.target instanceof Element ? event.target.closest<HTMLFormElement>('form') : null); });

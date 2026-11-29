@@ -1,6 +1,7 @@
 package shop
 
 import (
+	"fmt"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -105,71 +106,30 @@ func ValidateCatalog(c Catalog) error {
 	products := map[string]Product{}
 	codes := map[string]bool{}
 	for _, p := range c.Products {
-		if !keyPattern.MatchString(p.Key) || products[p.Key].Key != "" || !nameOK(p.Title, 80) || !textOK(p.Summary, 4000) || !textOK(p.Category, 80) || !imageOK(p.Image) || !member(p.Kind, "virtual", "physical", "cdk", "donation", "raffle", "bundle") || !member(p.Mode, "direct", "presale", "deposit", "installment", "group") || !currencyOK(p.Currency) || p.Precision < 0 || p.Precision > 6 || p.Currency == "CNY" && p.Precision != 0 && p.Precision != 2 || p.Price < 1 || !priceOK(p.Price) || !priceOK(p.CompareAt) || !priceOK(p.ShippingFee) || p.Stock < -1 || p.Stock > 1_000_000_000 || len(p.Variants) > 100 || len(p.Codes) > 10000 || len(p.Bundle) > 50 || !textOK(p.Delivery, 16000) {
-			return ErrInvalid
+		if err := validateProductFields(p); err != nil {
+			return err
 		}
-		if p.Kind != "cdk" && len(p.Codes) > 0 {
-			return ErrInvalid
+		if products[p.Key].Key != "" {
+			return productInvalid(p, "key", -1, "商品编号已被其他商品使用，请更换编号。")
 		}
-		if !imagesOK(p.Images, p.Image) || !imagesOK(p.DetailImages, "") || !textOK(p.Description, 16000) {
-			return ErrInvalid
-		}
-		if len(p.DescriptionSource) > MaxDescriptionBytes || !utf8.ValidString(p.DescriptionSource) || strings.ContainsRune(p.DescriptionSource, '\x00') || p.DescriptionAuthorID < 0 {
-			return ErrInvalid
-		}
-		if !serviceModulesOK(p.Services) {
-			return ErrServiceModules
-		}
-		if p.Kind != "bundle" && len(p.Bundle) > 0 {
-			return ErrInvalid
-		}
-		for _, code := range p.Codes {
-			if !nameOK(code, 2000) || codes[code] {
-				return ErrInvalid
+		for i, code := range p.Codes {
+			if !nameOK(code, 2000) {
+				return productInvalid(p, "codes", i, fmt.Sprintf("第 %d 条卡密须填写 1 至 2000 字，不能包含 <、> 或换行。", i+1))
+			}
+			if codes[code] {
+				return productInvalid(p, "codes", i, fmt.Sprintf("第 %d 条卡密与本商品或其他商品的卡密重复，请删除重复卡密。", i+1))
 			}
 			codes[code] = true
 		}
-		variants := map[string]bool{}
-		for _, v := range p.Variants {
-			if !keyPattern.MatchString(v.Key) || variants[v.Key] || !nameOK(v.Title, 80) || !imageOK(v.Image) || v.Price < 1 || !priceOK(v.Price) || v.Stock < -1 || v.Stock > 1_000_000_000 {
-				return ErrInvalid
-			}
-			variants[v.Key] = true
+		if err := validateProductVariants(p); err != nil {
+			return err
 		}
-		if len(p.Variants) > 0 && member(p.Kind, "donation", "raffle", "bundle") {
-			return ErrInvalid
+		if err := validateProductPlan(p); err != nil {
+			return err
 		}
-		if p.Kind == "donation" && (p.Mode != "direct" || p.MaxDonation < p.Price || !priceOK(p.MaxDonation)) {
-			return ErrInvalid
-		}
-		if p.Kind == "raffle" && (p.Mode != "direct" || !validRafflePlan(p.Raffle) || p.Raffle.Campaign != "" && !campaigns[p.Raffle.Campaign]) {
-			return ErrInvalid
-		}
-		switch p.Mode {
-		case "presale":
-			if p.ReleaseAt.IsZero() {
-				return ErrInvalid
-			}
-		case "deposit":
-			if p.ReleaseAt.IsZero() || !p.BalanceDueAt.After(p.ReleaseAt) || p.Deposit < 1 || p.Deposit >= p.Price || len(p.Variants) > 0 {
-				return ErrInvalid
-			}
-		case "installment":
-			v := p.Installment
-			if v == nil || len(v.Periods) == 0 || len(v.Periods) > 12 || v.IntervalDays < 1 || v.IntervalDays > 366 || v.InterestBPS < 0 || v.InterestBPS > 10000 {
-				return ErrInvalid
-			}
-			seen := map[int]bool{}
-			for _, n := range v.Periods {
-				if n < 2 || n > 36 || seen[n] {
-					return ErrInvalid
-				}
-				seen[n] = true
-			}
-		case "group":
-			v := p.Group
-			if v == nil || v.Size < 2 || v.Size > 100 || v.Price < 1 || v.Price >= p.Price || v.Hours < 1 || v.Hours > 720 || len(p.Variants) > 0 {
-				return ErrInvalid
+		if p.Kind == "raffle" {
+			if err := validateProductRaffle(p, campaigns); err != nil {
+				return err
 			}
 		}
 		products[p.Key] = p
@@ -177,13 +137,19 @@ func ValidateCatalog(c Catalog) error {
 	for _, p := range c.Products {
 		if p.Kind == "bundle" {
 			if len(p.Bundle) == 0 {
-				return ErrInvalid
+				return productInvalid(p, "bundle", -1, "捆绑包至少需要包含一个商品，请添加组合商品。")
 			}
 			seen := map[string]bool{}
-			for _, b := range p.Bundle {
+			for i, b := range p.Bundle {
 				child, ok := products[b.Product]
-				if !ok || seen[b.Product] || b.Quantity < 1 || b.Quantity > 99 || member(child.Kind, "bundle", "raffle", "donation") || child.Mode != "direct" || len(child.Variants) > 0 {
-					return ErrInvalid
+				if !ok || member(child.Kind, "bundle", "raffle", "donation") || child.Mode != "direct" || len(child.Variants) > 0 {
+					return productInvalid(p, "bundle.product", i, fmt.Sprintf("第 %d 个组合商品不存在或不支持组合；请选择直接购买且无规格的虚拟、实物或卡密商品。", i+1))
+				}
+				if seen[b.Product] {
+					return productInvalid(p, "bundle.product", i, fmt.Sprintf("第 %d 个组合商品重复，请调整已有商品的数量。", i+1))
+				}
+				if b.Quantity < 1 || b.Quantity > 99 {
+					return productInvalid(p, "bundle.quantity", i, fmt.Sprintf("第 %d 个组合商品的数量须为 1 至 99 的整数。", i+1))
 				}
 				seen[b.Product] = true
 			}

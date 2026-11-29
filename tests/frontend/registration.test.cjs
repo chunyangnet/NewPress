@@ -103,7 +103,7 @@ test('one accepted submission owns verification and the request; verification ca
   assert.equal(f.requests.length, 1); assert.equal(f.buttons[0].disabled, false);
   f.submit(); resolveProof('verified'); await tick(); f.submit();
   assert.equal(f.requests.length, 2); assert.equal(f.body().verification_token, 'verified');
-  f.respond(1, { ok: true, username: 'reader' }); await tick(); f.submit();
+  f.respond(1, { ok: true, authenticated: true, username: 'reader' }); await tick(); f.submit();
   assert.equal(f.requests.length, 2); assert.equal(f.form.hidden, true); assert.equal(f.form.elements.password.value, '');
 });
 
@@ -115,7 +115,7 @@ test('a transport failure preserves the exact original request and reconciles it
   f.flows[2].emit('click'); assert.equal(f.get('[data-access-heading]').textContent, '创建账号');
   f.form.elements.username.value = 'changed-by-script'; f.submit();
   assert.deepEqual(f.body(), first);
-  f.respond(2, { ok: true, username: 'reader' }); await tick();
+  f.respond(2, { ok: true, authenticated: true, username: 'reader' }); await tick();
   assert.equal(f.get('[data-access-success]').hidden, false);
 });
 
@@ -126,6 +126,41 @@ test('a definitive validation error unlocks editing and the corrected submission
   f.form.elements.username.value = 'available-name'; f.submit();
   assert.equal(f.body().username, 'available-name'); assert.notEqual(f.body().request_id, first.request_id);
 });
+
+for (const flow of ['register', 'bind']) {
+  const rejections = [
+    { status: 429, code: 'auth.rate_limited' },
+    { status: 403, code: 'auth.origin_invalid' },
+    ...(flow === 'bind' ? [{ status: 401, code: 'auth.binding_expired' }, { status: 403, code: 'auth.provider_disabled' }] : []),
+  ];
+  for (const rejection of rejections) test(`a rejected ${flow} retry preserves the earlier uncertain submission: ${rejection.code}`, async () => {
+    const f = fixture({ search: flow === 'bind' ? '?flow=bind' : '' });
+    await f.ready();
+    if (flow === 'bind') {
+      f.respond(1, { provider: 'GitHub', binding_id: 'current-binding', existing: true, required: ['email'], username: 'reader', display_name: '读者' });
+      await tick();
+      f.form.elements.email.value = 'reader@example.test';
+    } else f.fill();
+    f.submit();
+    const first = f.body();
+    f.requests.at(-1).reject(new Error('connection lost')); await tick();
+    f.submit();
+    assert.deepEqual(f.body(), first);
+    f.respond(f.requests.length - 1, { error: { code: rejection.code, message: '请稍后重试' } }, rejection.status);
+    await tick();
+    assert.equal(f.root.chunnelRegistration.canLeave(), false);
+    assert.equal(f.form.hidden, false, 'the original submission must remain available for reconciliation');
+    assert.equal(f.form.elements[flow === 'bind' ? 'email' : 'username'].readOnly, true);
+    assert.equal(f.get('[data-registration-retry-note]').hidden, false);
+    assert.equal(f.buttons[0].disabled, false);
+    assert.ok(f.flows.every(button => button.disabled));
+    f.submit();
+    assert.deepEqual(f.body(), first);
+    f.respond(f.requests.length - 1, { ok: true, authenticated: true, username: 'reader' }); await tick();
+    assert.equal(f.root.chunnelRegistration.canLeave(), true);
+    assert.equal(f.get('[data-access-success]').hidden, false);
+  });
+}
 
 test('contact challenges are invalidated by changing the destination or switching registration to code login', async () => {
   const f = fixture(); const p = defaultPolicy(); p.email_verification = true; await f.ready(p); f.fill();
@@ -152,6 +187,44 @@ test('new fragments ignore old replies and browser restoration releases the lock
   assert.equal(f.reset.hidden, false); assert.equal(f.get('[data-access-success]').hidden, true);
 });
 
+test('leaving the page retires pending verification before it can submit credentials', async () => {
+  let release;
+  const cancelled = [];
+  const f = fixture({ verification: { getToken: () => new Promise(resolve => { release = resolve; }), cancel: owner => cancelled.push(owner) } });
+  await f.ready(); f.fill(); f.submit();
+  f.events.get('pagehide')();
+  release('late-proof'); await tick();
+  assert.equal(f.requests.length, 1, 'a page that was left must not start a new registration request');
+  assert.ok(cancelled.includes(f.form));
+  f.events.get('pageshow')({ persisted: true });
+  assert.equal(f.buttons[0].disabled, false);
+  assert.equal(f.form.elements.password.value, 'Registration password 2026');
+});
+
+test('a response finishing after pagehide cannot consume an uncertain registration', async () => {
+  const f = fixture(); await f.ready(); f.fill(); f.submit(); const original = f.body();
+  f.events.get('pagehide')();
+  assert.equal(f.requests[1].options.signal.aborted, true);
+  f.respond(1, { ok: true, authenticated: true, username: 'reader' }); await tick();
+  assert.equal(f.form.elements.password.value, 'Registration password 2026');
+  assert.equal(f.documentEvents.length, 0);
+  f.events.get('pageshow')({ persisted: true });
+  assert.equal(f.form.hidden, false);
+  assert.equal(f.root.chunnelRegistration.canLeave(), false);
+  f.submit(); assert.deepEqual(f.body(), original);
+  f.respond(2, { ok: true, authenticated: true, username: 'reader' }); await tick();
+  assert.equal(f.root.chunnelRegistration.canLeave(), true);
+});
+
+test('an unrelated anchor change preserves an uncertain registration', async () => {
+  const f = fixture(); await f.ready(); f.fill(); f.submit(); const original = f.body();
+  f.requests[1].reject(new Error('connection lost')); await tick();
+  f.hash('#comments');
+  assert.equal(f.form.elements.password.value, 'Registration password 2026');
+  assert.equal(f.root.chunnelRegistration.canLeave(), false);
+  f.submit(); assert.deepEqual(f.body(), original);
+});
+
 test('restoring during the initial config request retries configuration and discards the old response', async () => {
   const f = fixture(); f.events.get('pageshow')({ persisted: true });
   assert.equal(f.requests.length, 2);
@@ -173,15 +246,37 @@ test('an existing OAuth account is asked only for its missing binding fields', a
 
 for (const variant of ['TypeScript', 'generated']) test(`${variant}: native admin login locks only uncancelled submissions and recovers on browser return`, () => {
   const form = new Element(), button = new Element(), listeners = {};
+  const microtasks = [], timers = new Map(); let nextTimer = 0;
   button.innerHTML = '登录'; form.selectors.set('button[type="submit"]', button);
   const source = variant === 'TypeScript' ? require('./helpers/typescript.cjs').compile('frontend/core/admin-login.ts') : fs.readFileSync(path.join(__dirname, '../../internal/coreui/assets/js/chunnel-admin-login.js'), 'utf8');
   vm.runInNewContext(source, {
     document: { querySelector: selector => selector === '.admin-login-form' ? form : null }, window: { addEventListener: (key, fn) => listeners[key] = fn },
+    queueMicrotask: fn => microtasks.push(fn),
+    setTimeout: fn => { const id = ++nextTimer; timers.set(id, fn); return id; }, clearTimeout: id => timers.delete(id),
   });
-  listeners.submit({ target: form, defaultPrevented: true }); assert.equal(form.dataset.submitOnce, undefined);
-  listeners.submit({ target: form, defaultPrevented: false }); assert.equal(form.dataset.submitOnce, 'true'); assert.equal(button.disabled, false);
-  let cancelled = false; listeners.submit({ target: form, preventDefault() { cancelled = true; } }); assert.equal(cancelled, true);
-  listeners.pageshow(); assert.equal(form.dataset.submitOnce, undefined); assert.equal(button.innerHTML, '登录');
+  const submit = (defaultPrevented = false) => {
+    const event = { target: form, defaultPrevented, preventDefault() { this.defaultPrevented = true; } };
+    form.listeners.submit(event); return event;
+  };
+  const flushMicrotasks = () => { while (microtasks.length) microtasks.shift()(); };
+  const flushTasks = () => { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach(fn => fn()); };
+  submit(true); flushMicrotasks(); assert.equal(form.hasAttribute('aria-busy'), false);
+  const cancelledLater = submit(); flushMicrotasks(); cancelledLater.preventDefault(); flushTasks();
+  assert.equal(form.hasAttribute('aria-busy'), false); assert.equal(timers.size, 0);
+  assert.equal(submit().defaultPrevented, false);
+  assert.equal(submit().defaultPrevented, true, 'duplicates are blocked before deferred locking');
+  flushMicrotasks(); assert.equal(form.hasAttribute('aria-busy'), false); assert.equal(button.disabled, false);
+  assert.equal(button.dataset.submitState, undefined, 'native submission keeps its submitter until serialization');
+  flushTasks(); assert.equal(form.attributes.get('aria-busy'), 'true');
+  assert.equal(button.dataset.submitState, 'pending'); assert.equal(button.textContent, '正在登录…');
+  listeners.pageshow({ persisted: false }); assert.equal(submit().defaultPrevented, true);
+  form.dataset.verificationSubmitting = 'true'; form.dataset.verificationPending = 'true';
+  listeners.pageshow({ persisted: true });
+  assert.equal(form.attributes.get('aria-busy'), 'false'); assert.equal(button.innerHTML, '登录');
+  assert.equal(button.hasAttribute('aria-disabled'), false); assert.equal(button.dataset.submitState, undefined);
+  assert.equal(form.dataset.verificationSubmitting, undefined); assert.equal(form.dataset.verificationPending, undefined);
+  assert.equal(submit().defaultPrevented, false); flushMicrotasks();
+  listeners.pageshow({ persisted: true }); assert.equal(timers.size, 0, 'restoration retires a pending visual lock');
 });
 
 test('phone prefix and local number produce the same canonical target for codes and registration', async () => {
@@ -222,7 +317,7 @@ test('modal flow changes keep page location intact and preserve uncertain submis
   await f.root.chunnelRegistration.open('login');
   assert.equal(f.get('[data-access-heading]').textContent, '创建账号');
   f.submit(); assert.deepEqual(f.body(), first);
-  f.respond(2, { ok: true, username: 'reader' }); await tick();
+  f.respond(2, { ok: true, authenticated: true, username: 'reader' }); await tick();
   assert.equal(f.root.chunnelRegistration.canLeave(), true);
   assert.equal(f.documentEvents.at(-1).type, 'chunnel:account-authenticated');
   assert.equal(f.documentEvents.at(-1).detail.root, f.root);
@@ -240,6 +335,69 @@ test('mounting a second form keeps controllers, payloads and busy state independ
   assert.equal(first.body().username, 'second'); assert.equal(first.buttons[0].disabled, false);
   first.submit(); assert.equal(first.body().username, 'reader'); assert.equal(second.buttons[0].disabled, true);
 });
+
+test('reopening a completed modal starts a fresh registration after logout', async () => {
+  const f = fixture({ modal: true }); await f.ready(); f.fill(); f.submit();
+  const original = f.body();
+  f.respond(1, { ok: true, authenticated: true, username: 'reader' }); await tick();
+  assert.equal(f.form.hidden, true);
+  assert.equal(f.get('[data-access-success]').hidden, false);
+  await f.root.chunnelRegistration.open('register');
+  assert.equal(f.get('[data-access-success]').hidden, true);
+  assert.equal(f.form.hidden, false);
+  assert.equal(f.buttons[0].disabled, false);
+  assert.equal(f.form.elements.password.value, '');
+  f.fill(); f.form.elements.username.value = 'next-reader'; f.submit();
+  assert.equal(f.requests.length, 3);
+  assert.equal(f.body().username, 'next-reader');
+  assert.notEqual(f.body().request_id, original.request_id);
+});
+
+test('reopening a completed modal can select account recovery', async () => {
+  const f = fixture({ modal: true }); await f.ready(); f.fill(); f.submit();
+  f.respond(1, { ok: true, authenticated: true, username: 'reader' }); await tick();
+  await f.root.chunnelRegistration.open('recover');
+  assert.equal(f.get('[data-access-success]').hidden, true);
+  assert.equal(f.recovery.hidden, false);
+  assert.equal(f.buttons[1].disabled, false);
+});
+
+for (const resetting of [false, true]) test(`account recovery field errors mark the visible ${resetting ? 'password reset' : 'email request'} form`, async () => {
+  const f = fixture(resetting ? { hash: '#kind=recover&token=recovery-link' } : { search: '?flow=recover' });
+  await f.ready();
+  const owner = resetting ? f.reset : f.recovery;
+  const key = resetting ? 'password' : 'email';
+  owner.elements[key].value = resetting ? 'Registration password 2026' : 'reader@example.test';
+  if (resetting) owner.elements.confirm_password.value = owner.elements.password.value;
+  f.submit(owner);
+  assert.equal(f.requests[1].url, '/api/v1/social/access/' + (resetting ? 'complete' : 'request'));
+  f.respond(1, { error: { code: 'auth.invalid_input', details: { fields: { [key]: '请检查填写内容' } } } }, 422);
+  await tick();
+  assert.equal(owner.elements[key].attributes.get('aria-invalid'), 'true');
+  assert.equal(f.form.elements[key].hasAttribute('aria-invalid'), false, 'hidden registration fields must not receive recovery errors');
+  assert.equal(owner.hidden, false);
+  owner.emit('input', { target: owner.elements[key] });
+  assert.equal(owner.elements[key].hasAttribute('aria-invalid'), false);
+  f.submit(owner);
+  f.respond(2, { ok: true }); await tick();
+  if (resetting) assert.equal(f.get('[data-access-success-title]').textContent, '密码已更新');
+  else assert.match(f.get('[data-access-result]').textContent, /申请已受理/);
+});
+
+for (const receipt of [{ ok: true }, { ok: true, authenticated: false, username: 'reader' }, { ok: true, authenticated: true, username: '' }]) {
+test('an incomplete registration receipt preserves the original submission: ' + JSON.stringify(receipt), async () => {
+  const f = fixture(); await f.ready(); f.fill(); f.submit(); const original = f.body();
+  f.respond(1, receipt); await tick();
+  assert.equal(f.form.hidden, false);
+  assert.equal(f.form.elements.password.value, 'Registration password 2026');
+  assert.equal(f.root.chunnelRegistration.canLeave(), false);
+  assert.equal(f.documentEvents.length, 0);
+  f.submit(); assert.deepEqual(f.body(), original);
+  f.respond(2, { ok: true, authenticated: true, username: 'reader' }); await tick();
+  assert.equal(f.form.hidden, true);
+  assert.equal(f.root.chunnelRegistration.canLeave(), true);
+});
+}
 
 test('disabled code login hides its tab and rejects direct URLs and programmatic switching', async () => {
   const f = fixture({ search: '?flow=login' });

@@ -77,23 +77,5 @@ func serviceLinkOK(value string) bool {
 }
 
 func serviceModulesOK(config *ServiceModules) bool {
-	if config == nil {
-		return true
-	}
-	if !member(config.Mode, "auto", "custom", "hidden") || len(config.Items) > MaxServiceModules {
-		return false
-	}
-	seen := map[string]bool{}
-	for _, item := range config.Items {
-		if !nameOK(item.Title, 24) || !textOK(item.Description, 100) || !serviceLinkOK(item.Link) || !slices.ContainsFunc(serviceLibrary.Icons, func(icon ServiceIcon) bool { return icon.Key == item.Icon }) {
-			return false
-		}
-		if item.Template != "" {
-			if seen[item.Template] || !slices.ContainsFunc(serviceLibrary.Templates, func(template ServiceTemplate) bool { return template.Template == item.Template }) {
-				return false
-			}
-			seen[item.Template] = true
-		}
-	}
-	return true
+	return validateProductServices(Product{Services: config}) == nil
 }

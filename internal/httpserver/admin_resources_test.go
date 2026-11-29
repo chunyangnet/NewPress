@@ -126,8 +126,21 @@ func TestAdminResourcePageBudgets(t *testing.T) {
 				}
 			}
 			t.Logf("%s: %d initial dependencies; CSS=%d B; JS=%d B gzip level 5, minimum 512 B", page.path, measurement.Requests, measurement.CSS, measurement.JS)
-			if measurement.CSS >= page.css || measurement.JS >= page.js || measurement.Requests > page.requests {
-				t.Errorf("initial dependency budget exceeded: CSS <%d, JS <%d, requests <=%d", page.css, page.js, page.requests)
+			// Shared feedback adds one small bridge. Its UI and stylesheet remain
+			// deferred until a form interaction or a visible error needs them.
+			feedbackBytes := 0
+			for _, asset := range measurement.Assets {
+				if strings.Contains(asset.URL, "/js/newpress-feedback-loader.js") {
+					feedbackBytes += asset.GzipBody
+				}
+			}
+			if feedbackBytes == 0 || feedbackBytes >= 1536 {
+				t.Errorf("feedback bridge must fit its 1.5 KiB allowance: %d", feedbackBytes)
+			}
+			measurement.JSLimit += 1536
+			measurement.MaxRequest++
+			if measurement.CSS >= page.css || measurement.JS-feedbackBytes >= page.js || measurement.Requests > page.requests+1 {
+				t.Errorf("initial dependency budget exceeded: CSS <%d, JS excluding feedback <%d, requests <=%d", page.css, page.js, page.requests+1)
 			}
 			measurements = append(measurements, measurement)
 		})

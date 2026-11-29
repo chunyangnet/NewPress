@@ -28,8 +28,9 @@ button.identity-medal:disabled{opacity:.5;cursor:not-allowed}
 .identity-popover[data-side=bottom]::before{top:-6px}
 .identity-popover[data-side=top]::before{bottom:-6px;transform:translateX(-50%) rotate(225deg)}
 .identity-popover::backdrop{background:transparent}
-.identity-popover-surface{max-height:inherit;box-sizing:border-box;overflow:auto;padding:20px;border-radius:inherit;background:linear-gradient(135deg,color-mix(in srgb,var(--identity-accent) 7%,transparent),transparent 65%)}
-.identity-popover-heading{display:flex;align-items:center;gap:12px;margin:0 0 14px}
+.identity-popover-surface{display:flex;flex-direction:column;max-height:inherit;box-sizing:border-box;overflow:hidden;padding:0;border-radius:inherit;background:linear-gradient(135deg,color-mix(in srgb,var(--identity-accent) 7%,transparent),transparent 65%)}
+.identity-popover-heading{display:flex;flex-shrink:0;align-items:center;gap:12px;margin:0;padding:16px;border-bottom:1px solid var(--line,#e2e8f0)}
+.identity-popover-body{min-height:0;overflow:auto;overscroll-behavior:contain;padding:16px}
 .identity-popover-heading .identity-medal{width:48px;height:48px;min-width:48px;padding:0}
 .identity-popover-heading .identity-medal-art{width:42px;height:42px;border-radius:13px}
 .identity-popover-heading .identity-medal-art svg{width:28px;height:28px}
@@ -37,7 +38,7 @@ button.identity-medal:disabled{opacity:.5;cursor:not-allowed}
 .identity-popover-title{flex:1;min-width:0}
 .identity-popover-title .recognition-eyebrow{margin:0 0 4px;font-size:12px;letter-spacing:.06em}
 .identity-popover-title h3{font-family:inherit;font-size:16px;font-weight:650;line-height:1.5;margin:0;overflow-wrap:anywhere}
-.identity-popover-close{display:grid;place-items:center;flex:none;align-self:flex-start;width:32px;height:32px;padding:0;margin:-8px -8px 0 0;border:0;border-radius:8px;background:transparent;color:var(--muted,#64748b);cursor:pointer}
+.identity-popover-close{display:grid;place-items:center;flex:none;align-self:flex-start;width:44px;height:44px;padding:0;margin:0;border:1px solid var(--line,#e2e8f0);border-radius:12px;background:transparent;color:var(--muted,#64748b);cursor:pointer}
 .identity-popover-close svg{width:16px;height:16px}
 .identity-popover-close:hover{color:var(--ink,#17253d);background:color-mix(in srgb,var(--identity-accent) 9%,transparent)}
 .identity-popover-close:active{background:color-mix(in srgb,var(--identity-accent) 16%,transparent)}

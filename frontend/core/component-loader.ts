@@ -1,5 +1,6 @@
 import type { EditorSourceSelection } from './media-types';
 import type { ComponentLibrary } from './component-types';
+import { formFeedback } from '../shared/form-feedback';
 
 (() => {
   const entry = document.querySelector<HTMLScriptElement>('script[data-component-loader]');
@@ -9,7 +10,7 @@ import type { ComponentLibrary } from './component-types';
   dialog.dataset.componentLazy = 'true';
   const feedback = document.querySelector<HTMLElement>('[data-composer-feedback]');
   let script: Promise<void> | null = null, style: Promise<void> | null = null, generation = 0;
-  const say = (message: string) => { if (feedback) { feedback.textContent = message; feedback.hidden = !message; } };
+  const say = (message: string, error = false) => { if (feedback) { formFeedback(feedback, message, error); feedback.hidden = !message; } };
   const locked = () => source.disabled || source.readOnly || source.matches(':disabled');
   function asset(kind: 'script' | 'style'): Promise<void> {
     const cached = kind === 'script' ? script : style;
@@ -43,7 +44,7 @@ import type { ComponentLibrary } from './component-types';
       if (encoded === undefined) library.open(launcher, captured); else library.edit(library.decode(encoded), captured, launcher);
       say('');
     } catch (error) {
-      if (current === generation) say(error instanceof Error ? error.message : '组件库加载失败，请重试。');
+      if (current === generation) say(error instanceof Error ? error.message : '组件库加载失败，请重试。', true);
     } finally { launcher.removeAttribute('aria-busy'); }
   }
   document.querySelectorAll<HTMLButtonElement>('[data-component-library-open]').forEach(button => {

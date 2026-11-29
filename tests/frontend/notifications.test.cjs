@@ -13,7 +13,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const response = (overrides = {}) => ({ preferences: {version:1,reply:true,mention:true,publication:true,moderation:true,email:false,weekly:false,...overrides},email_available:true,mail_status:{pending:0,failed:0,uncertain:0},timezone:'Asia/Shanghai' });
 function fixture() {
   const nodes = new Map(), requests = [], documentEvents = {};
-  class Input { constructor(){this.hidden=false;this.disabled=false;this.checked=false;this.textContent='';this.events={};} addEventListener(name,fn){this.events[name]=fn;} }
+  class Input { constructor(){this.dataset={};this.hidden=false;this.disabled=false;this.checked=false;this.textContent='';this.events={};} addEventListener(name,fn){this.events[name]=fn;} }
   const element = () => new Input();
   const get = selector => { if(!nodes.has(selector)) nodes.set(selector,element());return nodes.get(selector); };
   const form = get('form');form.elements=Object.fromEntries(['reply','mention','publication','moderation','email','weekly'].map(name=>[name,element()]));

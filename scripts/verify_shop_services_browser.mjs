@@ -168,7 +168,7 @@ for (const name of names) {
     // The row can already be open after reordering and mode changes.
     if (!await page.locator('[data-service-row="1"] [data-service-field="link"]').isVisible()) await page.locator('[data-service-edit="1"]').click();
     await page.locator('[data-service-row="1"] [data-service-field="link"]').fill('javascript:alert(1)');
-    const beforeInvalidSave = writes.length; await submitProduct(); await text('[data-shop-editor-status]', '链接请使用'); assert.equal(writes.length, beforeInvalidSave);
+    const beforeInvalidSave = writes.length; await submitProduct(); await text('[data-shop-editor-status]', '跳转地址请使用'); assert.equal(writes.length, beforeInvalidSave);
     await page.locator('[data-service-row="1"] [data-service-field="link"]').fill('/shop/orders/');
     await page.locator('[data-service-add]').click(); await submitProduct(); await text('[data-shop-editor-status]', '标题需填写');
     await page.locator('[data-service-row="3"] [data-service-field="title"]').fill('创作使用指南');

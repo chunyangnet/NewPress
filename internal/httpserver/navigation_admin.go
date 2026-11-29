@@ -190,7 +190,13 @@ func (s *Server) adminNavigationSubmit(writer http.ResponseWriter, request *http
 		}
 		menuForm := parseNavigationMenuForm(form)
 		menuForm.Mode = "create"
+		if _, ok := s.refreshNavigationWrite(writer, request); !ok {
+			return
+		}
 		created, err := s.navigation.Create(request.Context(), menuForm.input(), actor)
+		if !s.recheckNavigationAccess(writer, request) {
+			return
+		}
 		if err != nil {
 			s.handleNavigationMutationError(writer, request, principal, action, menuForm, "", err)
 			return
@@ -203,7 +209,13 @@ func (s *Server) adminNavigationSubmit(writer http.ResponseWriter, request *http
 		}
 		menuForm := parseNavigationMenuForm(form)
 		menuForm.Mode, menuForm.ID, menuForm.Version = "update", id, version
+		if _, ok := s.refreshNavigationWrite(writer, request); !ok {
+			return
+		}
 		updated, err := s.navigation.Update(request.Context(), id, navigation.Mutation{ExpectedVersion: version, Actor: actor}, menuForm.input())
+		if !s.recheckNavigationAccess(writer, request) {
+			return
+		}
 		if err != nil {
 			s.handleNavigationMutationError(writer, request, principal, action, menuForm, "", err)
 			return
@@ -222,7 +234,13 @@ func (s *Server) adminNavigationSubmit(writer http.ResponseWriter, request *http
 				adminNotice{Message: "导航层级数据无法解析，请刷新后重试", Tone: "error"})
 			return
 		}
+		if _, ok := s.refreshNavigationWrite(writer, request); !ok {
+			return
+		}
 		updated, err := s.navigation.ReplaceItems(request.Context(), id, navigation.Mutation{ExpectedVersion: version, Actor: actor}, items)
+		if !s.recheckNavigationAccess(writer, request) {
+			return
+		}
 		if err != nil {
 			s.handleNavigationMutationError(writer, request, principal, action,
 				adminNavigationMenuForm{Mode: "items", ID: id, Version: version}, payload, err)
@@ -234,7 +252,14 @@ func (s *Server) adminNavigationSubmit(writer http.ResponseWriter, request *http
 			writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "navigation_identity_required"})
 			return
 		}
-		if err := s.navigation.Delete(request.Context(), id, navigation.Mutation{ExpectedVersion: version, Actor: actor}); err != nil {
+		if _, ok := s.refreshNavigationWrite(writer, request); !ok {
+			return
+		}
+		err := s.navigation.Delete(request.Context(), id, navigation.Mutation{ExpectedVersion: version, Actor: actor})
+		if !s.recheckNavigationAccess(writer, request) {
+			return
+		}
+		if err != nil {
 			s.handleNavigationMutationError(writer, request, principal, action,
 				adminNavigationMenuForm{Mode: "delete", ID: id, Version: version}, "", err)
 			return
@@ -248,7 +273,21 @@ func (s *Server) adminNavigationSubmit(writer http.ResponseWriter, request *http
 func (s *Server) renderAdminNavigation(writer http.ResponseWriter, request *http.Request, status int, principal auth.Principal, readOnly bool,
 	selectedID int64, formOverride adminNavigationMenuForm, itemsJSON string, fieldErrors map[string]string, notice adminNotice,
 ) {
+	access := func() error { return s.diagnosticPageAccess(request, principal, auth.CapabilityNavigationManage) }
+	check := func() bool {
+		if err := access(); err != nil {
+			s.navigationAccessError(writer, request, err)
+			return false
+		}
+		return true
+	}
+	if !check() {
+		return
+	}
 	snapshot, err := s.navigation.Snapshot(request.Context())
+	if !check() {
+		return
+	}
 	if err != nil {
 		slog.Error("load navigation snapshot", "error", err)
 		s.renderError(writer, http.StatusInternalServerError, "导航仓库暂时不可用")
@@ -342,16 +381,25 @@ func (s *Server) renderAdminNavigation(writer http.ResponseWriter, request *http
 		}
 		locations = append(locations, option)
 	}
-	sources, sourceErr := s.navigationSources(request)
+	sources, sourceErr := s.navigationSourcesWithAccess(request, access)
+	if !check() {
+		return
+	}
 	if sourceErr != nil {
 		slog.Warn("load navigation sources", "error", sourceErr)
 	}
 	assignedCount := len(snapshot.Locations)
 	data := s.baseViewFor(writer, "导航编排", "管理菜单、链接和显示位置，修改后可在站点各处使用", "/admin/navigation/")
+	if !check() {
+		return
+	}
 	data.BodyClass = "is-admin is-admin-navigation"
 	data.ActiveNav = "account"
 	data.IsAdmin = true
 	data.Admin = s.adminView("navigation", principal, readOnly)
+	if !check() {
+		return
+	}
 	data.Admin.FieldErrors = fieldErrors
 	data.Admin.Notice = notice.Message
 	data.Admin.NoticeTone = notice.Tone
@@ -366,10 +414,17 @@ func (s *Server) renderAdminNavigation(writer http.ResponseWriter, request *http
 		Notice:   notice, FieldErrors: fieldErrors,
 		FormMode: formOverride.Mode,
 	}
-	s.render(writer, status, "admin-navigation", data)
+	s.renderChecked(writer, status, "admin-navigation", data, request, check, access)
 }
 
 func (s *Server) navigationSources(request *http.Request) ([]adminNavigationSourceGroup, error) {
+	return s.navigationSourcesWithAccess(request, func() error { return request.Context().Err() })
+}
+
+func (s *Server) navigationSourcesWithAccess(request *http.Request, access func() error) ([]adminNavigationSourceGroup, error) {
+	if err := access(); err != nil {
+		return nil, err
+	}
 	builtins := []adminNavigationSource{
 		{Type: navigation.TypeCustom, Label: "首页", URL: "/", Description: "站点门户", Icon: "house"},
 		{Type: navigation.TypeCustom, Label: "快报", URL: "/flash/", Description: "短资讯时间线", Icon: "newspaper"},
@@ -388,6 +443,9 @@ func (s *Server) navigationSources(request *http.Request) ([]adminNavigationSour
 	groups := []adminNavigationSourceGroup{{ID: "builtins", Label: "系统入口", Count: len(builtins), Sources: builtins}}
 	if s.moduleEnabled("links") && s.linkPages != nil && s.pageAvailable("links") {
 		pages, err := s.linkPages.List(request.Context())
+		if accessErr := access(); accessErr != nil {
+			return nil, accessErr
+		}
 		if err != nil {
 			return groups, err
 		}
@@ -401,6 +459,9 @@ func (s *Server) navigationSources(request *http.Request) ([]adminNavigationSour
 	}
 	if s.moduleEnabled("feedback") && s.feedback != nil && s.pageAvailable("feedback") {
 		boards, err := s.feedback.List(request.Context())
+		if accessErr := access(); accessErr != nil {
+			return nil, accessErr
+		}
 		if err != nil {
 			return groups, err
 		}
@@ -414,6 +475,9 @@ func (s *Server) navigationSources(request *http.Request) ([]adminNavigationSour
 	}
 	for _, postType := range []string{content.TypePage, content.TypePost} {
 		result, err := s.repository.ListAdmin(request.Context(), content.AdminQuery{Type: postType, Status: content.StatusPublish, Limit: 100})
+		if accessErr := access(); accessErr != nil {
+			return nil, accessErr
+		}
 		if err != nil {
 			return groups, err
 		}
@@ -435,6 +499,9 @@ func (s *Server) navigationSources(request *http.Request) ([]adminNavigationSour
 		groups = append(groups, adminNavigationSourceGroup{ID: postType, Label: label, Count: result.Total, Sources: sources})
 	}
 	terms, err := s.repository.ListTerms(request.Context(), content.TermQuery{Limit: 500})
+	if accessErr := access(); accessErr != nil {
+		return nil, accessErr
+	}
 	if err != nil {
 		return groups, err
 	}
@@ -484,7 +551,11 @@ func (s *Server) requireNavigationWrite(writer http.ResponseWriter, request *htt
 		return auth.Principal{}, nil, false
 	}
 	request.Body = http.MaxBytesReader(writer, request.Body, 256<<10)
-	if err := request.ParseForm(); err != nil {
+	parseErr := request.ParseForm()
+	if !s.recheckNavigationAccess(writer, request) {
+		return auth.Principal{}, nil, false
+	}
+	if err := parseErr; err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			writeJSON(writer, http.StatusRequestEntityTooLarge, map[string]string{"error": "navigation_form_too_large"})
@@ -494,8 +565,8 @@ func (s *Server) requireNavigationWrite(writer http.ResponseWriter, request *htt
 		return auth.Principal{}, nil, false
 	}
 	form := request.PostForm
-	if len(form["csrf_token"]) != 1 || !s.auth.CheckCSRF(principal, form.Get("csrf_token")) {
-		writeJSON(writer, http.StatusForbidden, map[string]string{"error": "csrf_validation_failed"})
+	principal, ok = s.refreshNavigationWrite(writer, request)
+	if !ok {
 		return auth.Principal{}, nil, false
 	}
 	return principal, form, true
@@ -567,6 +638,9 @@ func navigationMenuFormFromMenu(menu navigation.Menu) adminNavigationMenuForm {
 func (s *Server) handleNavigationMutationError(writer http.ResponseWriter, request *http.Request, principal auth.Principal,
 	action string, form adminNavigationMenuForm, itemsJSON string, err error,
 ) {
+	if !s.recheckNavigationAccess(writer, request) {
+		return
+	}
 	if errors.Is(err, navigation.ErrNotFound) {
 		s.renderError(writer, http.StatusNotFound, "菜单没有找到")
 		return
@@ -593,7 +667,11 @@ func (s *Server) handleNavigationMutationError(writer http.ResponseWriter, reque
 	}
 	selectedID := form.ID
 	if selectedID > 0 {
-		if current, loadErr := s.navigation.Get(request.Context(), selectedID); loadErr == nil {
+		current, loadErr := s.navigation.Get(request.Context(), selectedID)
+		if !s.recheckNavigationAccess(writer, request) {
+			return
+		}
+		if loadErr == nil {
 			form.Version = current.Version
 		}
 	}

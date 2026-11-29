@@ -1,8 +1,9 @@
 import type { shopServices } from '../shared/shop-services';
 import { serviceConfig, serviceLibrary, collectServices, ServiceInputError } from '../shared/shop-service-data';
+import { ProductInputError } from '../shared/shop-product-validation';
 import type { ServiceConfig, ServiceModule, ServiceLibrary, ServiceEditorOptions, ServiceProduct } from '../shared/shop-service-types';
 
-export interface ShopServiceEditor { reset(product: ServiceProduct): void; refreshPreview(): void; collect(): ServiceConfig | null; destroy(): void }
+export interface ShopServiceEditor { reset(product: ServiceProduct): void; refreshPreview(): void; collect(): ServiceConfig | null; revealError(index: number, field: string): HTMLElement; destroy(): void }
 const editors = new WeakMap<HTMLElement, ShopServiceEditor>();
   const esc = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char] || char));
   const icon = (name: string) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-${esc(name)}"></use></svg>`;
@@ -161,11 +162,16 @@ const editors = new WeakMap<HTMLElement, ShopServiceEditor>();
         $<HTMLInputElement>('[data-service-search]').value = ''; feedback(''); render();
       },
       refreshPreview: preview,
+      revealError(index, field) {
+        opened = index; config.mode = 'custom'; render();
+        const row = root.querySelector<HTMLElement>(`[data-service-row="${index}"]`);
+        return row?.querySelector<HTMLElement>(['title', 'description', 'link'].includes(field) ? `[data-service-field="${field}"]` : field === 'icon' ? '.sa-service-icon-picker summary' : '[data-service-edit]') || $('[data-service-add]');
+      },
       collect() {
         if (suspended || lifecycle.signal.aborted) throw new Error('请刷新页面后编辑服务说明。');
         try { return collectServices(config, library()); }
         catch (error) {
-          if (error instanceof ServiceInputError) { opened = error.index; config.mode = 'custom'; render(); focusRow(opened, '[data-service-field="title"]'); }
+          if (error instanceof ServiceInputError) throw new ProductInputError(editor.revealError(error.index, error.field), error.message);
           throw error;
         }
       },

@@ -1,4 +1,5 @@
 import type {} from './account-types';
+import { formFeedback } from './form-feedback';
 import { required, input } from './account-dom';
 import { confirmed, errorMessage } from './account-data';
 import { parsePreferences, preferenceFields as fields } from './notification-data';
@@ -28,7 +29,7 @@ export function mountNotificationSettings(): void {
   }
   function begin(message: string): symbol | null {
     if (busy || changed) return null;
-    const token = Symbol(); operation = token; lock(true); result.textContent = message; return token;
+    const token = Symbol(); operation = token; lock(true); formFeedback(result, message); return token;
   }
   const active = (token: symbol): boolean => operation === token && !changed;
   function finish(token: symbol): void { if (active(token)) { operation = null; lock(false); } }
@@ -51,7 +52,7 @@ export function mountNotificationSettings(): void {
       const response = await api('/api/v1/social/notification-preferences'); if (!active(token)) return;
       const changedElsewhere = paint(parsePreferences(response), !discardChanges);
       result.textContent = changedElsewhere ? '其他窗口已更新通知偏好，当前修改已保留。可放弃修改并重新载入后核对。' : dirty() ? '状态已刷新，未保存的修改已保留。' : '';
-    } catch (error) { if (active(token)) result.textContent = errorMessage(error); }
+    } catch (error) { if (active(token)) formFeedback(result, errorMessage(error), true); }
     finally { finish(token); }
   }
   refresh.addEventListener('click', () => { void load(); });
@@ -64,7 +65,7 @@ export function mountNotificationSettings(): void {
     try {
       const response = await api('/api/v1/social/notification-preferences', { method: 'POST', body }); if (!active(token)) return;
       paint(parsePreferences(response), false); result.textContent = '通知偏好已保存。';
-    } catch (error) { if (active(token)) result.textContent = errorMessage(error); }
+    } catch (error) { if (active(token)) formFeedback(result, errorMessage(error), true); }
     finally { finish(token); }
   });
   retry.addEventListener('click', async () => {
@@ -76,7 +77,7 @@ export function mountNotificationSettings(): void {
       const preferences = await api('/api/v1/social/notification-preferences'); if (!active(token)) return;
       const changedElsewhere = paint(parsePreferences(preferences));
       result.textContent = '发送失败的邮件已重新排队。' + (changedElsewhere ? '其他窗口已更新偏好，当前修改已保留。' : dirty() ? '未保存的偏好修改已保留。' : '');
-    } catch (error) { if (active(token)) result.textContent = requeued ? '发送失败的邮件已重新排队，暂时无法刷新状态。请点击“刷新状态”核对。' : errorMessage(error); }
+    } catch (error) { if (active(token)) formFeedback(result, requeued ? '发送失败的邮件已重新排队，暂时无法刷新状态。请点击“刷新状态”核对。' : errorMessage(error), true); }
     finally { finish(token); }
   });
   document.addEventListener('chunnel:session', event => {

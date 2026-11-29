@@ -226,7 +226,12 @@ func (repository *CommentRepository) Edit(ctx context.Context, id int64, mutatio
 	if !actorOK {
 		return comment.Comment{}, &comment.ValidationError{Fields: map[string]string{"actor": "编辑者名称需为 1–160 个字符且不能包含控制字符"}}
 	}
-	normalized, fields := comment.NormalizeEditInput(input)
+	// Reject malformed text before opening a transaction. Whether an empty
+	// email is allowed depends on the immutable author identity loaded below.
+	_, fields := comment.NormalizeEditInput(input, 0)
+	if strings.TrimSpace(input.AuthorEmail) == "" {
+		delete(fields, "author_email")
+	}
 	if len(fields) > 0 {
 		return comment.Comment{}, &comment.ValidationError{Fields: fields}
 	}
@@ -244,6 +249,10 @@ func (repository *CommentRepository) Edit(ctx context.Context, id int64, mutatio
 	}
 	if current.Version != mutation.ExpectedVersion {
 		return comment.Comment{}, comment.ErrVersionConflict
+	}
+	normalized, fields := comment.NormalizeEditInput(input, current.UserID)
+	if len(fields) > 0 {
+		return comment.Comment{}, &comment.ValidationError{Fields: fields}
 	}
 	if current.AuthorName == normalized.AuthorName && current.AuthorEmail == normalized.AuthorEmail && current.ContentSource == normalized.ContentSource {
 		return current, nil
@@ -317,7 +326,7 @@ func (repository *CommentRepository) RestoreRevision(ctx context.Context, id, so
 	}
 	normalized, fields := comment.NormalizeEditInput(comment.EditInput{
 		AuthorName: source.AuthorName, AuthorEmail: source.AuthorEmail, ContentSource: source.ContentSource,
-	})
+	}, current.UserID)
 	if len(fields) > 0 {
 		return comment.Comment{}, &comment.ValidationError{Fields: fields}
 	}

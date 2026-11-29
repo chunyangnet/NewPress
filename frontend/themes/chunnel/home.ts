@@ -1,7 +1,7 @@
 import { createHomeLoader } from './home-loader';
 import { initHomeFeatures } from './home-features-loader';
 import { initHomeSearch } from './home-search-loader';
-import { initHomeSession } from './home-session';
+import { initHomeSessionLoader } from './home-session-loader';
 import { initHomeFeedLoader } from './home-feed-loader';
 import { $ } from './home-dom';
 
@@ -10,6 +10,6 @@ if (script instanceof HTMLScriptElement) {
   const entry = new URL(script.src), load = createHomeLoader(entry);
   const ready = initHomeFeatures(entry, load);
   initHomeSearch(load);
-  initHomeSession(load, ready);
+  initHomeSessionLoader(load, () => ready() || !!window.ChunnelHomeFeaturesReady, script.dataset.homeDeferSession === 'true');
   initHomeFeedLoader(load);
 }

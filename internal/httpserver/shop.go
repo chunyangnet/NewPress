@@ -71,6 +71,15 @@ func (s *Server) registerShopRoutes(mux routeRegistrar) {
 }
 
 func (s *Server) shopError(w http.ResponseWriter, r *http.Request, err error) {
+	var fieldError *shop.ProductValidationError
+	if errors.As(err, &fieldError) {
+		code := "shop.invalid"
+		if errors.Is(err, shop.ErrServiceModules) {
+			code = "shop.service_modules_invalid"
+		}
+		s.writeAPIError(w, r, http.StatusUnprocessableEntity, code, fieldError.Error(), fieldError)
+		return
+	}
 	code, message, status := "shop.unavailable", "商城暂时不可用，请稍后重试。", 503
 	switch {
 	case errors.Is(err, shop.ErrServiceModules):

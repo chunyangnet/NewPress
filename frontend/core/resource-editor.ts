@@ -9,6 +9,7 @@ type FieldSettings = { choices?: Record<string, string>; multiple?: boolean; mon
  const section=document.querySelector<HTMLElement>('[data-resource-editor]');if(!section)return;
  const root=section;
  const input=root.querySelector<HTMLInputElement>('[data-resource-config]')!,workspace=root.querySelector<HTMLElement>('[data-resource-workspace]')!,message=root.querySelector<HTMLElement>('[data-resource-editor-status]')!;
+ message.dataset.tone='error';
  const e=(v: unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c] || c));
  const uid=(p: string)=>p+'_'+crypto.randomUUID().replaceAll('-','').slice(0,12);
  const kinds={public:'所有人',guest:'仅游客',login:'登录用户',points:'消耗积分',payment:'在线支付',level:'用户等级',membership:'会员方案 / 级别 / 周期',group:'用户组',follow:'关注作者',comment:'评论后解锁',tip:'打赏后解锁',like:'点赞后解锁',quiz:'答题后解锁',form:'提交表单'};

@@ -1,4 +1,5 @@
 import type {Savebar} from '../core/admin-types';
+import {formFeedback} from './form-feedback';
 import {required,field,checked,pageRequests,failure} from './collection-runtime';
 import {feedbackReceipt} from './form-data';
 import type {FeedbackCommand,FeedbackGrant} from './form-data';
@@ -13,11 +14,11 @@ import type {FeedbackCommand,FeedbackGrant} from './form-data';
   const dirtyForms = new Set<HTMLElement>();
   let settingsController:Savebar|null|undefined;
   let busy = false, dirty = false, leaving = false, sessionChanged = false;
-  const notice = (text:string, node?:HTMLElement) => {
-    if (settingsController && node?.matches('form')) { settingsController.message(text); return; }
-    if (status) { status.hidden = false; status.textContent = text; }
-    const local = node?.querySelector('[data-form-status]');
-    if (local) local.textContent = text;
+  const notice = (text:string, node?:HTMLElement, error=false) => {
+    if (settingsController && node?.matches('form')) { settingsController.message(text, error ? 'error' : ''); return; }
+    if (status) { status.hidden = false; formFeedback(status, text, error); }
+    const local = node?.querySelector<HTMLElement>('[data-form-status]');
+    if (local) formFeedback(local, text, error);
   };
   const requests=pageRequests(Number(root.dataset.userId),()=>{sessionChanged=true;root.querySelectorAll<HTMLButtonElement|HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('button,input,select,textarea').forEach(control=>control.disabled=true);root.querySelectorAll<HTMLFormElement>('[data-feedback-form]').forEach(form=>window.ChunnelVerification?.cancel(form));notice('登录账号已变化。请先复制并保留输入，再刷新页面继续。');});
   const preview = () => {
@@ -125,7 +126,7 @@ import type {FeedbackCommand,FeedbackGrant} from './form-data';
       }
     } catch (problem) {
       if(sessionChanged)return;const error=failure(problem);
-      notice(error.name === 'TimeoutError' ? '响应超时。输入已保留，原样重试会识别同一请求。' : error.message, node);
+      notice(error.name === 'TimeoutError' ? '响应超时。输入已保留，原样重试会识别同一请求。' : error.message, node, true);
       if (settingsController && node.matches('form')) settingsController.fail(error.message);
       if (error.status === 409 && conflict) {
         conflict.hidden = false;
