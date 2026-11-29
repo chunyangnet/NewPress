@@ -26,6 +26,7 @@ import urllib.parse
 import urllib.request
 
 import deploy_sources as sources
+import deploy_prebuilt as prebuilt
 from deploy_password import PasswordInputError, password_prompt
 from deploy_terminal import Terminal, TerminalHelpFormatter, preview
 
@@ -530,6 +531,8 @@ def check_docker_plugins(args=None):
     version = re.search(r"(\d+)\.(\d+)\.(\d+)", result.stdout)
     if result.returncode or not version or tuple(map(int, version.groups())) < (2, 20, 0):
         raise DeployError("需要 Docker Compose 插件 2.20+（支持 up --wait）。")
+    if (ROOT / "deployment.json").is_file():
+        return
     if run(["docker", "buildx", "version"], capture=True, check=False).returncode:
         if args is not None and not args.check and interactive(args):
             ui.line("Buildx 用于构建应用镜像，插件本身没有常驻进程；安装大小以软件包管理器输出为准。", "muted")
@@ -554,6 +557,14 @@ def choose_subnet(values):
             raise DeployError("NEWPRESS_PROXY_IPV4 必须是 edge 子网中的有效地址。")
         values.setdefault("NEWPRESS_PROXY_IPV4", str(proxy))
         values.setdefault("NEWPRESS_TRUSTED_PROXY_CIDRS", str(proxy) + "/32")
+        if subnet.prefixlen > 29:
+            raise DeployError("edge 子网至少需要 /29，以分离固定代理地址和动态容器地址。")
+        dynamic = next(block for block in subnet.subnets(prefixlen_diff=1) if proxy not in block)
+        if "NEWPRESS_EDGE_DYNAMIC_RANGE" in values:
+            dynamic = ipaddress.IPv4Network(values["NEWPRESS_EDGE_DYNAMIC_RANGE"])
+            if not dynamic.subnet_of(subnet) or proxy in dynamic:
+                raise DeployError("edge 动态地址范围必须位于子网内且不包含代理固定地址。")
+        values["NEWPRESS_EDGE_DYNAMIC_RANGE"] = str(dynamic)
         return
     occupied = []
     networks = run(["docker", "network", "ls", "-q"], capture=True).stdout.split()
@@ -584,6 +595,7 @@ def choose_subnet(values):
             proxy = str(candidate.network_address + 2)
             values.update(NEWPRESS_EDGE_SUBNET=str(candidate), NEWPRESS_PROXY_IPV4=proxy,
                           NEWPRESS_TRUSTED_PROXY_CIDRS=proxy + "/32")
+            choose_subnet(values)
             return
     raise DeployError("未找到不冲突的 edge 子网，请在 .env 配置 NEWPRESS_EDGE_SUBNET / NEWPRESS_PROXY_IPV4 / NEWPRESS_TRUSTED_PROXY_CIDRS。")
 
@@ -697,9 +709,13 @@ def wait_http(url, timeout):
     while time.monotonic() < deadline:
         try:
             with opener.open(url, timeout=4) as response:
-                if response.status == 200 and response.headers.get("X-NewPress-Instance"):
-                    return
-        except (OSError, urllib.error.URLError):
+                if response.status == 200:
+                    if urllib.parse.urlsplit(url).path == "/health/live":
+                        if json.loads(response.read(4096)).get("status") == "ok":
+                            return
+                    elif response.headers.get("X-NewPress-Instance"):
+                        return
+        except (OSError, ValueError, AttributeError, urllib.error.URLError):
             pass
         time.sleep(2)
     raise DeployError(f"健康检查在 {timeout} 秒内未通过。数据和密钥已保留，请查看服务日志后重试。")
@@ -735,6 +751,13 @@ def prepare_sources(args, distro, mode, ready, arch, values=None):
     if mode == "docker" and not ready:
         plan["os_apt"] = selector.os_apt(distro, arch)
         plan["docker_apt"] = selector.docker_apt(distro, arch)
+    try:
+        bundle = prebuilt.load(ROOT, arch)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise DeployError(str(error)) from error
+    if bundle:
+        plan["prebuilt"] = bundle
+        return plan
     if mode == "docker" or not args.binary:
         plan["goproxy"] = selector.go_modules(ROOT)
     if mode == "native" and not args.binary and not matching_go():
@@ -816,8 +839,10 @@ def install_docker(distro, plan):
             log(f"安装 Docker：系统依赖使用 {system['name']}，Docker 使用 {docker['name']}。")
             if run(["apt-get", *options, "update"], check=False).returncode:
                 continue
-            if run(["apt-get", *options, "install", "-y", "ca-certificates", "docker-ce", "docker-ce-cli", "containerd.io",
-                    "docker-buildx-plugin", "docker-compose-plugin"], check=False).returncode:
+            packages = ["ca-certificates", "docker-ce", "docker-ce-cli", "containerd.io", "docker-compose-plugin"]
+            if not (ROOT / "deployment.json").is_file():
+                packages.append("docker-buildx-plugin")
+            if run(["apt-get", *options, "install", "-y", *packages], check=False).returncode:
                 continue
             atomic_write(Path("/etc/apt/sources.list.d/newpress-docker.sources"), docker_config, 0o644)
             installed = True
@@ -840,22 +865,34 @@ def deploy_docker(values, args, existing, port, bind, arch):
     image = values["NEWPRESS_IMAGE"]
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@-]*", image):
         raise DeployError("NEWPRESS_IMAGE 格式无效。")
-    images = pull_images(args.source_plan, arch, args.pull_timeout)
-    values.update(NEWPRESS_GO_IMAGE=images["go"], NEWPRESS_RUNTIME_IMAGE=images["runtime"],
-                  NEWPRESS_POSTGRES_IMAGE=images["postgres"], NEWPRESS_PROXY_IMAGE=images["proxy"],
-                  NEWPRESS_GOPROXY="|".join(item["url"] for item in args.source_plan["goproxy"]))
+    bundle = args.source_plan.get("prebuilt")
+    if bundle:
+        try:
+            with ui.activity("下载、校验并导入预构建容器镜像"):
+                images = prebuilt.install_images(ROOT, bundle, arch, run, log)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise DeployError(str(error)) from error
+        image = images["app"]
+        values.update(NEWPRESS_IMAGE=image, NEWPRESS_POSTGRES_PATCHED_IMAGE=images["postgres"],
+                      NEWPRESS_PROXY_PATCHED_IMAGE=images["proxy"], NEWPRESS_REDIS_PATCHED_IMAGE=images["redis"])
+    else:
+        images = pull_images(args.source_plan, arch, args.pull_timeout)
+        values.update(NEWPRESS_GO_IMAGE=images["go"], NEWPRESS_RUNTIME_IMAGE=images["runtime"],
+                      NEWPRESS_POSTGRES_IMAGE=images["postgres"], NEWPRESS_PROXY_IMAGE=images["proxy"],
+                      NEWPRESS_GOPROXY="|".join(item["url"] for item in args.source_plan["goproxy"]))
     for name, reference in args.source_plan.get("image_origins", {}).items():
         values[IMAGE_KEYS[name] + "_ORIGIN"] = reference
         values[IMAGE_KEYS[name] + "_SELECTED"] = images[name]
     write_proxy_config(values)
     write_env(ROOT / ".env", values, compose=True)
-    build = ["docker", "build", "--platform", "linux/" + arch, "--tag", image]
-    build.extend(["--build-arg", "NEWPRESS_GO_IMAGE=" + images["go"], "--build-arg", "NEWPRESS_RUNTIME_IMAGE=" + images["runtime"],
-                  "--build-arg", "GOPROXY=" + values["NEWPRESS_GOPROXY"], "--build-arg", "GOSUMDB=sum.golang.org"])
-    for key, fallback in (("VERSION", "1.0.0-beta.1"), ("COMMIT", "local"), ("BUILD_DATE", "unknown")):
-        build.extend(["--build-arg", f"{key}={values.get('NEWPRESS_' + key, fallback)}"])
-    with ui.activity("构建应用镜像"):
-        run([*build, ROOT], env=docker_env())
+    if not bundle:
+        build = ["docker", "build", "--platform", "linux/" + arch, "--tag", image]
+        build.extend(["--build-arg", "NEWPRESS_GO_IMAGE=" + images["go"], "--build-arg", "NEWPRESS_RUNTIME_IMAGE=" + images["runtime"],
+                      "--build-arg", "GOPROXY=" + values["NEWPRESS_GOPROXY"], "--build-arg", "GOSUMDB=sum.golang.org"])
+        for key, fallback in (("VERSION", "1.0.0-beta.4"), ("COMMIT", "local"), ("BUILD_DATE", "unknown")):
+            build.extend(["--build-arg", f"{key}={values.get('NEWPRESS_' + key, fallback)}"])
+        with ui.activity("构建应用镜像"):
+            run([*build, ROOT], env=docker_env())
     if not initialized:
         hashed, login = initial_credentials(values, lambda password: run(
             ["docker", "run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL",
@@ -877,10 +914,11 @@ def deploy_docker(values, args, existing, port, bind, arch):
         for name in SECRET_NAMES:
             (directory / name).chmod(0o444)
     compose(values, "config", "--quiet")
-    with ui.activity("构建数据库与代理系统安全补丁镜像"):
-        services = compose(values, "config", "--services", capture=True).stdout.split()
-        patched_services = [name for name in ("db", "proxy", "redis") if name in services]
-        compose(values, "build", "--pull", "--no-cache", *patched_services)
+    if not bundle:
+        with ui.activity("构建数据库与代理系统安全补丁镜像"):
+            services = compose(values, "config", "--services", capture=True).stdout.split()
+            patched_services = [name for name in ("db", "proxy", "redis") if name in services]
+            compose(values, "build", "--pull", "--no-cache", *patched_services)
     with ui.activity("启动数据库、迁移、应用与代理"):
         compose(values, "up", "-d", "--no-build", "--wait", "--wait-timeout", str(args.timeout))
     host = "127.0.0.1" if bind == "0.0.0.0" else bind
@@ -926,7 +964,7 @@ def build_binary(destination, arch, plan):
     environment.update(GOCACHE=str(destination.parent / "build-cache"),
                        GOPATH=str(destination.parent / "go-cache"))
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    flags = "-s -w -X newpress.local/newpress/internal/version.Version=1.0.0-beta.1 -X newpress.local/newpress/internal/version.BuildDate=" + stamp
+    flags = "-s -w -X newpress.local/newpress/internal/version.Version=1.0.0-beta.4 -X newpress.local/newpress/internal/version.BuildDate=" + stamp
     run([go, "build", "-trimpath", "-buildvcs=false", "-ldflags=" + flags, "-o", destination, "./cmd/newpress"],
         cwd=ROOT, env=environment)
 
@@ -1068,7 +1106,10 @@ def deploy_native(values, args, existing, port, bind, arch):
     initialized = secret_state(secret_dir, ("admin_password_hash",), existing)
     with tempfile.TemporaryDirectory(prefix="newpress-build-") as temporary:
         binary = Path(temporary) / "newpress"
-        if args.binary:
+        if getattr(args, "source_plan", {}).get("prebuilt"):
+            prebuilt.load(ROOT, arch)
+            shutil.copyfile(ROOT / "bin/newpress", binary)
+        elif args.binary:
             shutil.copyfile(args.binary, binary)
         else:
             with ui.activity("构建原生 Linux 二进制"):
@@ -1282,7 +1323,8 @@ def deploy_command(args):
     systemd = Path("/run/systemd/system").is_dir() and bool(shutil.which("systemctl"))
     environment_rows.extend([("Docker", "可用" if ready else "未就绪"), ("systemd", "可用" if systemd else "未就绪")])
     ui.panel("目标环境", environment_rows)
-    ui.line("源码构建建议至少 2 GiB 内存；可使用预编译二进制。", "muted")
+    ui.line("部署包使用预编译程序和预构建镜像，无需 Go、Node.js 或 Buildx。" if (ROOT / "deployment.json").is_file()
+            else "源码构建建议至少 2 GiB 内存；可使用预编译二进制。", "muted")
     ui.stage(2, "部署设置", "沿用已有部署与已保存的默认值")
     wizard_mode(args, native_exists, existing, ready, systemd)
     mode = select_mode(args.mode, native_exists, existing, ready, systemd)

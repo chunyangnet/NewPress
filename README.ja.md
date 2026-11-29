@@ -14,7 +14,7 @@
 <p align="center">Go 製のセルフホスト型コンテンツ管理システム</p>
 
 <p align="center">
-  <a href="internal/version/version.go"><img src="https://img.shields.io/badge/version-1.0.0--beta.1-c98232?style=flat-square" alt="ソースコードのバージョン 1.0.0-beta.1"></a>
+  <a href="internal/version/version.go"><img src="https://img.shields.io/badge/version-1.0.0--beta.4-c98232?style=flat-square" alt="ソースコードのバージョン 1.0.0-beta.4"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.26.11-00ADD8?style=flat-square&amp;logo=go&amp;logoColor=white" alt="Go ツールチェーン 1.26.11"></a>
   <a href="#デプロイ"><img src="https://img.shields.io/badge/deploy-Docker%20%7C%20systemd-4176b8?style=flat-square&amp;logo=docker&amp;logoColor=white" alt="Docker Compose と systemd によるデプロイ"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-32825b?style=flat-square" alt="Apache-2.0 ライセンス"></a>
@@ -35,7 +35,7 @@
 NewPress は、投稿、固定ページ、メディアライブラリ、管理画面を備え、ブログ、リソース共有サイト、コミュニティ、企業サイトに利用できます。標準 Docker イメージとネイティブインストールウィザードによる新規インストールでは、標準テーマの Chunnel のみをプリインストールし、他のテーマは必要に応じてインストールします。ソースツリーには開発用のサンプルテーマも含まれています。コンテンツはローカルファイルまたは PostgreSQL に保存します。
 
 > [!NOTE]
-> 現在のソースコードのバージョンは `1.0.0-beta.1` です。安定版はまだリリースされていません。ファイルストレージへの書き込みは単一プロセスのみ対応しています。ログインセッションは永続化され、有効期限内であれば再起動後も利用できます。詳細は[セッションとデプロイの制約](SESSION_PERSISTENCE.md)を参照してください。
+> 現在のソースコードのバージョンは `1.0.0-beta.4` です。安定版はまだリリースされていません。ファイルストレージへの書き込みは単一プロセスのみ対応しています。ログインセッションは永続化され、有効期限内であれば再起動後も利用できます。詳細は[セッションとデプロイの制約](SESSION_PERSISTENCE.md)を参照してください。
 
 | 機能 | 内容 |
 | --- | --- |
@@ -77,33 +77,33 @@ NewPress は、投稿、固定ページ、メディアライブラリ、管理�
 
 ## デプロイ
 
-### GitHub または Gitee からのインストール
+### ビルド済みパッケージのワンコマンドインストール
 
-以下のコマンドは、リポジトリが公開され、両方で `v1.0.0-beta.1` タグが利用可能になってから使用してください。初回公開前はプロジェクトをサーバーへ転送し、次節のローカルソース用インストールウィザードを使用します。リポジトリやタグへアクセスできない場合、インストーラーは明示的なエラーを返します。
+インストーラーは既定で `v1.0.0-beta.4` を使い、CPU に合った配布物をダウンロードして SHA-256 を確認します。ネイティブでは同梱バイナリ、Docker では事前ビルド済みイメージを使用します。導入先に Git、Go、Node.js、Buildx は不要です。[バイナリ配布](BINARY_RELEASES.md) を参照してください。
 
-サーバーには Linux、Bash、Git、curl が必要です。Debian / Ubuntu では、先に `sudo apt-get update && sudo apt-get install -y git curl ca-certificates` を実行できます。一般ユーザーでスクリプトをダウンロードして実行してください。システムサービスのインストール時には、必要に応じてウィザードが sudo を使用します。
+Linux、Bash、curl、tar、sha256sum が必要です。Debian / Ubuntu: `sudo apt-get update && sudo apt-get install -y curl ca-certificates tar coreutils`。通常ユーザーで実行し、サービスのインストール時に必要に応じて sudo を使います。
 
 **GitHub：**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://raw.githubusercontent.com/chunyangnet/NewPress/v1.0.0-beta.1/install.sh && \
-bash newpress-install.sh --source github --dir ./newpress
+curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://raw.githubusercontent.com/chunyangnet/NewPress/v1.0.0-beta.4/install.sh && \
+bash newpress-install.sh --source auto --dir ./newpress
 ```
 
-**Gitee（インストーラーとコアのソースの取得に GitHub を使用しません）：**
+**Gitee 入口（インストーラーは Gitee、配布物は GitHub プロキシを速度測定して取得）：**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://gitee.com/chunyangnet_0/newpress/raw/v1.0.0-beta.1/install.sh && \
-bash newpress-install.sh --source gitee --dir ./newpress
+curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://gitee.com/chunyangnet_0/newpress/raw/v1.0.0-beta.4/install.sh && \
+bash newpress-install.sh --source auto --dir ./newpress
 ```
 
-インストーラーを取得済みなら、`--source auto` により GitHub、Gitee の順に試行し、失敗時に切り替えられます。`--ref` で別の公開済みタグを指定し、`--commit` でリリースノートに記載された完全なコミット SHA を追加検証できます。自動切り替えはサーバーの地域を推測しません。`--source` はコアの取得先を制御し、Go / Docker の依存関係の取得先は、デプロイウィザードが別途検出・検証・選択します。
+`--source auto` は導入先サーバーから GitHub、gh-proxy.com、ghfast.top、ghproxy.net の同じファイル断片を並列取得し、最速の有効な転送先を優先します。ダウンロードやハッシュ検証に失敗すると次の候補へ切り替えます。`--source github` は直接取得、`--ref` は公開タグ、`--commit` はソースコミット確認用です。チェックサムは公式 GitHub / Gitee のみから取得します。システム依存は各パッケージソースから導入します。
 
-インストーラーは**まだ存在しない新規ディレクトリ**にのみ書き込み、既存のソース、設定、サイトデータを上書きしません。デプロイ用の引数は `--` の後に指定します。例：`bash newpress-install.sh --source gitee --dir ./newpress -- --mode native`。以後の管理コマンドには、このディレクトリの `scripts/deploy.sh` を使用するため、インストール後もソースディレクトリを保存してください。
+対象は新しいディレクトリに限ります。導入オプションは `--` の後（例: `-- --mode native`）に指定します。導入ディレクトリを保存し、その `scripts/deploy.sh` で管理してください。
 
 ### Linux インストールウィザード
 
-Linux `amd64` / `arm64` に対応しています。完全なソースを取得後、`go.mod`、`compose.yaml`、`themes/`、`plugins/` を含むプロジェクトルートで実行します。
+Linux amd64 / arm64 に対応します。ワンコマンド入口はウィザードを自動起動します。手動で展開した場合は `deployment.json`、`compose.yaml`、`themes/` を含むディレクトリで実行してください：
 
 ```bash
 sudo bash scripts/deploy.sh
@@ -113,8 +113,8 @@ sudo bash scripts/deploy.sh
 
 | 方式 | 構成 | 必要な環境 |
 | --- | --- | --- |
-| Docker Compose | NewPress、PostgreSQL、NGINX | ローカルの Docker Engine、Compose 2.20+、Buildx |
-| ネイティブサービス | NewPress バイナリ、systemd。標準はファイルストレージ | 稼働中の systemd。スクリプトが必要に応じて Go ツールチェーンを取得してビルド |
+| Docker Compose | NewPress、PostgreSQL、NGINX | ローカルの Docker Engine、Compose 2.20+ |
+| ネイティブサービス | NewPress バイナリ、systemd。標準はファイルストレージ | 稼働中の systemd。同梱のビルド済み実行ファイルを使用 |
 
 ウィザードは Bash と Python 3.9+ を使用し、Bash の起動スクリプトから不足する Python を導入できます。Docker の自動インストールは Debian / Ubuntu に対応しています。他のディストリビューションでは Docker を事前に用意してください。デプロイにはリポジトリ内の生成済みフロントエンド資産を使用するため、Node.js は不要です。
 
@@ -297,13 +297,15 @@ sudo bash scripts/deploy.sh deploy --compose-file deploy/compose.mail.yaml
 
 管理画面の `/admin/updates/` は、標準で 2 つの公式公開ソースを使用します。GitHub / Gitee のアクセストークンは不要です。
 
-- GitHub：`chunyangnet/NewPress` の `releases` ブランチ。
-- Gitee：`chunyangnet_0/newpress` の `releases` ブランチ。
+- GitHub：`chunyangnet/NewPress` の更新チャネルタグ `releases`。
+- Gitee：`chunyangnet_0/newpress` の更新チャネルタグ `releases`。
 - 現在のベータ版チャンネル：`updates/beta.json`。
 
 公式更新の公開鍵はプログラムに組み込まれているため、初回インストールで公開鍵やアクセストークンを設定する必要はありません。公開鍵ファイルは [official_ed25519.pub](internal/update/official_ed25519.pub) を参照してください。独自の配信者を使用する場合は、信頼できる経路でその公開鍵を取得し、`NEWPRESS_UPDATE_PUBLIC_KEY` で組み込み鍵を上書きします。非公開ソースでは配信者の公開鍵を明示的に設定する必要があります。上書き値が無効な場合はエラーとなり、公式鍵へ自動的に戻ることはありません。検証対象の更新リポジトリから新しい公開鍵を自動的に取り込むこともありません。配信ブランチや署名付きマニフェストが未公開なら、確認処理は明示的に失敗し、ファイルの欠落を「最新版」とは扱いません。
 
 サーバーは両方のマニフェストを並列検証し、署名済みシーケンス番号が大きい有効なマニフェストを優先します。同じ番号で内容が異なる場合は更新を停止します。パッケージの取得先は、同一リリースであることを検証できたソース間でのみ切り替えます。各ソースを確認時のコミットに固定し、パッケージの長さと SHA-256 を再検証します。既存の非公開 Gitee ソース設定は保持され、更新ソース設定から公式公開ソースに戻せます。公開リクエストに非公開トークンは付加しません。
+
+コア更新も GitHub プロキシを速度測定し、失敗時に切り替えます。Gitee の大容量ファイルにはログインが必要なため、匿名ダウンロードには GitHub とそのプロキシを使用します。マニフェストは公式リポジトリのみから取得し、署名、サイズ、SHA-256 の検証を必須とします。
 
 インストール前にリリースノートを読み、バックアップから復元できることを確認してください。ソースからの更新は前述の手順で再デプロイします。初期導入したプロセス監視プログラム、コンテナのベースイメージ、デプロイプロトコルの更新も、ソース / イメージの再デプロイで行います。初回インストーラーで既存ディレクトリを上書きしないでください。
 

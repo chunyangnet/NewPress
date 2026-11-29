@@ -14,13 +14,15 @@ import (
 
 	"newpress.local/newpress/internal/dirlock"
 	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/recovery"
 )
 
 type Manager struct {
 	root, current, themes string
 	managed               bool
 	databaseBackup        bool
-	siteURL               string
+	databaseURL           string
+	runningID             string
 	client                *giteeClient
 	mu                    sync.Mutex
 	cancel                context.CancelFunc
@@ -214,7 +216,7 @@ func (m *Manager) launch(phase, ticket string, prepare func() error, work func(c
 	s := State{ID: randomID(), StartedAt: time.Now().UTC(), Logs: []Log{}}
 	s.step(phase, 0, "任务已创建")
 	if ticket != "" {
-		if err = writeJSON(filepath.Join(m.root, "ticket.json"), progressTicket{digest([]byte(ticket)), s.ID, time.Now().Add(30 * time.Minute)}); err != nil {
+		if err = writeJSON(filepath.Join(m.root, "ticket.json"), progressTicket{digest([]byte(ticket)), s.ID, time.Now().Add(2 * time.Hour)}); err != nil {
 			cancel()
 			l.Close()
 			return errors.New("无法保存进度凭据")
@@ -284,7 +286,7 @@ func (m *Manager) Start(version string, backupConfirmed bool, revision string) (
 		return "", errors.New("请先使用 newpress run 启动托管模式，以启用在线切换")
 	}
 	if !backupConfirmed {
-		return "", errors.New("请先确认已有可恢复的站点和数据库备份")
+		return "", errors.New("请先确认自动备份并允许短暂停机更新")
 	}
 	var source Source
 	var expected Available
@@ -303,14 +305,19 @@ func (m *Manager) Start(version string, backupConfirmed bool, revision string) (
 		if !ok || expected.Manifest.Version != version || expected.revision() != revision {
 			return errors.New("安装授权已失效，请重新检查并确认该发布")
 		}
-		if m.databaseBackup {
-			if err := verifyBackupReceipt(m.siteURL, m.current, version); err != nil {
-				return err
-			}
-		}
 		return m.invalidate()
 	}
 	err := m.launch("downloading", ticket, prepare, func(ctx context.Context, s *State) error {
+		if m.databaseBackup {
+			s.Target = version
+			s.step("verifying", 1, "正在检查 PostgreSQL 自动备份环境")
+			if err := m.save(*s); err != nil {
+				return err
+			}
+			if err := recovery.Check(ctx, m.databaseURL); err != nil {
+				return err
+			}
+		}
 		revalidate := func() (Available, error) {
 			fresh, err := m.discover(ctx, source)
 			if err != nil {

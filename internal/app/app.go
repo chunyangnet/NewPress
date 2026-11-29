@@ -553,7 +553,7 @@ func New(ctx context.Context, cfg config.Config) (*App, error) {
 		// Attempt every observer; any failure keeps the durable event for retry.
 		return errors.Join(currencyRewards.Observe(ctx, event), progressionService.Observe(ctx, event), wechatService.Observe(ctx, event), cdnService.Observe(ctx, repository, event), server.ObservePluginActivity(ctx, event))
 	}
-	updates, err := update.New(update.Directory(cfg.DataDir), version.Version, cfg.ThemesDir, os.Getenv("NEWPRESS_UPDATE_LAUNCHER") == update.LauncherGeneration, update.DatabaseBackup(cfg.DatabaseURL != "", cfg.PublicURL))
+	updates, err := update.New(update.Directory(cfg.DataDir), version.Version, cfg.ThemesDir, os.Getenv("NEWPRESS_UPDATE_LAUNCHER") == update.LauncherGeneration, update.AutomaticDatabaseBackup(cfg.DatabaseURL))
 	if err != nil {
 		return nil, fmt.Errorf("initialize updates: %w", err)
 	}

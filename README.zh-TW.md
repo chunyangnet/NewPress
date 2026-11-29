@@ -14,7 +14,7 @@
 <p align="center">使用 Go 建置的自架內容管理系統</p>
 
 <p align="center">
-  <a href="internal/version/version.go"><img src="https://img.shields.io/badge/version-1.0.0--beta.1-c98232?style=flat-square" alt="原始碼版本 1.0.0-beta.1"></a>
+  <a href="internal/version/version.go"><img src="https://img.shields.io/badge/version-1.0.0--beta.4-c98232?style=flat-square" alt="原始碼版本 1.0.0-beta.4"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.26.11-00ADD8?style=flat-square&amp;logo=go&amp;logoColor=white" alt="Go 工具鏈 1.26.11"></a>
   <a href="#部署"><img src="https://img.shields.io/badge/deploy-Docker%20%7C%20systemd-4176b8?style=flat-square&amp;logo=docker&amp;logoColor=white" alt="Docker Compose 與 systemd 部署"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-32825b?style=flat-square" alt="Apache-2.0 授權條款"></a>
@@ -35,7 +35,7 @@
 NewPress 提供文章、頁面、媒體庫與管理後台，可用於部落格、資源分享、社群及企業網站。標準 Docker 映像與原生安裝精靈在新安裝時僅預裝並預設使用 Chunnel 佈景主題，其他佈景主題按需安裝；原始碼目錄還包含開發範例佈景主題。內容可儲存在本機檔案或 PostgreSQL 中。
 
 > [!NOTE]
-> 目前原始碼版本為 `1.0.0-beta.1`，尚未發布穩定版。檔案儲存僅支援單一程序寫入；登入工作階段已持久化，有效期限內重新啟動可繼續使用。詳見[工作階段與部署限制](SESSION_PERSISTENCE.md)。
+> 目前原始碼版本為 `1.0.0-beta.4`，尚未發布穩定版。檔案儲存僅支援單一程序寫入；登入工作階段已持久化，有效期限內重新啟動可繼續使用。詳見[工作階段與部署限制](SESSION_PERSISTENCE.md)。
 
 | 功能 | 內容 |
 | --- | --- |
@@ -77,33 +77,33 @@ NewPress 提供文章、頁面、媒體庫與管理後台，可用於部落格�
 
 ## 部署
 
-### 雙來源原始碼安裝入口
+### 一鍵安裝預編譯部署包
 
-以下指令供儲存庫公開，且兩邊均已發布 `v1.0.0-beta.1` 標籤後使用。首次公開前，請將專案上傳至伺服器，使用下一節的本機原始碼安裝精靈；儲存庫或標籤尚無法存取時，安裝程式會明確報錯。
+安裝程式預設使用 `v1.0.0-beta.4`，依 CPU 架構下載部署包並校驗 SHA-256。原生模式直接安裝程式，Docker 模式匯入預建置映像；伺服器無需 Git、Go、Node.js 或 Buildx。詳見 [預編譯包使用說明](BINARY_RELEASES.md)。
 
-伺服器需要 Linux、Bash、Git 與 curl。Debian / Ubuntu 可先執行 `sudo apt-get update && sudo apt-get install -y git curl ca-certificates`。請以一般使用者下載並執行入口腳本，精靈會在安裝系統服務時視需要使用 sudo。
+伺服器需要 Linux、Bash、curl、tar 和 sha256sum。Debian / Ubuntu 可先執行 `sudo apt-get update && sudo apt-get install -y curl ca-certificates tar coreutils`。以一般使用者執行入口，安裝系統服務時按需使用 sudo。
 
 **GitHub 入口：**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://raw.githubusercontent.com/chunyangnet/NewPress/v1.0.0-beta.1/install.sh && \
-bash newpress-install.sh --source github --dir ./newpress
+curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://raw.githubusercontent.com/chunyangnet/NewPress/v1.0.0-beta.4/install.sh && \
+bash newpress-install.sh --source auto --dir ./newpress
 ```
 
-**Gitee 入口（取得安裝程式與主程式原始碼均不依賴 GitHub）：**
+**Gitee 入口（安裝器從 Gitee 下載，部署包自動測速 GitHub 加速站）：**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://gitee.com/chunyangnet_0/newpress/raw/v1.0.0-beta.1/install.sh && \
-bash newpress-install.sh --source gitee --dir ./newpress
+curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://gitee.com/chunyangnet_0/newpress/raw/v1.0.0-beta.4/install.sh && \
+bash newpress-install.sh --source auto --dir ./newpress
 ```
 
-已取得安裝程式時，可用 `--source auto` 依 GitHub、Gitee 的順序在失敗時切換；`--ref` 指定其他已發布標籤，`--commit` 可額外核對發行說明中的完整提交 SHA。自動切換不會猜測伺服器所在地。`--source` 控制主程式儲存庫，後續 Go / Docker 相依套件仍由部署精靈獨立偵測、驗證與選擇來源。
+預設 `--source auto` 在伺服器上平行採樣 GitHub、gh-proxy.com、ghfast.top、ghproxy.net，優先選用相同檔案片段傳輸最快的來源，下載或校驗失敗時切換。`--source github` 僅直連下載套件；`--ref` 選擇發布標籤，`--commit` 可核對原始碼提交。校驗值僅從官方 GitHub / Gitee 取得。缺少的系統元件使用對應套件來源。
 
-安裝程式只寫入**尚不存在的新目錄**，不會覆寫既有原始碼、設定或網站資料。部署參數放在 `--` 後，例如 `bash newpress-install.sh --source gitee --dir ./newpress -- --mode native`。安裝後請保留該原始碼目錄，後續管理指令均透過其中的 `scripts/deploy.sh` 執行。
+目標必須為新目錄，部署參數放在 `--` 後，例如 `-- --mode native`。保留部署目錄，以其 `scripts/deploy.sh` 執行後續管理。
 
 ### Linux 安裝精靈
 
-支援 Linux `amd64` / `arm64`。取得完整原始碼後，在包含 `go.mod`、`compose.yaml`、`themes/` 與 `plugins/` 的專案根目錄執行：
+支援 Linux amd64 / arm64。一鍵入口會自動啟動精靈；手動解壓部署包後，從含 `deployment.json`、`compose.yaml` 與 `themes/` 的目錄執行：
 
 ```bash
 sudo bash scripts/deploy.sh
@@ -113,8 +113,8 @@ sudo bash scripts/deploy.sh
 
 | 方式 | 執行元件 | 環境 |
 | --- | --- | --- |
-| Docker Compose | NewPress、PostgreSQL、NGINX | 本機 Docker Engine、Compose 2.20+、Buildx |
-| 原生服務 | NewPress 執行檔、systemd；預設使用檔案儲存 | 正在執行的 systemd；腳本視需要取得 Go 工具鏈並建置 |
+| Docker Compose | NewPress、PostgreSQL、NGINX | 本機 Docker Engine、Compose 2.20+ |
+| 原生服務 | NewPress 執行檔、systemd；預設使用檔案儲存 | 正在執行的 systemd；直接使用包內程式 |
 
 精靈使用 Bash 與 Python 3.9+，Bash 入口可引導安裝缺少的 Python。Docker 自動安裝支援 Debian / Ubuntu；其他發行版須先準備 Docker 環境。部署使用儲存庫內已產生的前端資源，無須安裝 Node.js。
 
@@ -297,13 +297,15 @@ sudo bash scripts/deploy.sh deploy --compose-file deploy/compose.mail.yaml
 
 後台 `/admin/updates/` 預設使用官方公開雙來源，無須 GitHub / Gitee 存取權杖：
 
-- GitHub：`chunyangnet/NewPress` 的 `releases` 分支；
-- Gitee：`chunyangnet_0/newpress` 的 `releases` 分支；
+- GitHub：`chunyangnet/NewPress` 的 `releases` 更新通道標籤；
+- Gitee：`chunyangnet_0/newpress` 的 `releases` 更新通道標籤；
 - 目前測試版通道：`updates/beta.json`。
 
 官方更新公鑰隨程式內建，首次安裝無須填寫公鑰或存取權杖，公開公鑰檔案見 [official_ed25519.pub](internal/update/official_ed25519.pub)。需要自訂發布者時，可透過受信任的管道取得其公鑰，並設定 `NEWPRESS_UPDATE_PUBLIC_KEY` 覆寫內建值；私有來源必須明確設定發布者的公鑰。無效的覆寫值會報錯，不會靜默退回官方公鑰。程式不會從待驗證的更新儲存庫自動匯入新公鑰。發布分支或簽章清單尚未上傳時，檢查會明確失敗，不會將缺少檔案視為「已是最新版本」。
 
 伺服器會平行驗證兩邊清單，優先採用有效且簽章序號較高的清單；相同序號的內容衝突時會停止更新。更新套件僅在已驗證為相同發布版本的來源間切換，各來源固定至檢查時的提交，並再次核對套件長度與 SHA-256。既有 Gitee 私有來源設定會保留，可在更新來源設定中切回官方公開雙來源；公開請求不會攜帶私有權杖。
+
+後台核心套件下載也會測速 GitHub 加速站並在失敗時切換。Gitee 大檔案需要登入，因此免登入下載使用 GitHub 及其加速站。清單僅從官方儲存庫取得，所有套件仍須通過簽章、長度及 SHA-256 校驗。
 
 安裝前請閱讀發行說明，並確認備份可還原。原始碼更新仍須依前述步驟重新部署；初始託管程式、容器基底映像或部署協定升級，也透過原始碼 / 映像重新部署完成。請勿使用首次安裝程式覆寫既有目錄。
 

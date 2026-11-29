@@ -1,5 +1,9 @@
 ARG NEWPRESS_GO_IMAGE=golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52
 ARG NEWPRESS_RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot@sha256:f7f8f729987ad0fdf6b05eeeae94b26e6a0f613bdf46feea7fc40f7bd72953e6
+ARG NEWPRESS_POSTGRES_TOOLS_IMAGE=postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+FROM ${NEWPRESS_POSTGRES_TOOLS_IMAGE} AS pg-tools
+COPY scripts/stage_postgres_tools.sh /stage-tools.sh
+RUN sh /stage-tools.sh
 FROM ${NEWPRESS_GO_IMAGE} AS build
 
 RUN apt-get update \
@@ -17,7 +21,7 @@ ARG GOSUMDB=sum.golang.org
 RUN GOTOOLCHAIN=local GOPROXY="${GOPROXY}" GOSUMDB="${GOSUMDB}" go mod download
 
 COPY . .
-ARG VERSION=1.0.0-beta.1
+ARG VERSION=1.0.0-beta.4
 ARG COMMIT=unknown
 ARG BUILD_DATE=unknown
 ARG TARGETOS
@@ -32,7 +36,8 @@ RUN mkdir -p /out/updates /out/var /out/themes && cp -a themes/chunnel /out/them
 FROM ${NEWPRESS_RUNTIME_IMAGE}
 
 WORKDIR /app
-ENV NEWPRESS_UPDATE_DIR=/app/updates NEWPRESS_CONTAINER=true
+ENV NEWPRESS_UPDATE_DIR=/app/updates NEWPRESS_CONTAINER=true NEWPRESS_PG_TOOLS_DIR=/opt/pg-tools
+COPY --from=pg-tools /out/pg-tools /opt/pg-tools
 COPY --from=build --chown=65532:65532 /out/newpress /newpress
 COPY --from=build --chown=65532:65532 /out/updates /app/updates
 COPY --from=build --chown=65532:65532 /out/var /app/var

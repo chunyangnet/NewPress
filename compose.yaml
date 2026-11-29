@@ -46,11 +46,12 @@ services:
     build:
       context: .
       args:
-        VERSION: ${NEWPRESS_VERSION:-1.0.0-beta.1}
+        VERSION: ${NEWPRESS_VERSION:-1.0.0-beta.4}
         COMMIT: ${NEWPRESS_COMMIT:-local}
         BUILD_DATE: ${NEWPRESS_BUILD_DATE:-unknown}
         NEWPRESS_GO_IMAGE: ${NEWPRESS_GO_IMAGE:-golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52}
         NEWPRESS_RUNTIME_IMAGE: ${NEWPRESS_RUNTIME_IMAGE:-gcr.io/distroless/static-debian13:nonroot@sha256:f7f8f729987ad0fdf6b05eeeae94b26e6a0f613bdf46feea7fc40f7bd72953e6}
+        NEWPRESS_POSTGRES_TOOLS_IMAGE: ${NEWPRESS_POSTGRES_IMAGE:-postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35}
         GOPROXY: ${NEWPRESS_GOPROXY:-https://proxy.golang.org}
         GOSUMDB: ${NEWPRESS_GOSUMDB:-sum.golang.org}
     command: ["migrate", "up"]
@@ -206,6 +207,7 @@ networks:
     ipam:
       config:
         - subnet: ${NEWPRESS_EDGE_SUBNET:-172.30.0.0/24}
+          ip_range: ${NEWPRESS_EDGE_DYNAMIC_RANGE:-172.30.0.128/25}
   data:
     internal: true
 

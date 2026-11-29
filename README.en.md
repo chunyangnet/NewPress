@@ -14,7 +14,7 @@
 <p align="center">A self-hosted content management system built with Go</p>
 
 <p align="center">
-  <a href="internal/version/version.go"><img src="https://img.shields.io/badge/version-1.0.0--beta.1-c98232?style=flat-square" alt="Source version 1.0.0-beta.1"></a>
+  <a href="internal/version/version.go"><img src="https://img.shields.io/badge/version-1.0.0--beta.4-c98232?style=flat-square" alt="Source version 1.0.0-beta.4"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.26.11-00ADD8?style=flat-square&amp;logo=go&amp;logoColor=white" alt="Go toolchain 1.26.11"></a>
   <a href="#deployment"><img src="https://img.shields.io/badge/deploy-Docker%20%7C%20systemd-4176b8?style=flat-square&amp;logo=docker&amp;logoColor=white" alt="Docker Compose and systemd deployment"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-32825b?style=flat-square" alt="Apache-2.0 license"></a>
@@ -35,7 +35,7 @@
 NewPress provides posts, pages, a media library, and an administration dashboard for blogs, resource-sharing sites, communities, and business websites. Fresh installations using the standard Docker image or native installation wizard preinstall only Chunnel as the default theme; other themes are installed on demand. The source tree also includes development example themes. Content is stored in local files or PostgreSQL.
 
 > [!NOTE]
-> The current source version is `1.0.0-beta.1`; a stable release is not yet available. File storage supports a single writer process only. Login sessions are persisted and remain usable across restarts until they expire. See [session persistence and deployment boundaries](SESSION_PERSISTENCE.md).
+> The current source version is `1.0.0-beta.4`; a stable release is not yet available. File storage supports a single writer process only. Login sessions are persisted and remain usable across restarts until they expire. See [session persistence and deployment boundaries](SESSION_PERSISTENCE.md).
 
 | Feature | Includes |
 | --- | --- |
@@ -77,33 +77,33 @@ Click a thumbnail to view the full-size screenshot. These captures use an isolat
 
 ## Deployment
 
-### Install from GitHub or Gitee
+### One-command prebuilt installation
 
-Use these commands after the repositories are public and the `v1.0.0-beta.1` tag is available on both platforms. Before the initial public release, upload the project to your server and use the local-source installation wizard below. The installer reports an error if the repository or tag is unavailable.
+The installer defaults to `v1.0.0-beta.4`, selects the CPU architecture, and verifies a prebuilt deployment bundle. Native installations use the included executable; Docker installations import publisher-built images. Git, Go, Node.js, and Buildx are not required on the target. See [binary releases](BINARY_RELEASES.md).
 
-The server needs Linux, Bash, Git, and curl. On Debian / Ubuntu, install prerequisites with `sudo apt-get update && sudo apt-get install -y git curl ca-certificates`. Download and run the entry script as a regular user; the wizard uses sudo when installing system services as needed.
+The server needs Linux, Bash, curl, tar, and sha256sum. On Debian / Ubuntu: `sudo apt-get update && sudo apt-get install -y curl ca-certificates tar coreutils`. Run the installer as a regular user; service installation uses sudo when needed.
 
 **GitHub:**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://raw.githubusercontent.com/chunyangnet/NewPress/v1.0.0-beta.1/install.sh && \
-bash newpress-install.sh --source github --dir ./newpress
+curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://raw.githubusercontent.com/chunyangnet/NewPress/v1.0.0-beta.4/install.sh && \
+bash newpress-install.sh --source auto --dir ./newpress
 ```
 
-**Gitee (fetches both the installer and core source without accessing GitHub):**
+**Gitee entry (installer from Gitee; release packages use measured GitHub proxies):**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://gitee.com/chunyangnet_0/newpress/raw/v1.0.0-beta.1/install.sh && \
-bash newpress-install.sh --source gitee --dir ./newpress
+curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://gitee.com/chunyangnet_0/newpress/raw/v1.0.0-beta.4/install.sh && \
+bash newpress-install.sh --source auto --dir ./newpress
 ```
 
-If you already have the installer, `--source auto` tries GitHub first, then Gitee on failure. Use `--ref` for another published tag and `--commit` to additionally verify the full commit SHA from the release notes. Automatic fallback does not guess the server's location. `--source` selects the core repository; the deployment wizard independently probes, verifies, and selects sources for Go and Docker dependencies.
+`--source auto` concurrently samples GitHub, gh-proxy.com, ghfast.top, and ghproxy.net from the installation server and prefers the fastest valid file transfer. Download or checksum failures try the next source. `--source github` downloads packages directly; `--ref` selects a release tag and `--commit` checks its source commit. Checksums come only from official GitHub / Gitee repositories. Missing system components use their own package repositories.
 
-The installer writes only to a **new directory that does not exist**. It does not overwrite existing source, configuration, or site data. Put deployment arguments after `--`, for example `bash newpress-install.sh --source gitee --dir ./newpress -- --mode native`. Keep this source directory after installation: subsequent management commands use its `scripts/deploy.sh`.
+The destination must be a new directory. Deployment options follow `--`, for example `-- --mode native`. Keep the deployment directory to run its `scripts/deploy.sh` management commands.
 
 ### Linux installation wizard
 
-Supports Linux `amd64` / `arm64`. After obtaining the complete source, run the following from the project root containing `go.mod`, `compose.yaml`, `themes/`, and `plugins/`:
+Linux amd64 and arm64 are supported. The installer starts the wizard automatically. For a manually extracted bundle, run from the directory containing `deployment.json`, `compose.yaml`, and `themes/`:
 
 ```bash
 sudo bash scripts/deploy.sh
@@ -113,8 +113,8 @@ Choose “安装 / 更新” (Install / update), select a deployment mode, and e
 
 | Mode | Components | Requirements |
 | --- | --- | --- |
-| Docker Compose | NewPress, PostgreSQL, NGINX | Local Docker Engine, Compose 2.20+, Buildx |
-| Native service | NewPress binary, systemd; file storage by default | A running systemd; the script downloads the Go toolchain and builds as needed |
+| Docker Compose | NewPress, PostgreSQL, NGINX | Local Docker Engine, Compose 2.20+ |
+| Native service | NewPress binary, systemd; file storage by default | A running systemd; uses the included prebuilt executable |
 
 The wizard uses Bash and Python 3.9+; the Bash entry point can bootstrap missing Python. Automatic Docker installation supports Debian / Ubuntu. Prepare Docker yourself on other distributions. Deployment uses the generated frontend assets included in the repository; Node.js is not required.
 
@@ -297,13 +297,15 @@ Online installation requires managed mode started with `newpress run`, as used b
 
 The `/admin/updates/` dashboard uses both official public sources by default, without GitHub / Gitee access tokens:
 
-- GitHub: the `releases` branch of `chunyangnet/NewPress`;
-- Gitee: the `releases` branch of `chunyangnet_0/newpress`;
+- GitHub: the `releases` update channel tag of `chunyangnet/NewPress`;
+- Gitee: the `releases` update channel tag of `chunyangnet_0/newpress`;
 - Current Beta channel: `updates/beta.json`.
 
 The official update public key is embedded in the application. A fresh installation does not need a manually configured public key or access token; see [official_ed25519.pub](internal/update/official_ed25519.pub). For a custom publisher, obtain its public key through a trusted channel and set `NEWPRESS_UPDATE_PUBLIC_KEY` to override the built-in key. Private sources require an explicitly configured publisher key. An invalid override produces an error instead of silently falling back to the official key. The application never imports a new public key automatically from the update repository it is verifying. If the release branch or signed manifest has not been published, the check fails explicitly; missing files do not mean “up to date.”
 
 The server verifies both manifests in parallel and prefers the valid one with the higher signed sequence number. Conflicting contents with the same sequence stop the update. Packages switch only between sources verified to contain the same release. Each source is pinned to the checked commit, and package length and SHA-256 are verified. Existing private Gitee source configuration is retained; switch back to the official public sources in update-source settings. Public requests never carry private tokens.
+
+Core package downloads also measure GitHub proxies and fall back on failure. Gitee requires login for large files, so anonymous package downloads use GitHub and its proxies. Manifests are fetched only from official repositories; signatures, sizes, and SHA-256 remain mandatory.
 
 Read the release notes and confirm that backups can be restored before installing. Source-based updates still require redeployment as described above. Updates to the original supervisor binary, container base images, or deployment protocol also require source / image redeployment. Do not run the first-time installer over an existing directory.
 

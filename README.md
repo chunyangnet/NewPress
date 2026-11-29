@@ -14,7 +14,7 @@
 <p align="center">使用 Go 构建的自托管内容管理系统</p>
 
 <p align="center">
-  <a href="internal/version/version.go"><img src="https://img.shields.io/badge/version-1.0.0--beta.1-c98232?style=flat-square" alt="源码版本 1.0.0-beta.1"></a>
+  <a href="internal/version/version.go"><img src="https://img.shields.io/badge/version-1.0.0--beta.4-c98232?style=flat-square" alt="源码版本 1.0.0-beta.4"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.26.11-00ADD8?style=flat-square&amp;logo=go&amp;logoColor=white" alt="Go 工具链 1.26.11"></a>
   <a href="#部署"><img src="https://img.shields.io/badge/deploy-Docker%20%7C%20systemd-4176b8?style=flat-square&amp;logo=docker&amp;logoColor=white" alt="Docker Compose 与 systemd 部署"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-32825b?style=flat-square" alt="Apache-2.0 许可证"></a>
@@ -35,7 +35,7 @@
 NewPress 提供文章、页面、媒体库和管理后台，可用于博客、资源分享、社区及企业站点。标准 Docker 镜像与原生安装向导在新安装时仅预装并默认使用 Chunnel 主题，其他主题按需安装；源码目录还包含开发示例主题。内容可保存在本地文件或 PostgreSQL 中。
 
 > [!NOTE]
-> 当前源码版本为 `1.0.0-beta.1`，尚未发布稳定版。文件存储仅支持单进程写入；登录会话已持久化，有效期内重启可继续使用。会话与多实例边界见[说明](SESSION_PERSISTENCE.md)。
+> 当前源码版本为 `1.0.0-beta.4`，尚未发布稳定版。文件存储仅支持单进程写入；登录会话已持久化，有效期内重启可继续使用。会话与多实例边界见[说明](SESSION_PERSISTENCE.md)。
 
 | 功能 | 内容 |
 | --- | --- |
@@ -77,33 +77,33 @@ NewPress 提供文章、页面、媒体库和管理后台，可用于博客、�
 
 ## 部署
 
-### 双源源码安装入口
+### 一键安装预编译部署包
 
-以下命令供仓库公开并且两边均发布 `v1.0.0-beta.1` 标签后使用。首次公开前，请上传项目到服务器，使用下一节的本地源码安装向导；仓库或标签尚不可访问时，安装器会明确报错。
+安装器默认使用 `v1.0.0-beta.4`，根据 CPU 下载预编译部署包并校验 SHA-256。原生模式直接安装程序，Docker 模式下载并导入预构建镜像；服务器无需 Git、Go、Node.js 或 Buildx。包内容与手动启动方法见 [预编译包使用说明](BINARY_RELEASES.md)。
 
-服务器需要 Linux、Bash、Git 和 curl。Debian / Ubuntu 可先执行 `sudo apt-get update && sudo apt-get install -y git curl ca-certificates`。以普通用户下载并运行入口，向导在安装系统服务时按需使用 sudo。
+服务器需要 Linux、Bash、curl、tar 和 sha256sum。Debian / Ubuntu 可先执行 `sudo apt-get update && sudo apt-get install -y curl ca-certificates tar coreutils`。以普通用户运行入口，安装系统服务时按需使用 sudo。
 
 **GitHub 入口：**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://raw.githubusercontent.com/chunyangnet/NewPress/v1.0.0-beta.1/install.sh && \
-bash newpress-install.sh --source github --dir ./newpress
+curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://raw.githubusercontent.com/chunyangnet/NewPress/v1.0.0-beta.4/install.sh && \
+bash newpress-install.sh --source auto --dir ./newpress
 ```
 
-**Gitee 国内入口（获取安装器和主程序源码均不依赖 GitHub）：**
+**Gitee 国内入口（安装器从 Gitee 下载，部署包自动测速 GitHub 加速站）：**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://gitee.com/chunyangnet_0/newpress/raw/v1.0.0-beta.1/install.sh && \
-bash newpress-install.sh --source gitee --dir ./newpress
+curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://gitee.com/chunyangnet_0/newpress/raw/v1.0.0-beta.4/install.sh && \
+bash newpress-install.sh --source auto --dir ./newpress
 ```
 
-已取得安装器时，可用 `--source auto` 按 GitHub、Gitee 顺序失败切换；`--ref` 指定其他已发布标签，`--commit` 可额外核对发布说明中的完整提交 SHA。自动切换不按服务器地域猜测。`--source` 控制主程序仓库，后续 Go / Docker 依赖仍由部署向导独立检测、校验和选源。
+默认 `--source auto` 在服务器上并行采样 GitHub、gh-proxy.com、ghfast.top、ghproxy.net，按同一文件片段的耗时选最快可用源，下载或校验失败自动切换。`--source github` 仅直连下载包；`--ref` 选择发布标签，`--commit` 可额外核对源码提交。校验值只从官方 GitHub / Gitee 获取，镜像仅传输文件。Docker / Python 等系统组件由向导从对应软件源安装。
 
-安装器只写入**不存在的新目录**，不会覆盖已有源码、配置或站点数据。部署参数放在 `--` 后，例如 `bash newpress-install.sh --source gitee --dir ./newpress -- --mode native`。安装后保留该源码目录，后续管理命令均从其 `scripts/deploy.sh` 执行。
+安装器只写入**不存在的新目录**，不会覆盖已有配置或站点数据。部署参数放在 `--` 后，例如 `bash newpress-install.sh --source auto --dir ./newpress -- --mode native`。安装后保留部署目录，后续管理命令从其 `scripts/deploy.sh` 执行。
 
 ### Linux 安装向导
 
-支持 Linux `amd64` / `arm64`。获取完整源码后，在包含 `go.mod`、`compose.yaml`、`themes/` 和 `plugins/` 的项目根目录运行：
+支持 Linux `amd64` / `arm64`。一键入口下载后会自动启动向导；已手动解压部署包时，在包含 `deployment.json`、`compose.yaml` 和 `themes/` 的目录运行：
 
 ```bash
 sudo bash scripts/deploy.sh
@@ -113,8 +113,8 @@ sudo bash scripts/deploy.sh
 
 | 方式 | 运行组成 | 环境 |
 | --- | --- | --- |
-| Docker Compose | NewPress、PostgreSQL、NGINX | 本机 Docker Engine、Compose 2.20+、Buildx |
-| 原生服务 | NewPress 二进制、systemd；默认使用文件存储 | 已运行的 systemd；脚本按需获取 Go 工具链并构建 |
+| Docker Compose | NewPress、PostgreSQL、NGINX | 本机 Docker Engine、Compose 2.20+ |
+| 原生服务 | NewPress 二进制、systemd；默认使用文件存储 | 已运行的 systemd；直接使用包内程序 |
 
 向导使用 Bash 和 Python 3.9+，Bash 入口可引导安装缺少的 Python。Docker 的自动安装支持 Debian / Ubuntu；其他发行版需先准备 Docker 环境。部署使用仓库中已生成的前端资源，无需安装 Node.js。
 
@@ -299,30 +299,36 @@ sudo bash scripts/deploy.sh deploy --compose-file deploy/compose.mail.yaml
 
 后台 `/admin/updates/` 默认使用官方公开双源，无需 GitHub / Gitee 访问令牌：
 
-- GitHub：`chunyangnet/NewPress` 的 `releases` 分支；
-- Gitee：`chunyangnet_0/newpress` 的 `releases` 分支；
+- GitHub：`chunyangnet/NewPress` 的 `releases` 更新通道标签；
+- Gitee：`chunyangnet_0/newpress` 的 `releases` 更新通道标签；
 - 当前测试版通道：`updates/beta.json`。
 
 官方更新公钥随程序内置，首次安装无需填写公钥或访问令牌，公开公钥文件见 [official_ed25519.pub](internal/update/official_ed25519.pub)。需要自定义发布者时，可通过受信渠道取得其公钥并设置 `NEWPRESS_UPDATE_PUBLIC_KEY`，覆盖内置值；私有源必须显式配置其发布者公钥。无效的覆盖值会报错，不会静默退回官方公钥。程序不会从待验证的更新仓库自动导入新公钥。发布分支或签名清单尚未上传时，检查会明确失败，不会把缺失文件当成“已是最新版本”。
 
 服务端并行核验两边清单，优先采用有效的较高签名序号；同一序号内容冲突时停止更新。更新包只在已经核验为同一发布的源之间切换，每个源固定到检查到的提交，并复核包长度与 SHA-256。已有 Gitee 私有源配置继续保留，可在更新源设置中切回官方公开双源；公开请求不携带私有令牌。
 
-安装前阅读发布说明并确认可恢复的备份。源码更新仍按前述步骤重新部署；初始托管程序、容器基础镜像或部署协议升级也通过源码 / 镜像重新部署完成。不要用首次安装器覆盖已有目录。
+后台下载核心包也会测速 GitHub 加速站并在失败时切换；Gitee 大文件需要登录，因此不能用作免登录包下载源。校验清单仍只从官方仓库获取，所有下载必须匹配官方签名、长度和 SHA-256。
+
+安装前阅读发布说明并确认允许自动备份及短暂停机。托管程序停止旧进程后，会自动备份、验证恢复，再安装新版本；失败会启动原版本。源码更新仍按前述步骤重新部署；初始托管程序、容器基础镜像或部署协议升级也通过源码 / 镜像重新部署完成。不要用首次安装器覆盖已有目录。
 
 <details>
-<summary>PostgreSQL 在线升级：恢复回执配置</summary>
+<summary>自动备份、恢复验证与历史清理</summary>
 
-使用 PostgreSQL 的站点（包括默认 Docker Compose 部署），在线安装前还需提供与本次升级匹配、24 小时内完成备份和恢复演练的 JSON 回执。回执由运维根据实际结果填写，不会自动执行或代替数据库恢复。
+文件存储和 PostgreSQL 都会自动生成 `backup-<任务编号>.zip`。PostgreSQL 包含同一数据库快照的 `pg_dump` 备份，以及 `data`、当前主题和插件文件；程序自动建立临时数据库、实际恢复、核对各表记录数量并加载恢复后的应用，验证完成后删除临时数据库。只有全部验证通过才发布备份包并继续升级，无需人工编写或挂载回执。备份期间站点暂停服务，耗时随数据量增长；单次创建限时 25 分钟，现有归档大小限制仍适用。对象存储中的远程文件和部署密钥不包含在本地备份内。
 
-回执字段：`schema` 为 `1`；`site` 与站点 `NEWPRESS_PUBLIC_URL` 完全一致；`from`、`to` 分别为当前和目标核心版本；`captured_at`、`restore_verified_at` 为带时区的实际备份及恢复验证时间，验证时间不得早于备份或晚于当前时间；`database_snapshot`、`site_files_snapshot` 为可追溯的数据库及站点文件备份标识。不得在回执中填写数据库凭据。
+新版 Docker 镜像自带 PostgreSQL 18 客户端；数据库账号需要 `CREATEDB` 权限，用来建立并删除隔离验证库。默认 Compose 数据库账号已有此权限。原生 PostgreSQL 部署需在服务的 PATH 中安装不低于数据库主版本的 `pg_dump` 和 `pg_restore`。缺少工具、权限或空间时会停止更新并说明原因。连接密码不会写入回执或命令行参数。
 
-Docker 在 `.secrets/update-recovery/backup.json` 保存回执（自定义 `NEWPRESS_SECRETS_DIR` 时使用对应目录），确保容器服务用户可读、只有运维可写，然后启用只读挂载：
+从旧版升级到此自动备份流程，需要先按正常部署流程替换托管程序或重建镜像一次（托管协议从 2 升至 3），后续在线升级使用新流程。如更新卷仍指向旧协议程序，新托管程序会自动准备已部署的新程序、保留当前主题、验证备份后完成切换，并保留旧版本回退点。安装版本必须不低于当前运行版本。旧的 `NEWPRESS_UPDATE_BACKUP_RECEIPT_FILE` 不再读取；`deploy/compose.update-recovery.yaml` 保留为空兼容文件，原有部署可继续引用。
+
+后台“系统更新 → 历史占用与保留”可查看每项大小、删除可清理项或按保留规则清理。默认保留最近 3 份备份和 3 个历史版本，可分别调整为 1 至 20；当前运行版本另计，上一可回退版本、更新事务引用和最近一次备份始终保留，因此受保护项可能超出设定数量。托管进程每分钟在空闲时清理超额历史与残余下载缓存；更新和重启保护期间禁止清理。只管理更新目录中程序生成的文件，不扫描站点数据或运维自行命名的备份。
+
+PostgreSQL 备份可先离线解包到新的空目录，再用 `pg_restore` 将 `database/database.dump` 恢复到新数据库，配置恢复出的站点文件目录和数据库后启动匹配版本。解包命令只校验并提取文件，不连接或改写数据库：
 
 ```bash
-sudo bash scripts/deploy.sh deploy --compose-file deploy/compose.update-recovery.yaml
+newpress backup extract backup-<任务编号>.zip --destination /srv/newpress-recovered
 ```
 
-若已启用邮件等附加配置，以上命令还需重复传入对应的 `--compose-file`，以保留完整列表。此配置无需 Gitee 令牌。旧的 `deploy/compose.updates-secret.yaml` 仍供私有源使用。原生 PostgreSQL 部署则在服务环境中将 `NEWPRESS_UPDATE_BACKUP_RECEIPT_FILE` 指向受限回执文件的绝对路径。每次升级重新备份、验证并更新回执；不满足条件时改用停机备份与源码重新部署流程。
+文件存储仍使用 `newpress backup restore archive.zip --destination <空目录>` 恢复并验证应用。私有发布源的令牌可继续使用 `deploy/compose.updates-secret.yaml` 配置。
 
 </details>
 

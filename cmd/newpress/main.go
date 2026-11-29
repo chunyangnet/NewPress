@@ -98,11 +98,11 @@ func run(arguments []string) error {
 }
 
 func backupCommand(arguments []string) (backup.Report, error) {
-	usage := "usage: newpress backup <create archive.zip|inspect archive.zip|restore archive.zip --destination empty-directory>"
+	usage := "usage: newpress backup <create archive.zip|inspect archive.zip|restore archive.zip --destination empty-directory|extract archive.zip --destination empty-directory>"
 	if len(arguments) < 2 ||
-		(arguments[0] != "create" && arguments[0] != "inspect" && arguments[0] != "restore") ||
-		(arguments[0] != "restore" && len(arguments) != 2) ||
-		(arguments[0] == "restore" && (len(arguments) != 4 || arguments[2] != "--destination")) {
+		(arguments[0] != "create" && arguments[0] != "inspect" && arguments[0] != "restore" && arguments[0] != "extract") ||
+		(arguments[0] != "restore" && arguments[0] != "extract" && len(arguments) != 2) ||
+		((arguments[0] == "restore" || arguments[0] == "extract") && (len(arguments) != 4 || arguments[2] != "--destination")) {
 		return backup.Report{}, errors.New(usage)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -112,7 +112,11 @@ func backupCommand(arguments []string) (backup.Report, error) {
 		return backup.Inspect(ctx, arguments[1])
 	case "restore":
 		return backup.Restore(ctx, arguments[1], arguments[3])
+	case "extract":
+		return backup.Extract(ctx, arguments[1], arguments[3])
 	default:
+		ctx, cancel := context.WithTimeout(ctx, 25*time.Minute)
+		defer cancel()
 		cfg, err := config.Load()
 		if err != nil {
 			return backup.Report{}, err
@@ -377,6 +381,7 @@ Usage:
   newpress backup create <archive.zip>
   newpress backup inspect <archive.zip>
   newpress backup restore <archive.zip> --destination <empty-directory>
+  newpress backup extract <archive.zip> --destination <empty-directory>
   newpress migrate up
   newpress healthcheck [--ready]
 `)

@@ -35,10 +35,15 @@ func fixtureProcess() {
 	version := "0.1.0-dev"
 	_ = readJSON(filepath.Join(filepath.Dir(exe), "fixture-version.json"), &version)
 	if len(os.Args) > 1 && os.Args[1] == "update-info" {
-		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"protocol": Protocol, "version": version, "launcher_generation": LauncherGeneration})
+		generation := LauncherGeneration
+		_ = readJSON(filepath.Join(filepath.Dir(exe), "fixture-generation.json"), &generation)
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"protocol": Protocol, "version": version, "launcher_generation": generation})
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "backup" {
+		if os.Getenv("NEWPRESS_TEST_FAIL_BACKUP") == "1" {
+			os.Exit(2)
+		}
 		if err := os.WriteFile(os.Args[3], []byte("fixture backup"), 0600); err != nil {
 			os.Exit(2)
 		}

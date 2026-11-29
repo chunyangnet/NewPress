@@ -1,5 +1,6 @@
 // Package backup implements portable, offline backups of a local NewPress
-// installation. Database backups and deployment secrets have separate lifecycles.
+// installation, including verified PostgreSQL dumps. Deployment secrets remain
+// outside the archive.
 package backup
 
 import (
@@ -21,6 +22,7 @@ import (
 	"newpress.local/newpress/internal/config"
 	"newpress.local/newpress/internal/dirlock"
 	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/recovery"
 	"newpress.local/newpress/internal/version"
 )
 
@@ -59,6 +61,7 @@ type Manifest struct {
 	Schema         int              `json:"schema"`
 	Kind           string           `json:"kind"`
 	Storage        string           `json:"storage"`
+	Database       []recovery.Table `json:"database,omitempty"`
 	CreatedAt      time.Time        `json:"created_at"`
 	Software       Software         `json:"software"`
 	Runtime        Runtime          `json:"runtime"`
@@ -104,7 +107,7 @@ func makeReport(manifest Manifest, digest string, applicationValidated bool) Rep
 		section.Bytes += file.Size
 		sections[root] = section
 	}
-	return Report{
+	report := Report{
 		Kind: "newpress.local_backup_verification", Verified: true, ApplicationValidated: applicationValidated,
 		CreatedAt: manifest.CreatedAt, Software: manifest.Software, Runtime: manifest.Runtime,
 		Files: len(manifest.Files), Directories: len(manifest.Directories), TotalBytes: manifest.TotalBytes,
@@ -112,6 +115,11 @@ func makeReport(manifest Manifest, digest string, applicationValidated bool) Rep
 		AuditSequence: manifest.Audit.Ledger.Sequence, Sections: sections,
 		Excluded: []string{"process lock files", "data/media/tmp", "process sessions and in-memory API idempotency", "PostgreSQL", "application binary and deployment configuration or secrets outside the three roots"},
 	}
+	if manifest.Storage == "postgresql" {
+		report.Kind = "newpress.postgresql_backup_verification"
+		report.Excluded = []string{"process lock files", "data/media/tmp", "process sessions", "application binary and deployment configuration or secrets outside the three roots", "remote object storage contents"}
+	}
+	return report
 }
 
 func runtimeFromConfig(cfg config.Config) Runtime {
@@ -126,7 +134,7 @@ func manifestDigest(manifest Manifest) string {
 }
 
 func validateManifest(manifest Manifest) error {
-	if manifest.Schema != 1 || manifest.Kind != "newpress.local_backup" || manifest.Storage != "file" ||
+	if manifest.Schema != 1 || manifest.Kind != "newpress.local_backup" || (manifest.Storage != "file" && manifest.Storage != "postgresql") ||
 		manifest.CreatedAt.IsZero() || manifest.CreatedAt.Location() != time.UTC {
 		return errors.New("unsupported local backup metadata")
 	}
@@ -147,12 +155,19 @@ func validateManifest(manifest Manifest) error {
 		publicURL.User != nil || publicURL.Path != "" || publicURL.RawQuery != "" || publicURL.Fragment != "" {
 		return errors.New("invalid backup public URL")
 	}
-	if err := audit.ValidateCheckpoint(manifest.Audit); err != nil {
-		return fmt.Errorf("backup audit checkpoint: %w", err)
-	}
-	if manifest.Audit.Software.Version != manifest.Software.Version || manifest.Audit.Software.Commit != manifest.Software.Commit ||
-		manifest.Audit.GeneratedAt != manifest.CreatedAt {
-		return errors.New("backup audit checkpoint identity does not match manifest")
+	if manifest.Storage == "file" {
+		if len(manifest.Database) != 0 {
+			return errors.New("file backup contains database metadata")
+		}
+		if err := audit.ValidateCheckpoint(manifest.Audit); err != nil {
+			return fmt.Errorf("backup audit checkpoint: %w", err)
+		}
+		if manifest.Audit.Software.Version != manifest.Software.Version || manifest.Audit.Software.Commit != manifest.Software.Commit ||
+			manifest.Audit.GeneratedAt != manifest.CreatedAt {
+			return errors.New("backup audit checkpoint identity does not match manifest")
+		}
+	} else if len(manifest.Database) == 0 || len(manifest.Database) > MaxEntries {
+		return errors.New("PostgreSQL backup has no bounded table inventory")
 	}
 	if len(manifest.Files) == 0 || len(manifest.Directories) < 3 || len(manifest.Files)+len(manifest.Directories) > MaxEntries ||
 		manifest.TotalBytes < 0 || manifest.TotalBytes > MaxTotalBytes {
@@ -210,31 +225,44 @@ func validateManifest(manifest Manifest) error {
 			return fmt.Errorf("backup is missing root directory %s", root)
 		}
 	}
-	for _, required := range []string{"data/content.json", "data/users.json", "data/" + audit.FileName, "themes/" + manifest.Runtime.ActiveTheme + "/theme.json"} {
+	requiredFiles := []string{"themes/" + manifest.Runtime.ActiveTheme + "/theme.json"}
+	if manifest.Storage == "file" {
+		requiredFiles = append(requiredFiles, "data/content.json", "data/users.json", "data/"+audit.FileName)
+	} else {
+		requiredFiles = append(requiredFiles, "database/database.dump")
+	}
+	for _, required := range requiredFiles {
 		if _, exists := files[required]; !exists {
 			return fmt.Errorf("backup is missing required file %s; initialize or recover the site before backing it up", required)
 		}
 	}
-	facts := map[string]string{audit.FactUsers: "data/users.json", audit.FactComments: "data/comments.json", audit.FactNavigation: "data/navigation.json"}
-	for _, fact := range manifest.Audit.Facts {
-		if fact.Key == audit.FactCommunity {
-			facts[audit.FactCommunity] = "data/community.json"
+	if manifest.Storage == "file" {
+		for name := range entries {
+			if name == "database" || strings.HasPrefix(name, "database/") {
+				return errors.New("file backup contains database files")
+			}
 		}
-	}
-	if len(manifest.Audit.Facts) != len(facts) {
-		return errors.New("backup checkpoint must cover users, comments and navigation")
-	}
-	for _, fact := range manifest.Audit.Facts {
-		name, exists := facts[fact.Key]
-		if !exists {
-			return errors.New("unknown backup checkpoint fact")
+		facts := map[string]string{audit.FactUsers: "data/users.json", audit.FactComments: "data/comments.json", audit.FactNavigation: "data/navigation.json"}
+		for _, fact := range manifest.Audit.Facts {
+			if fact.Key == audit.FactCommunity {
+				facts[audit.FactCommunity] = "data/community.json"
+			}
 		}
-		digest := audit.MissingDigest()
-		if file, exists := files[name]; exists {
-			digest = file.SHA256
+		if len(manifest.Audit.Facts) != len(facts) {
+			return errors.New("backup checkpoint must cover users, comments and navigation")
 		}
-		if fact.SHA256 != digest {
-			return fmt.Errorf("backup checkpoint does not match %s", name)
+		for _, fact := range manifest.Audit.Facts {
+			name, exists := facts[fact.Key]
+			if !exists {
+				return errors.New("unknown backup checkpoint fact")
+			}
+			digest := audit.MissingDigest()
+			if file, exists := files[name]; exists {
+				digest = file.SHA256
+			}
+			if fact.SHA256 != digest {
+				return fmt.Errorf("backup checkpoint does not match %s", name)
+			}
 		}
 	}
 	if !validDigest(manifest.ManifestSHA256) || manifestDigest(manifest) != manifest.ManifestSHA256 {
@@ -251,7 +279,7 @@ func validatePath(name string) error {
 		return err
 	}
 	root := strings.SplitN(name, "/", 2)[0]
-	if root != "data" && root != "themes" && root != "plugins" {
+	if root != "data" && root != "themes" && root != "plugins" && root != "database" {
 		return fmt.Errorf("backup path is outside its three roots: %s", name)
 	}
 	for _, component := range strings.Split(name, "/") {
