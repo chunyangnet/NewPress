@@ -152,8 +152,9 @@ def publish(value):
     for name, expected in value['assets'].items():
         if sha(files / name) != expected:
             raise ValueError('reviewed download digest differs: ' + name)
-    release = api('releases/tags/' + value['tag'])
-    if not release['prerelease']:
+    # GitHub's tag endpoint can omit unpublished drafts; use the reviewed ID.
+    release = api('releases/' + str(int(value['release_id'])))
+    if release['tag_name'] != value['tag'] or not release['prerelease']:
         raise ValueError('release must be a beta prerelease')
     for name, expected in value['assets'].items():
         existing = next((asset for asset in api(f"releases/{release['id']}/assets?per_page=100") if asset['name'] == name), None)
