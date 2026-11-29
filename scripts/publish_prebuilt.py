@@ -131,8 +131,20 @@ def publish(value):
         if z.namelist() != ['bin/newpress.exe']:
             raise ValueError('unexpected Windows core package')
         windows.write_bytes(z.read('bin/newpress.exe'))
-    subprocess.run(['python3', str(source / 'scripts/build_deployment.py'), 'bundle', '--version', version, '--os', 'windows', '--arch', 'amd64', '--commit', value['source'], '--binary', str(windows), '--output', str(files)], cwd=source, check=True)
-    shutil.copyfile(source_zip, files / f'newpress-{version}-source.zip')
+    runtime_name = f'newpress-{version}-windows-amd64-runtime.zip'
+    retained_runtime = channel / 'distributions' / version / runtime_name
+    if retained_runtime.is_file():
+        # Compression implementations can differ across publisher platforms;
+        # retain the reviewed archive instead of rebuilding its compressed bytes.
+        with zipfile.ZipFile(retained_runtime) as z:
+            if z.testzip() is not None or z.read('bin/newpress.exe') != windows.read_bytes():
+                raise ValueError('retained Windows runtime does not match core')
+        shutil.copyfile(retained_runtime, files / runtime_name)
+    else:
+        subprocess.run(['python3', str(source / 'scripts/build_deployment.py'), 'bundle', '--version', version, '--os', 'windows', '--arch', 'amd64', '--commit', value['source'], '--binary', str(windows), '--output', str(files)], cwd=source, check=True)
+    source_name = f'newpress-{version}-source.zip'
+    retained_source = channel / 'distributions' / version / source_name
+    shutil.copyfile(retained_source if retained_source.is_file() else source_zip, files / source_name)
     for name, path in {'BINARY_RELEASES.md': source / 'BINARY_RELEASES.md', 'LICENSE': source / 'LICENSE', 'THIRD_PARTY_LICENSES.txt': source / 'internal/licensing/THIRD_PARTY_LICENSES.txt', 'official_ed25519.pub': source / 'internal/update/official_ed25519.pub', 'DOWNLOAD_SHA256SUMS': channel / 'DOWNLOAD_SHA256SUMS'}.items():
         shutil.copyfile(path, files / name)
     if {p.name for p in files.iterdir()} != set(value['assets']):
