@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"newpress.local/newpress/internal/content"
-	"newpress.local/newpress/internal/layout"
 )
 
 func (s *Server) homeGuideLinks(values map[string]any) []homeLink {
@@ -27,11 +26,15 @@ func (s *Server) homeGuideLinks(values map[string]any) []homeLink {
 
 // Allocate picks independently for each device: a hidden or minimal hero consumes none.
 func homeSpotlight(values map[string]any, posts []content.Post) ([]content.Post, []content.Post) {
+	return homeSpotlightForLayout(values, posts, homeEditor(values))
+}
+
+func homeSpotlightForLayout(values map[string]any, posts []content.Post, regions []homeRegionEditor) ([]content.Post, []content.Post) {
 	desktop, mobile := posts, posts
 	if homeString(values, "hero_visual", "") == "minimal" {
 		return desktop, mobile
 	}
-	for _, region := range layout.Resolve(values) {
+	for _, region := range regions {
 		if region.Key == "aside" && !homeEnabled(values, "sidebar_enabled") {
 			continue
 		}

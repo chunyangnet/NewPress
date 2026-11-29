@@ -72,6 +72,9 @@ for (const engine of selected) {
         const response = await page.goto(base + entry.path, { waitUntil: entry.path.startsWith('/admin/') ? 'load' : 'networkidle' });
         if (entry.key === 'editor') await page.locator('.ProseMirror[contenteditable="true"]').waitFor();
         assert.equal(response.status(), entry.status, stage + ' HTTP status');
+        // Wait for the rendered landmark as well as the network lifecycle;
+        // immediate count/visibility reads can precede parsing on a busy browser.
+        await page.locator('main').waitFor({state:'visible'});
         assert.equal(await page.locator('main').count(), 1, stage + ' main landmark');
         assert.equal(await page.locator('main').isVisible(), true, stage + ' main visibility');
         if (entry.marker) assert.ok((await page.locator('main').innerText()).includes(entry.marker), stage + ' actual content');

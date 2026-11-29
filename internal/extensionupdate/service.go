@@ -118,6 +118,8 @@ type Service struct {
 	themes         *theme.Manager
 	stateFile      string
 	job            Job
+	checking       bool
+	checkCancel    context.CancelFunc
 	cancel         context.CancelFunc
 	wg             sync.WaitGroup
 	closed         bool
@@ -183,12 +185,15 @@ func validKind(kind string) bool { return kind == "plugin" || kind == "theme" }
 func (s *Service) Busy() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.job.Busy()
+	return s.job.Busy() || s.checking
 }
 
 func (s *Service) Job(kind string) Job {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.checking {
+		return Job{Phase: "other", Message: "正在自动检查插件和主题发行信息，请稍候。"}
+	}
 	if s.job.Kind != kind {
 		if s.job.Busy() {
 			return Job{Phase: "other", Message: "另一项扩展任务正在运行，完成后可以继续。"}
@@ -224,9 +229,9 @@ func (s *Service) Snapshot(kind, channel string) (Snapshot, error) {
 			if !item.Official && c.Error == "" {
 				c.Error = "当前插件缺少官方校验记录，请先修复安装"
 			}
-			c.Builtin = item.Manifest.Runtime == "builtin/comment-origin-v1"
+			c.Builtin = plugin.IsBundledSlug(item.Slug)
 			if c.Builtin {
-				c.ConfigURL = "/admin/plugins/comment-origin/"
+				c.ConfigURL = "/admin/plugins/" + item.Slug + "/"
 			} else if len(item.Manifest.Hooks) > 0 {
 				c.ConfigURL = "/admin/plugins/" + item.Slug + "/"
 			}
@@ -238,7 +243,7 @@ func (s *Service) Snapshot(kind, channel string) (Snapshot, error) {
 			}
 			m := release.Manifest
 			c := add(m.Slug, m.Name, m.Description)
-			c.Builtin = m.Runtime == "builtin/comment-origin-v1"
+			c.Builtin = plugin.IsBundledSlug(m.Slug)
 			choice := makeChoice(m.Version, m.NewPress, release.SHA256, release.Size, release.Notes, release.Release, *c, v.Market.Expires)
 			if old, ok := manifests[m.Slug]; ok {
 				for _, grant := range m.Capabilities {
@@ -397,7 +402,7 @@ func (s *Service) Start(request Request) (Job, error) {
 	}
 	// Fast check first; never block a state poll on filesystem preparation.
 	s.mu.Lock()
-	if s.closed || s.job.Busy() {
+	if s.closed || s.job.Busy() || s.checking {
 		s.mu.Unlock()
 		return Job{}, extension.ErrBusy
 	}
@@ -407,7 +412,7 @@ func (s *Service) Start(request Request) (Job, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.job.Busy() {
+	if s.closed || s.job.Busy() || s.checking {
 		return Job{}, extension.ErrBusy
 	}
 	now := time.Now().UTC()
@@ -568,6 +573,10 @@ func (s *Service) finish(err error) {
 	}
 	s.job.UpdatedAt = time.Now().UTC()
 	switch {
+	case s.job.Phase == "switching" && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
+		// The directory commit may have succeeded before shared-state
+		// finalization stopped. Cancellation alone is not proof of rollback.
+		s.job.Phase, s.job.Message = "interrupted", "版本切换期间任务中断，请核对当前版本；如有待恢复记录，请重启服务后再操作"
 	case errors.Is(err, context.Canceled):
 		s.job.Phase, s.job.Message = "cancelled", "任务已取消，当前安装保持原状"
 	case err != nil:
@@ -623,6 +632,9 @@ func (s *Service) Close() {
 	s.closed = true
 	if s.cancel != nil {
 		s.cancel()
+	}
+	if s.checkCancel != nil {
+		s.checkCancel()
 	}
 	s.mu.Unlock()
 	s.wg.Wait()

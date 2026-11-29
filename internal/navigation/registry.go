@@ -1,8 +1,6 @@
 package navigation
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strings"
 )
@@ -61,20 +59,4 @@ func NormalizeRegistryInputs(inputs []RegistryMenuInput) ([]RegistryMenuInput, m
 		return normalized, fields
 	}
 	return normalized, nil
-}
-
-// SnapshotRevision is the opaque registry revision used by navigation CSS,
-// management ETags, portable exports and whole-registry optimistic writes.
-func SnapshotRevision(snapshot Snapshot) string {
-	hash := sha256.New()
-	for _, menu := range snapshot.Menus {
-		fmt.Fprintf(hash, "%d:%d:%s|", menu.ID, menu.Version, menu.Slug)
-		for _, location := range menu.Locations {
-			fmt.Fprintf(hash, "%s,", location)
-		}
-		for _, item := range menu.Items {
-			fmt.Fprintf(hash, "%d:%d:%d:%s:%s:%s|", item.ID, item.ParentID, item.Position, item.Accent, item.URL, item.Label)
-		}
-	}
-	return hex.EncodeToString(hash.Sum(nil))[:16]
 }

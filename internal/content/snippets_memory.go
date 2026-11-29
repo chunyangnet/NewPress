@@ -161,30 +161,40 @@ func (r *MemoryRepository) SnippetImpacts(ctx context.Context, id int64, a Snipp
 	if err != nil || !SnippetReadable(s.Snippet, a) {
 		return SnippetImpacts{}, ErrNotFound
 	}
-	items := []SnippetImpact{}
-	for _, p := range r.posts {
+	limit, offset = snippetPage(limit, offset)
+	// Clamp before addition: an unbounded offset must not overflow or reserve
+	// an unbounded array. Continue counting even when the page is out of range.
+	prefix := 0
+	if offset < len(r.posts) {
+		prefix = offset + min(limit, len(r.posts)-offset)
+	}
+	window := snippetImpactWindow{posts: r.posts, limit: prefix}
+	total := 0
+	for index, p := range r.posts {
 		if err := ctx.Err(); err != nil {
 			return SnippetImpacts{}, err
 		}
 		if SnippetPostWritable(p, a) {
-			impact := indexedSnippetImpact(p, id, s.CurrentVersion, r.snippetPostCounts[p.ID])
-			if impact.References > 0 {
-				items = append(items, impact)
+			references := 0
+			for _, ref := range r.snippetPostCounts[p.ID] {
+				if ref.ID == id {
+					references += ref.Count
+				}
+			}
+			if references > 0 {
+				total++
+				window.add(index)
 			}
 		}
 	}
-	slices.SortFunc(items, func(a, b SnippetImpact) int {
-		if a.ID < b.ID {
-			return -1
-		}
-		if a.ID > b.ID {
-			return 1
-		}
-		return 0
-	})
-	limit, offset = snippetPage(limit, offset)
-	start := min(offset, len(items))
-	return SnippetImpacts{s.Snippet, items[start:min(start+limit, len(items))], len(items)}, ctx.Err()
+	window.order()
+	start := min(offset, len(window.indexes))
+	items := make([]SnippetImpact, 0, len(window.indexes)-start)
+	for _, index := range window.indexes[start:] {
+		post := r.posts[index]
+		items = append(items, indexedSnippetImpact(post, id, s.CurrentVersion, r.snippetPostCounts[post.ID]))
+	}
+	return SnippetImpacts{s.Snippet, items, total}, ctx.Err()
 }
 
 func (r *MemoryRepository) snippetPlanLocked(u SnippetUpdate, a SnippetAccess) (SnippetPlan, error) {

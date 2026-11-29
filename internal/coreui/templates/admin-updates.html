@@ -1,7 +1,7 @@
 {{define "content"}}
 <section class="np-update" data-update-center data-csrf="{{.Admin.CSRFToken}}" data-readonly="{{.Admin.ReadOnly}}">
   <header class="np-update-header">
-    <div><h1>系统更新</h1></div>
+    <div><h1>系统更新</h1><p>统一检查核心、插件与主题，确认后安装。</p></div>
     <div class="np-update-environment">{{template "icon" "database"}}<span>{{.Updates.Environment}}<small>{{.Updates.Platform}}</small></span></div>
   </header>
   <noscript><p class="np-update-notice">在线更新需要启用 JavaScript，才能显示实时进度并执行操作。</p></noscript>
@@ -12,22 +12,36 @@
   <div class="np-update-layout">
     <div class="np-update-main">
       <section class="np-update-release" aria-label="版本信息">
-        <div class="np-update-section-label"><span>01 / 版本通道</span><span class="np-update-badge" data-update-badge>等待检查</span></div>
+        <div class="np-update-section-label"><span>01 / 核心版本</span><span class="np-update-badge" data-update-badge>等待检查</span></div>
         <div class="np-update-versions"><div><small>当前运行</small><strong data-update-current>{{.Updates.Current}}</strong></div><span class="np-update-version-arrow">{{template "icon" "arrow-right"}}</span><div><small>可用版本</small><strong data-update-target>—</strong></div></div>
         <p class="np-update-release-description"><span data-update-discovery aria-live="polite">{{if .Updates.TrustedPublisher}}已配置核心发布公钥{{else}}请由运维配置核心发布公钥{{end}}</span></p>
         <div class="np-update-notes" hidden data-update-notes-wrap><span>本次更新</span><p data-update-notes></p></div>
-        <div class="np-update-release-actions"><button class="np-update-button" type="button" data-update-check {{if .Admin.ReadOnly}}disabled{{end}}>{{template "icon" "refresh-cw"}}检查更新</button><span data-update-source-label>{{if .Updates.Source.Official}}GitHub / Gitee 公开双源{{else}}Gitee 私有发布源{{end}}</span></div>
+        <div class="np-update-release-actions"><button class="np-update-button" type="button" data-update-check {{if .Admin.ReadOnly}}disabled{{end}}>{{template "icon" "refresh-cw"}}检查核心更新</button><span data-update-source-label>{{if .Updates.Source.Official}}GitHub / Gitee 公开双源{{else}}Gitee 私有发布源{{end}}</span></div>
         <div class="np-update-install" data-update-install hidden>
           <label><input type="checkbox" data-update-backup>我已确认站点与数据库备份可恢复，允许短暂重启。</label>
           <p>文件模式会自动生成恢复包。PostgreSQL 需要数据库和站点文件恢复回执。观察期内检查失败将恢复原版本。</p>
           <button class="np-update-button is-primary" type="button" data-update-start disabled>{{template "icon" "arrow-down-to-line"}}安装更新</button>
         </div>
       </section>
+      <section class="np-update-extensions" aria-labelledby="update-extensions-title" data-update-extensions {{if not .UpdateExtensions}}hidden{{end}}>
+        <header><h2 id="update-extensions-title">插件与主题</h2><span>稳定版 · 独立确认安装</span></header>
+        <div class="np-update-extension-grid" data-update-extension-list>
+          {{range .UpdateExtensions}}
+          <article class="np-update-extension" data-kind="{{.Kind}}">
+            <header><h3>{{if eq .Kind "plugin"}}插件{{else}}主题{{end}}</h3><strong>{{if .Checking}}检查中{{else if .Error}}需要核对{{else if not .Configured}}待配置{{else if .Checked.IsZero}}待检查{{else}}{{.Updates}} 项可更新{{end}}</strong></header>
+            <p>{{if .Error}}{{.Error}}{{else if .Checking}}正在获取官方发行信息。{{else if not .Configured}}请先配置官方发行目录。{{else if .Checked.IsZero}}开启自动检查后，将按统一间隔获取发行信息。{{else}}已安装 {{.Installed}} 项 · 上次检查 {{dateIn .Checked $.Site.Timezone}}{{end}}</p>
+            <ul>{{range .Items}}<li><span>{{.Name}}</span><b>{{.Current}} → {{.Target}}</b>{{if .ReviewRequired}}<small>需确认配置与权限</small>{{end}}</li>{{end}}</ul>
+            <a href="{{if eq .Kind "plugin"}}/admin/plugins/updates/{{else}}/admin/appearance/updates/{{end}}">查看{{if eq .Kind "plugin"}}插件{{else}}主题{{end}}更新 {{template "icon" "arrow-right"}}</a>
+          </article>
+          {{end}}
+        </div>
+        <p class="np-update-extension-note">仅统计兼容当前核心的在线更新，最多预览 5 项。内置插件随核心发布；新增插件权限需重新确认。</p>
+      </section>
       <section class="np-update-policy" aria-labelledby="update-policy-title">
         <header class="np-policy-head"><h2 id="update-policy-title">更新策略</h2><span data-update-policy-origin>{{if .Updates.Policy.Customized}}站点自定义{{else}}部署默认{{end}}</span></header>
         <form id="update-policy-form" data-update-policy-form>
           <fieldset data-update-policy-fields {{if .Admin.ReadOnly}}disabled{{end}}>
-            {{template "admin-switch" (dict "ID" "update-policy-auto" "Name" "auto_check" "Checked" .Updates.Policy.AutoCheck "Label" "自动检查更新" "Help" "发现新版本后，由管理员确认安装。")}}
+            {{template "admin-switch" (dict "ID" "update-policy-auto" "Name" "auto_check" "Checked" .Updates.Policy.AutoCheck "Label" "自动检查更新" "Help" "核心、插件与主题共用检查间隔。发现新版本后，由管理员确认安装。")}}
             <div class="np-policy-durations">
               <div><label for="update-policy-interval">检查间隔</label>
                 <div class="np-policy-number"><input id="update-policy-interval" name="check_interval_minutes" type="number" min="1" max="10080" step="any" inputmode="decimal" value="{{.Updates.Policy.CheckIntervalMinutes}}" required aria-describedby="update-interval-help"><span>分钟</span></div>
@@ -35,7 +49,7 @@
               </div>
               <div><label for="update-policy-window">健康观察时长</label>
                 <div class="np-policy-number"><input id="update-policy-window" name="observation_seconds" type="number" min="2" max="600" step="any" inputmode="decimal" value="{{.Updates.Policy.ObservationSeconds}}" required aria-describedby="update-window-help"><span>秒</span></div>
-                <small id="update-window-help">2 至 600 秒。提交前观察和提交后回退保护各使用这段时间。</small>
+                <small id="update-window-help">仅用于核心更新。2 至 600 秒，提交前观察和提交后回退保护各使用这段时间。</small>
               </div>
             </div>
             <p class="np-policy-hint" data-update-policy-launcher {{if .Updates.Policy.LauncherAppliesWindow}}hidden{{end}}>运行支持更新策略的 <code>newpress run</code> 后，自定义观察时长生效。</p>

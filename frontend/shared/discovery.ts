@@ -1,5 +1,5 @@
 import type { ExperienceDOM } from './experience-types';
-import { experienceError } from './experience-data';
+import { requestDeadline } from './async-state';
 export function createDiscovery(discovery: HTMLElement | null, dom: Pick<ExperienceDOM,'$'|'$$'|'optional'>, refreshPreferences: () => void) {
   const {$$,optional} = dom;
   const discoveryRegion = () => discovery?.querySelector<HTMLElement>('[data-discovery-results]') || null;
@@ -69,13 +69,15 @@ export function createDiscovery(discovery: HTMLElement | null, dom: Pick<Experie
     const queryDraft = optional<HTMLInputElement>('#explore-query')?.value;
     if (mode !== 'none') rememberDiscoveryScroll();
     const request = new AbortController();
+    const deadline = requestDeadline(request);
     discoveryRequest?.abort();
     discoveryRequest = request;
     discovery.classList.add('is-loading');
     region.setAttribute('aria-busy', 'true');
     try {
       const response = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'text/html' }, signal: request.signal });
-      if (!response.ok || !(response.headers.get('content-type') || '').includes('text/html')) throw new Error('discovery unavailable');
+      const finalURL = new URL(response.url || url, location.href);
+      if (!response.ok || finalURL.origin !== location.origin || finalURL.pathname !== '/explore/' || !(response.headers.get('content-type') || '').includes('text/html')) throw new Error('discovery unavailable');
       const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
       if (request.signal.aborted || discoveryRequest !== request) return;
       const nextPage = doc.querySelector<HTMLElement>('[data-discovery]');
@@ -155,10 +157,11 @@ export function createDiscovery(discovery: HTMLElement | null, dom: Pick<Experie
       else commit();
       if (scroll) placeDiscovery(true);
     } catch (error) {
-      if (experienceError(error).name === 'AbortError' || request.signal.aborted || discoveryRequest !== request) return;
+      if (discoveryRequest !== request || request.signal.aborted && !deadline.timedOut) return;
       if (mode === 'none') history.replaceState(history.state, '', discoveryLocation);
-      window.ChunnelScroll?.error(region, '内容加载失败，已保留当前列表，请再次操作重试。');
+      window.ChunnelScroll?.error(region, deadline.timedOut ? '加载超时，已保留当前列表，请再次操作重试。' : '内容加载失败，已保留当前列表，请再次操作重试。');
     } finally {
+      deadline.dispose();
       if (discoveryRequest === request) {
         discoveryRequest = null;
         history.scrollRestoration = 'auto';
@@ -208,7 +211,15 @@ export function createDiscovery(discovery: HTMLElement | null, dom: Pick<Experie
         loadDiscovery(location.href, { history: 'none', scroll: false });
       }
     });
-    window.addEventListener('pagehide', () => { clearTimeout(discoveryScrollTimer); discoveryRequest?.abort(); });
+    const suspend = () => {
+      clearTimeout(discoveryScrollTimer);
+      discoveryRequest?.abort(); discoveryRequest = null;
+      discovery.classList.remove('is-loading');
+      discoveryRegion()?.removeAttribute('aria-busy');
+      history.scrollRestoration = 'auto';
+    };
+    window.addEventListener('pagehide', suspend);
+    window.addEventListener('pageshow', event => { if (event.persisted) suspend(); });
   }
   document.addEventListener('click', (event) => {
     if (event.target instanceof Element && event.target.closest('[data-view-toggle]')) syncDiscoveryView();

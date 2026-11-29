@@ -119,5 +119,8 @@ export function initHomeSession(load: HomeLoad, featuresReady: () => boolean): v
   // Explicit reward refreshes remain active after handoff and must stop on navigation too.
   window.addEventListener('pagehide', () => { clearTimeout(polling); request?.abort(); });
   window.ChunnelHome = { refreshFeed: () => { if (featuresReady()) document.dispatchEvent(new CustomEvent('chunnel:guest-preferences')); else preferences(); }, stop: () => { lifecycle.abort(); request?.abort(); clearTimeout(polling); channel?.close(); } };
-  session();
+  // An early login or favorite click may load the full interaction module before
+  // this deferred script. Retain reward/member refreshes without a second poller.
+  if (featuresReady()) { window.ChunnelHome.stop(); session(true); }
+  else session();
 }

@@ -183,18 +183,24 @@ func (s *Server) adminNavigationMenusAPI(writer http.ResponseWriter, request *ht
 		return
 	}
 	snapshot, err := s.navigation.Snapshot(request.Context())
+	if !s.recheckNavigationAccess(writer, request) {
+		return
+	}
 	if err != nil {
 		slog.Error("list navigation API", "error", err, "request_id", request.Header.Get("X-Request-ID"))
 		s.writeAPIError(writer, request, http.StatusInternalServerError, "navigation.unavailable", "导航配置暂时不可用", nil)
 		return
 	}
 	response := adminNavigationSnapshotResponse(snapshot)
-	setNavigationSnapshotAPIHeaders(writer, snapshot)
 	if etagMatches(request.Header.Get("If-None-Match"), response.ETag) {
+		if !s.recheckNavigationAccess(writer, request) {
+			return
+		}
+		setNavigationSnapshotAPIHeaders(writer, snapshot, response.ETag)
 		writer.WriteHeader(http.StatusNotModified)
 		return
 	}
-	writeJSON(writer, http.StatusOK, response)
+	s.writeNavigationJSON(writer, request, http.StatusOK, response, func() { setNavigationSnapshotAPIHeaders(writer, snapshot, response.ETag) })
 }
 
 func (s *Server) adminNavigationMenuAPI(writer http.ResponseWriter, request *http.Request) {
@@ -208,12 +214,16 @@ func (s *Server) adminNavigationMenuAPI(writer http.ResponseWriter, request *htt
 	if !ok {
 		return
 	}
-	setNavigationMenuAPIHeaders(writer, menu)
-	if etagMatches(request.Header.Get("If-None-Match"), navigationMenuAPIETag(menu)) {
+	response := adminNavigationMenuResponse(menu)
+	if etagMatches(request.Header.Get("If-None-Match"), response.ETag) {
+		if !s.recheckNavigationAccess(writer, request) {
+			return
+		}
+		setNavigationMenuAPIHeaders(writer, menu, response.ETag)
 		writer.WriteHeader(http.StatusNotModified)
 		return
 	}
-	writeJSON(writer, http.StatusOK, adminNavigationMenuResponse(menu))
+	s.writeNavigationJSON(writer, request, http.StatusOK, response, func() { setNavigationMenuAPIHeaders(writer, menu, response.ETag) })
 }
 
 func (s *Server) adminNavigationMenuCreateAPI(writer http.ResponseWriter, request *http.Request) {
@@ -238,16 +248,23 @@ func (s *Server) adminNavigationMenuCreateAPI(writer http.ResponseWriter, reques
 		Name: payload.Name, Slug: payload.Slug, Description: payload.Description,
 		Locations: append([]string(nil), payload.Locations...),
 	}
+	principal, ok = s.refreshNavigationWrite(writer, request)
+	if !ok {
+		return
+	}
 	if idempotencyKey != "" {
 		s.createNavigationAPISubmission(writer, request, principal, input, body, idempotencyKey)
 		return
 	}
 	menu, err := s.navigation.Create(request.Context(), input, navigationAPIActor(principal))
+	if !s.recheckNavigationAccess(writer, request) {
+		return
+	}
 	if err != nil {
 		s.handleNavigationAPIError(writer, request, 0, err)
 		return
 	}
-	s.writeNavigationMenuAPISuccess(writer, http.StatusCreated, menu, true)
+	s.writeNavigationMenuAPISuccess(writer, request, http.StatusCreated, menu, true)
 }
 
 func (s *Server) adminNavigationMenuUpdateAPI(writer http.ResponseWriter, request *http.Request) {
@@ -286,14 +303,21 @@ func (s *Server) adminNavigationMenuUpdateAPI(writer http.ResponseWriter, reques
 	if payload.Locations.Present {
 		input.Locations = append([]string(nil), payload.Locations.Value...)
 	}
+	principal, ok = s.refreshNavigationWrite(writer, request)
+	if !ok {
+		return
+	}
 	updated, err := s.navigation.Update(request.Context(), current.ID, navigation.Mutation{
 		ExpectedVersion: current.Version, Actor: navigationAPIActor(principal),
 	}, input)
+	if !s.recheckNavigationAccess(writer, request) {
+		return
+	}
 	if err != nil {
 		s.handleNavigationAPIError(writer, request, current.ID, err)
 		return
 	}
-	s.writeNavigationMenuAPISuccess(writer, http.StatusOK, updated, false)
+	s.writeNavigationMenuAPISuccess(writer, request, http.StatusOK, updated, false)
 }
 
 func (s *Server) adminNavigationMenuItemsAPI(writer http.ResponseWriter, request *http.Request) {
@@ -316,14 +340,21 @@ func (s *Server) adminNavigationMenuItemsAPI(writer http.ResponseWriter, request
 		s.writeAPIError(writer, request, http.StatusBadRequest, "navigation.items_required", "请求必须包含 items 数组", map[string]any{"field": "items"})
 		return
 	}
+	principal, ok = s.refreshNavigationWrite(writer, request)
+	if !ok {
+		return
+	}
 	updated, err := s.navigation.ReplaceItems(request.Context(), current.ID, navigation.Mutation{
 		ExpectedVersion: current.Version, Actor: navigationAPIActor(principal),
 	}, payload.Items.Value)
+	if !s.recheckNavigationAccess(writer, request) {
+		return
+	}
 	if err != nil {
 		s.handleNavigationAPIError(writer, request, current.ID, err)
 		return
 	}
-	s.writeNavigationMenuAPISuccess(writer, http.StatusOK, updated, false)
+	s.writeNavigationMenuAPISuccess(writer, request, http.StatusOK, updated, false)
 }
 
 func (s *Server) adminNavigationMenuDeleteAPI(writer http.ResponseWriter, request *http.Request) {
@@ -338,9 +369,17 @@ func (s *Server) adminNavigationMenuDeleteAPI(writer http.ResponseWriter, reques
 	if !ok || !s.requireNavigationAPIPrecondition(writer, request, current) {
 		return
 	}
-	if err := s.navigation.Delete(request.Context(), current.ID, navigation.Mutation{
+	principal, ok = s.refreshNavigationWrite(writer, request)
+	if !ok {
+		return
+	}
+	err := s.navigation.Delete(request.Context(), current.ID, navigation.Mutation{
 		ExpectedVersion: current.Version, Actor: navigationAPIActor(principal),
-	}); err != nil {
+	})
+	if !s.recheckNavigationAccess(writer, request) {
+		return
+	}
+	if err != nil {
 		s.handleNavigationAPIError(writer, request, current.ID, err)
 		return
 	}
@@ -355,20 +394,26 @@ func (s *Server) adminNavigationSourcesAPI(writer http.ResponseWriter, request *
 	if _, ok := s.strictAPIQuery(writer, request, nil); !ok {
 		return
 	}
-	groups, err := s.navigationSources(request)
+	groups, err := s.navigationSourcesWithAccess(request, func() error { return s.navigationAccess(request) })
+	if !s.recheckNavigationAccess(writer, request) {
+		return
+	}
 	if err != nil {
 		slog.Error("list navigation sources API", "error", err, "request_id", request.Header.Get("X-Request-ID"))
 		s.writeAPIError(writer, request, http.StatusInternalServerError, "navigation.sources_unavailable", "导航入口资源暂时不可用", nil)
 		return
 	}
 	response := adminNavigationSourcesResponse(groups)
-	writer.Header().Set("Cache-Control", "no-store")
-	writer.Header().Set("ETag", response.ETag)
 	if etagMatches(request.Header.Get("If-None-Match"), response.ETag) {
+		if !s.recheckNavigationAccess(writer, request) {
+			return
+		}
+		writer.Header().Set("Cache-Control", "no-store")
+		writer.Header().Set("ETag", response.ETag)
 		writer.WriteHeader(http.StatusNotModified)
 		return
 	}
-	writeJSON(writer, http.StatusOK, response)
+	s.writeNavigationJSON(writer, request, http.StatusOK, response, func() { writer.Header().Set("ETag", response.ETag) })
 }
 
 func (s *Server) publicNavigationLocationAPI(writer http.ResponseWriter, request *http.Request) {
@@ -404,8 +449,8 @@ func (s *Server) publicNavigationLocationAPI(writer http.ResponseWriter, request
 		return
 	}
 	menu = s.publicNavigationMenu(menu)
-	etag := navigationLocationAPIETag(location, menu)
-	writer.Header().Set("ETag", etag)
+	response := publicNavigationMenuResponse(location, menu)
+	writer.Header().Set("ETag", response.ETag)
 	writer.Header().Set("Last-Modified", menu.UpdatedAt.UTC().Format(http.TimeFormat))
 	cacheSeconds := s.siteSettings.Snapshot().Settings.Operations.PublicCacheSeconds
 	if cacheSeconds > 0 {
@@ -413,13 +458,13 @@ func (s *Server) publicNavigationLocationAPI(writer http.ResponseWriter, request
 	} else {
 		writer.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
 	}
-	if etagMatches(request.Header.Get("If-None-Match"), etag) {
+	if etagMatches(request.Header.Get("If-None-Match"), response.ETag) {
 		writer.WriteHeader(http.StatusNotModified)
 		return
 	}
 	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 	writer.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(writer).Encode(publicNavigationMenuResponse(location, menu, etag))
+	_ = json.NewEncoder(writer).Encode(response)
 }
 
 func (s *Server) adminNavigationAPIMethodNotAllowed(allow string) http.HandlerFunc {
@@ -446,6 +491,9 @@ func (s *Server) loadNavigationMenuAPI(writer http.ResponseWriter, request *http
 		return navigation.Menu{}, false
 	}
 	menu, err := s.navigation.Get(request.Context(), id)
+	if !s.recheckNavigationAccess(writer, request) {
+		return navigation.Menu{}, false
+	}
 	if errors.Is(err, navigation.ErrNotFound) {
 		s.writeAPIError(writer, request, http.StatusNotFound, "navigation.menu_not_found", "菜单没有找到", nil)
 		return navigation.Menu{}, false
@@ -474,18 +522,25 @@ func (s *Server) requireNavigationAPIPrecondition(writer http.ResponseWriter, re
 }
 
 func (s *Server) writeNavigationPreconditionFailed(writer http.ResponseWriter, request *http.Request, menu navigation.Menu) {
-	writer.Header().Set("ETag", navigationMenuAPIETag(menu))
+	etag := navigationMenuAPIETag(menu)
+	writer.Header().Set("ETag", etag)
 	s.writeAPIError(writer, request, http.StatusPreconditionFailed, "navigation.precondition_failed", "菜单已被其他请求更新，请重新读取后合并", map[string]any{
-		"current_etag": navigationMenuAPIETag(menu), "current_version": menu.Version,
+		"current_etag": etag, "current_version": menu.Version,
 	})
 }
 
 func (s *Server) handleNavigationAPIError(writer http.ResponseWriter, request *http.Request, id int64, err error) {
+	if !s.recheckNavigationAccess(writer, request) {
+		return
+	}
 	switch {
 	case errors.Is(err, navigation.ErrNotFound):
 		s.writeAPIError(writer, request, http.StatusNotFound, "navigation.menu_not_found", "菜单没有找到", nil)
 	case errors.Is(err, navigation.ErrVersionConflict):
 		current, loadErr := s.navigation.Get(request.Context(), id)
+		if !s.recheckNavigationAccess(writer, request) {
+			return
+		}
 		if loadErr == nil {
 			s.writeNavigationPreconditionFailed(writer, request, current)
 			return
@@ -518,12 +573,14 @@ func (s *Server) handleNavigationAPIError(writer http.ResponseWriter, request *h
 	}
 }
 
-func (s *Server) writeNavigationMenuAPISuccess(writer http.ResponseWriter, status int, menu navigation.Menu, location bool) {
-	setNavigationMenuAPIHeaders(writer, menu)
-	if location {
-		writer.Header().Set("Location", "/api/v1/admin/navigation/menus/"+strconv.FormatInt(menu.ID, 10))
-	}
-	writeJSON(writer, status, adminNavigationMenuResponse(menu))
+func (s *Server) writeNavigationMenuAPISuccess(writer http.ResponseWriter, request *http.Request, status int, menu navigation.Menu, location bool) {
+	response := adminNavigationMenuResponse(menu)
+	s.writeNavigationJSON(writer, request, status, response, func() {
+		setNavigationMenuAPIHeaders(writer, menu, response.ETag)
+		if location {
+			writer.Header().Set("Location", "/api/v1/admin/navigation/menus/"+strconv.FormatInt(menu.ID, 10))
+		}
+	})
 }
 
 func adminNavigationSnapshotResponse(snapshot navigation.Snapshot) adminNavigationMenusAPIResponse {
@@ -549,7 +606,7 @@ func adminNavigationSnapshotResponse(snapshot navigation.Snapshot) adminNavigati
 		updatedAt = &value
 	}
 	return adminNavigationMenusAPIResponse{
-		Revision: revision, ETag: navigationSnapshotAPIETag(snapshot), UpdatedAt: updatedAt,
+		Revision: revision, ETag: `"navigation-snapshot-` + revision + `"`, UpdatedAt: updatedAt,
 		Menus: menus, Locations: locations, LocationSlots: slots,
 		MenuCount: snapshot.MenuCount, ItemCount: snapshot.ItemCount,
 		Limits: adminNavigationLimitsAPIResponse{
@@ -592,25 +649,38 @@ func adminNavigationSourcesResponse(groups []adminNavigationSourceGroup) adminNa
 	return adminNavigationSourcesAPIResponse{Groups: result, Count: total, ETag: etag}
 }
 
-func publicNavigationMenuResponse(location string, menu navigation.Menu, etag string) publicNavigationMenuAPIResponse {
-	return publicNavigationMenuAPIResponse{
-		Location: location, LocationLabel: navigation.LocationLabel(location), Revision: navigationLocationRevision(location, menu),
+func publicNavigationMenuResponse(location string, menu navigation.Menu) publicNavigationMenuAPIResponse {
+	response := publicNavigationMenuAPIResponse{
+		Location: location, LocationLabel: navigation.LocationLabel(location),
 		ID: menu.ID, Version: menu.Version, Name: menu.Name, Slug: menu.Slug, Description: menu.Description,
-		UpdatedAt: menu.UpdatedAt, ETag: etag, Items: publicNavigationItems(menu),
+		UpdatedAt: menu.UpdatedAt, Items: publicNavigationItems(menu),
 	}
+	// Hash the public projection with its derived validators still empty. This
+	// covers every emitted field without including hidden storage metadata or
+	// hashing the menu twice on a successful request.
+	hash := sha256.New()
+	if err := json.NewEncoder(hash).Encode(response); err != nil {
+		fmt.Fprintf(hash, "invalid-navigation:%#v", response)
+	}
+	response.Revision = fmt.Sprintf("%x", hash.Sum(nil)[:8])
+	response.ETag = `"navigation-` + location + `-` + response.Revision + `"`
+	return response
 }
 
 func publicNavigationItems(menu navigation.Menu) []publicNavigationItemAPIResponse {
-	children := make(map[int64][]navigation.Item, len(menu.Items))
-	for _, item := range menu.Items {
-		children[item.ParentID] = append(children[item.ParentID], item)
+	// Group indexes rather than copying whole items (including badge metadata)
+	// into growing sibling slices before projecting them into the response.
+	children := make(map[int64][]int, len(menu.Items))
+	for index, item := range menu.Items {
+		children[item.ParentID] = append(children[item.ParentID], index)
 	}
 	for parentID := range children {
 		sort.SliceStable(children[parentID], func(i, j int) bool {
-			if children[parentID][i].Position == children[parentID][j].Position {
-				return children[parentID][i].ID < children[parentID][j].ID
+			left, right := &menu.Items[children[parentID][i]], &menu.Items[children[parentID][j]]
+			if left.Position == right.Position {
+				return left.ID < right.ID
 			}
-			return children[parentID][i].Position < children[parentID][j].Position
+			return left.Position < right.Position
 		})
 	}
 	var build func(int64, int) []publicNavigationItemAPIResponse
@@ -619,7 +689,8 @@ func publicNavigationItems(menu navigation.Menu) []publicNavigationItemAPIRespon
 			return []publicNavigationItemAPIResponse{}
 		}
 		result := make([]publicNavigationItemAPIResponse, 0, len(children[parentID]))
-		for _, item := range children[parentID] {
+		for _, index := range children[parentID] {
+			item := menu.Items[index]
 			result = append(result, publicNavigationItemAPIResponse{
 				ID: item.ID, ParentID: item.ParentID, Position: item.Position, Type: item.Type, ObjectID: item.ObjectID,
 				Label: item.Label, URL: item.URL, Description: item.Description, Target: item.Target, Rel: item.Rel,
@@ -632,22 +703,22 @@ func publicNavigationItems(menu navigation.Menu) []publicNavigationItemAPIRespon
 	return build(0, 0)
 }
 
-func setNavigationMenuAPIHeaders(writer http.ResponseWriter, menu navigation.Menu) {
+func setNavigationMenuAPIHeaders(writer http.ResponseWriter, menu navigation.Menu, etag string) {
 	writer.Header().Set("Cache-Control", "no-store")
-	writer.Header().Set("ETag", navigationMenuAPIETag(menu))
+	writer.Header().Set("ETag", etag)
 	writer.Header().Set("Last-Modified", menu.UpdatedAt.UTC().Format(http.TimeFormat))
 }
 
-func setNavigationSnapshotAPIHeaders(writer http.ResponseWriter, snapshot navigation.Snapshot) {
+func setNavigationSnapshotAPIHeaders(writer http.ResponseWriter, snapshot navigation.Snapshot, etag string) {
 	writer.Header().Set("Cache-Control", "no-store")
-	writer.Header().Set("ETag", navigationSnapshotAPIETag(snapshot))
+	writer.Header().Set("ETag", etag)
 	if !snapshot.UpdatedAt.IsZero() {
 		writer.Header().Set("Last-Modified", snapshot.UpdatedAt.UTC().Format(http.TimeFormat))
 	}
 }
 
 func navigationMenuAPIETag(menu navigation.Menu) string {
-	return fmt.Sprintf(`"navigation-menu-%d-v%d"`, menu.ID, menu.Version)
+	return fmt.Sprintf(`"navigation-menu-%d-v%d-%s"`, menu.ID, menu.Version, navigation.MenuRevision(menu))
 }
 
 func navigationSnapshotAPIETag(snapshot navigation.Snapshot) string {
@@ -655,16 +726,11 @@ func navigationSnapshotAPIETag(snapshot navigation.Snapshot) string {
 }
 
 func navigationLocationRevision(location string, menu navigation.Menu) string {
-	hash := sha256.New()
-	fmt.Fprintf(hash, "%s:%d:%d:%s|", location, menu.ID, menu.Version, menu.Slug)
-	for _, item := range menu.Items {
-		fmt.Fprintf(hash, "%d:%d:%d:%s:%s:%s:%s:%s:%s|", item.ID, item.ParentID, item.Position, item.Type, item.Label, item.URL, item.Target, item.Rel, item.Presentation)
-	}
-	return fmt.Sprintf("%x", hash.Sum(nil)[:8])
+	return publicNavigationMenuResponse(location, menu).Revision
 }
 
 func navigationLocationAPIETag(location string, menu navigation.Menu) string {
-	return `"navigation-` + location + `-` + navigationLocationRevision(location, menu) + `"`
+	return publicNavigationMenuResponse(location, menu).ETag
 }
 
 func navigationAPIActor(principal auth.Principal) string {

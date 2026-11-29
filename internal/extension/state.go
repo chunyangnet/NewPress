@@ -4,6 +4,7 @@ package extension
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -25,6 +26,9 @@ const (
 	HistoryFile = ".versions.json"
 	RollbackDir = ".rollback"
 	MaxHistory  = 20
+	// Older versions scan .ota- as live transactions. Keep retired work
+	// outside that namespace so a core rollback can still start safely.
+	cleanupPrefix = ".newpress-update-cleanup."
 )
 
 var (
@@ -388,9 +392,43 @@ func (t *Transaction) Commit() error {
 	}
 	t.committed = true
 	// The durable commit is authoritative even if cleanup must wait for startup.
-	_ = os.RemoveAll(t.dir)
-	_ = syncDir(t.root)
+	_ = t.cleanup()
 	return nil
+}
+
+// Retire before deleting any journal or backup bytes. A partial recursive
+// deletion must never be mistaken for an uncommitted transaction on restart.
+func (t *Transaction) retire() (string, error) {
+	dir := filepath.Join(t.root, cleanupPrefix+t.slug+"."+rand.Text())
+	if err := os.Rename(t.dir, dir); err != nil {
+		return "", err
+	}
+	if err := syncDir(t.root); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+func (t *Transaction) cleanup() error {
+	dir, err := t.retire()
+	if err != nil {
+		return err
+	}
+	return removeRetired(t.root, dir)
+}
+
+func removeRetired(root, dir string) error {
+	if info, err := packagefs.LstatNoSymlink(dir); err != nil || !info.IsDir() {
+		return errors.New("更新清理目录不可用")
+	}
+	// Persist retirement before a cleanup retry can destroy commit evidence.
+	if err := syncDir(root); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return syncDir(root)
 }
 
 func (t *Transaction) restore() error {
@@ -418,7 +456,10 @@ func (t *Transaction) restore() error {
 	if err := syncDir(t.root); err != nil {
 		return err
 	}
-	return os.RemoveAll(t.dir)
+	if err := syncDir(t.dir); err != nil {
+		return err
+	}
+	return t.cleanup()
 }
 
 func (t *Transaction) Close() {
@@ -440,6 +481,12 @@ func Recover(root string) error {
 		return err
 	}
 	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), cleanupPrefix) {
+			if err := removeRetired(root, filepath.Join(root, entry.Name())); err != nil {
+				return err
+			}
+			continue
+		}
 		if !strings.HasPrefix(entry.Name(), ".ota-") {
 			continue
 		}
@@ -469,7 +516,7 @@ func Recover(root string) error {
 			if info, err := packagefs.LstatNoSymlink(filepath.Join(root, slug)); err != nil || !info.IsDir() {
 				return errors.New("已提交扩展目录不可用，已保留恢复快照")
 			}
-			if err := os.RemoveAll(dir); err != nil {
+			if err := t.cleanup(); err != nil {
 				return err
 			}
 		} else if errors.Is(commitErr, os.ErrNotExist) {

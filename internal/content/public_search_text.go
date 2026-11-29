@@ -39,20 +39,53 @@ func NormalizePublicSearchText(value string) string {
 		if !changed {
 			continue
 		}
-		// Let the streaming normalizer handle a preceding space too. Otherwise
+		// Let the suffix normalizer handle a preceding space too. Otherwise
 		// a following whitespace change could emit a duplicate/trailing space.
 		if index > 0 && value[index-1] == ' ' {
 			index--
 		}
-		var text publicSearchNormalizer
-		text.out.Grow(len(value))
-		text.out.WriteString(value[:index])
-		for _, tail := range value[index:] {
-			text.writeRune(tail)
-		}
-		return text.finish()
+		return normalizePublicSearchChanged(value, index)
 	}
 	return value
+}
+
+// Normalize complete fields directly. Unlike HTML text tokens, these have no
+// pending UTF-8 bytes, so the loop can fold ASCII without a per-rune method call.
+func normalizePublicSearchChanged(value string, start int) string {
+	var out strings.Builder
+	out.Grow(len(value))
+	out.WriteString(value[:start])
+	space := false
+	for _, c := range value[start:] {
+		if c < utf8.RuneSelf {
+			if c == ' ' || c >= '\t' && c <= '\r' {
+				space = out.Len() > 0
+				continue
+			}
+			if space {
+				out.WriteByte(' ')
+				space = false
+			}
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			out.WriteByte(byte(c))
+			continue
+		}
+		if strings.ContainsRune(publicSearchSpaces, c) {
+			space = out.Len() > 0
+			continue
+		}
+		if space {
+			out.WriteByte(' ')
+			space = false
+		}
+		if lower, ok := publicSearchCase[c]; ok {
+			c = lower
+		}
+		out.WriteRune(c)
+	}
+	return out.String()
 }
 
 // PublicSearchBody extracts static text nodes from already sanitized HTML.

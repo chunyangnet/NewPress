@@ -175,18 +175,18 @@ export function mountRegistration(): void {
       paintFields(); tickCodes();
       $('[data-registration-retry-note]').hidden = !uncertain;
     }
-    function fieldErrors(value: unknown) {
+    function fieldErrors(value: unknown, owner = form) {
       const error = accessFailure(value);
       if (error.code === 'auth.code_login_disabled' && policy) { policy.code_login_enabled = false; render(); }
-      if (flow === 'bind' && ['auth.binding_expired', 'auth.provider_disabled'].includes(error.code || '')) pending = null;
+      if (flow === 'bind' && !uncertain && ['auth.binding_expired', 'auth.provider_disabled'].includes(error.code || '')) pending = null;
       report(error.fields ? Object.values(error.fields).join('；') : error.message || '操作失败，请重试', true);
       if (error.fields) for (const [key, message] of Object.entries(error.fields)) {
-        const input = form.elements.namedItem(key) || reset.elements.namedItem(key); if (!(input instanceof HTMLInputElement) || input.disabled) continue;
+        const input = owner.elements.namedItem(key); if (!(input instanceof HTMLInputElement) || input.disabled) continue;
         input.setAttribute('aria-invalid', 'true');
         const row = input.closest('label, [data-contact-code]');
         if (row) { let note = row.querySelector('.access-field-error'); if (!note) { note = document.createElement('small'); note.className = 'access-field-error'; row.append(note); } note.textContent = message; }
       }
-      if (!modal || root.closest('dialog')?.open) root.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus({ preventScroll: true });
+      if (!modal || root.closest('dialog')?.open) owner.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus({ preventScroll: true });
     }
     function clearErrors(owner: HTMLFormElement) {
       owner.querySelectorAll('[aria-invalid]').forEach(input => input.removeAttribute('aria-invalid'));
@@ -196,10 +196,13 @@ export function mountRegistration(): void {
       if (!policy || busy || finished || owner.hidden || !owner.reportValidity()) return;
       const turn = generation; clearErrors(owner); markBusy(true, owner); report('');
       try { await action(() => generation === turn); }
-      catch (error) { if (generation === turn) fieldErrors(error); }
+      catch (error) { if (generation === turn) fieldErrors(error, owner); }
       finally { if (generation === turn) { markBusy(false, owner); render(); } }
     }
     function success(data: Record<string, unknown>, recovered = false) {
+      if (!recovered && (data.authenticated !== true || typeof data.username !== 'string' || !data.username.trim())) {
+        throw new Error('账号操作结果尚未确认，请保留当前页面后重试');
+      }
       finished = true; uncertain = null; token = ''; form.reset(); reset.reset(); report('');
       try { sessionStorage.removeItem('np_referral'); } catch { /* Storage is optional. */ }
       $('[data-access-success]').hidden = false;
@@ -221,6 +224,7 @@ export function mountRegistration(): void {
       if (!f.confirm_password.disabled && f.password.value !== f.confirm_password.value) { fieldErrors({ fields: { confirm_password: '两次输入的密码不一致' } }); return; }
       run(form, async current => {
         const submittedFlow = flow, config = policy; if (!config) return;
+        const wasUncertain = !!uncertain;
         let payload = uncertain;
         if (!payload) {
           payload = { request_id: id(), token, kind: linkKind };
@@ -236,7 +240,11 @@ export function mountRegistration(): void {
           if (submittedFlow === 'login') { const channel = codeChannel(); data = await api('/code-login', { channel, target: contactValue(channel), challenge: codes[channel].challenge || '', code: input(form, channel + '_code').value, verification_token: verification }); }
           else { uncertain = payload; data = await api(submittedFlow === 'bind' ? '/bind' : '/register', { ...payload, verification_token: verification }); }
           if (current()) success(data);
-        } catch (error) { if (current() && accessFailure(error).definitive) uncertain = null; throw error; }
+        } catch (error) {
+          // Rejecting a retry does not establish whether the earlier attempt committed.
+          if (current() && !wasUncertain && accessFailure(error).definitive) uncertain = null;
+          throw error;
+        }
       });
     });
     recovery.addEventListener('submit', event => { event.preventDefault(); run(recovery, async current => {
@@ -319,14 +327,18 @@ export function mountRegistration(): void {
     if (modal) root.closest('dialog')?.addEventListener('close', () => { [form, recovery, reset].forEach(owner => window.ChunnelVerification?.cancel(owner)); });
     if (!modal) {
     window.addEventListener('hashchange', () => {
-      if (!location.hash) return;
+      const fragment = new URLSearchParams(location.hash.slice(1));
+      if (!fragment.has('token') && !fragment.has('oauth_error')) return;
       generation++; controller?.abort(); [form, recovery, reset].forEach(owner => window.ChunnelVerification?.cancel(owner));
       uncertain = null; finished = false; busy = false; form.reset(); reset.reset(); pending = null; codes.email = {}; codes.phone = {};
       $('[data-access-success]').hidden = true; report(''); readLocation(); markBusy(false); if (!policy || flow === 'bind') loadConfig(); else render();
     });
     }
     window.addEventListener('pageshow', event => { if (event.persisted) { generation++; controller?.abort(); [form, recovery, reset].forEach(owner => window.ChunnelVerification?.cancel(owner)); markBusy(false); if (!policy) loadConfig(); else render(); } });
-    window.addEventListener('pagehide', () => { controller?.abort(); });
+    window.addEventListener('pagehide', () => {
+      generation++; controller?.abort();
+      [form, recovery, reset].forEach(owner => window.ChunnelVerification?.cancel(owner));
+    });
     setInterval(tickCodes, 1000);
     readLocation();
     async function loadConfig() {
@@ -347,6 +359,11 @@ export function mountRegistration(): void {
     const apiController = root.chunnelRegistration = {
       canLeave: () => !busy && !uncertain,
       async open(next = 'register') {
+        if (modal && finished && !busy) {
+          finished = false; pending = null; codes.email = {}; codes.phone = {};
+          [form, recovery, reset].forEach(owner => { owner.reset(); clearErrors(owner); });
+          $('[data-access-success]').hidden = true; report(''); markBusy(false); render();
+        }
         if (!policy) { loading ||= loadConfig().finally(() => { loading = null; }); await loading; }
         switchFlow(next);
       },

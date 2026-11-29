@@ -125,13 +125,8 @@ func (s *Server) adminCommentEditSubmit(writer http.ResponseWriter, request *htt
 		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid_comment_edit_mutation"})
 		return
 	}
-	input, fields := comment.NormalizeEditInput(comment.EditInput{
+	input := comment.EditInput{
 		AuthorName: form.Get("author_name"), AuthorEmail: form.Get("author_email"), ContentSource: form.Get("content_source"),
-	})
-	if len(fields) > 0 {
-		s.renderAdminCommentEditor(writer, request, http.StatusUnprocessableEntity, principal, false, id, filter,
-			&input, fields, "", nil, adminNotice{"评论编辑字段没有通过服务端校验", "error"})
-		return
 	}
 	principal, ok = s.refreshCommentWrite(writer, request)
 	if !ok {
@@ -545,11 +540,7 @@ func (s *Server) adminCommentEditAPI(writer http.ResponseWriter, request *http.R
 		s.writeAPIError(writer, request, http.StatusUnprocessableEntity, "comments.validation_failed", "评论版本不正确", map[string]any{"fields": map[string]string{"version": "必须提供当前正整数版本"}})
 		return
 	}
-	input, fields := comment.NormalizeEditInput(comment.EditInput{AuthorName: body.AuthorName, AuthorEmail: body.AuthorEmail, ContentSource: body.ContentSource})
-	if len(fields) > 0 {
-		s.writeAPIError(writer, request, http.StatusUnprocessableEntity, "comments.validation_failed", "评论编辑字段没有通过服务端校验", map[string]any{"fields": fields})
-		return
-	}
+	input := comment.EditInput{AuthorName: body.AuthorName, AuthorEmail: body.AuthorEmail, ContentSource: body.ContentSource}
 	updated, err := s.comments.Edit(request.Context(), id, comment.Mutation{ExpectedVersion: body.Version, Actor: adminCommentActor(principal)}, input)
 	if _, ok := s.refreshCommentWrite(writer, request); !ok {
 		return

@@ -71,7 +71,14 @@ func (m *Manager) checkDue() bool {
 	elapsed := time.Since(m.discovery().Checked)
 	// A persisted wall-clock timestamp may be ahead after the clock moves back.
 	// Refresh once instead of waiting for that timestamp plus another interval.
-	return elapsed < 0 || elapsed >= p.interval()
+	if elapsed < 0 || elapsed >= p.interval() {
+		return true
+	}
+	// Signed metadata can expire before the configured interval. A failed
+	// attempt removes available.json, so its new Checked time still backs off.
+	var available Available
+	return readJSON(filepath.Join(m.root, "available.json"), &available) == nil &&
+		!available.Manifest.Expires.IsZero() && !available.Manifest.Expires.After(time.Now())
 }
 
 func (m *Manager) scheduledCheck(ctx context.Context) {
@@ -96,7 +103,36 @@ func (m *Manager) scheduledCheck(ctx context.Context) {
 	}
 	_, _ = m.refreshCatalog(ctx, s)
 }
-func (m *Manager) RunChecks(ctx context.Context) {
+
+// Additional catalogs share the site policy, but their freshness and failures
+// are independent of core discovery and its publisher configuration.
+func (m *Manager) scheduledChecks(ctx context.Context, checks ...func(context.Context, time.Duration)) {
+	m.scheduledCheck(ctx)
+	interval, err := m.ScheduledInterval()
+	if err != nil || interval <= 0 || ctx.Err() != nil {
+		return
+	}
+	for _, check := range checks {
+		check(ctx, interval)
+	}
+}
+
+// ScheduledInterval deliberately excludes core credentials and catalog state.
+// Auxiliary catalogs keep working even when the core source cannot be read.
+// Zero means the policy or an ongoing core operation currently prevents checks.
+func (m *Manager) ScheduledInterval() (time.Duration, error) {
+	p, err := m.policy()
+	if err != nil || !p.AutoCheck {
+		return 0, err
+	}
+	state, err := m.state()
+	if err != nil || state.BlocksChanges() {
+		return 0, err
+	}
+	return p.interval(), nil
+}
+
+func (m *Manager) RunChecks(ctx context.Context, checks ...func(context.Context, time.Duration)) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
@@ -104,7 +140,7 @@ func (m *Manager) RunChecks(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			m.scheduledCheck(ctx)
+			m.scheduledChecks(ctx, checks...)
 		}
 	}
 }

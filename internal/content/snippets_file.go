@@ -21,9 +21,7 @@ func (r *FileRepository) ResolveSnippets(ctx context.Context, keys []contenthtml
 	return r.state.ResolveSnippets(ctx, keys)
 }
 func (r *FileRepository) SnippetImpacts(ctx context.Context, id int64, a SnippetAccess, limit, offset int) (SnippetImpacts, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.state.SnippetImpacts(ctx, id, a, limit, offset)
+	return r.searchState.Load().SnippetImpacts(ctx, id, a, limit, offset)
 }
 func (r *FileRepository) PreviewSnippetUpdate(ctx context.Context, u SnippetUpdate, a SnippetAccess) (SnippetPlan, error) {
 	r.mu.RLock()

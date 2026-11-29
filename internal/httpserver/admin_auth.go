@@ -178,13 +178,26 @@ func (s *Server) sameOriginRequest(request *http.Request) bool {
 	}
 	expected, err := url.Parse(s.config.PublicURL)
 	if err == nil && expected.Host != "" && expected.Scheme != "" {
-		return strings.EqualFold(parsed.Scheme, expected.Scheme) && strings.EqualFold(parsed.Host, expected.Host)
+		return sameRequestOrigin(parsed, expected)
 	}
 	requestScheme := "http"
 	if request.TLS != nil {
 		requestScheme = "https"
 	}
-	return strings.EqualFold(parsed.Scheme, requestScheme) && strings.EqualFold(parsed.Host, request.Host)
+	return sameRequestOrigin(parsed, &url.URL{Scheme: requestScheme, Host: request.Host})
+}
+
+func sameRequestOrigin(source, target *url.URL) bool {
+	if !strings.EqualFold(source.Scheme, target.Scheme) {
+		return false
+	}
+	// Browsers omit default ports when serializing Origin and Referer, even if
+	// the public URL includes one. Other explicit ports must still match.
+	defaultPort := ":80"
+	if strings.EqualFold(source.Scheme, "https") {
+		defaultPort = ":443"
+	}
+	return strings.EqualFold(strings.TrimSuffix(source.Host, defaultPort), strings.TrimSuffix(target.Host, defaultPort))
 }
 
 // Origin is an origin, not an arbitrary URL containing a matching host.

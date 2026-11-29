@@ -28,6 +28,11 @@ func TestCDNClientIPTrustAndFallback(t *testing.T) {
 		{"EdgeOne", "43.174.1.1", "1.1.1.1", "EO-Connecting-IP", "8.8.8.8", "8.8.8.8", "edgeone", ""},
 		{"local proxy verifies CDN", "172.30.0.2", "1.1.1.1, 173.245.48.1", "CF-Connecting-IP", "8.8.8.8", "8.8.8.8", "cloudflare", ""},
 		{"multiple local proxies", "127.0.0.1", "1.1.1.1, 43.174.1.1, 172.30.0.2", "EO-Connecting-IP", "8.8.8.8", "8.8.8.8", "edgeone", ""},
+		{"Cloudflare behind proxy with malformed prefix", "172.30.0.2", "unknown, 173.245.48.1", "CF-Connecting-IP", "8.8.8.8", "8.8.8.8", "cloudflare", ""},
+		{"ESA behind proxy with port", "172.30.0.2", "unknown, 47.246.1.1:443", "Ali-Real-Client-IP", "8.8.8.8", "8.8.8.8", "esa", ""},
+		{"EdgeOne behind multiple proxy endpoints", "127.0.0.1", ", 43.174.1.1:443, 172.30.0.2:8443", "EO-Connecting-IP", "8.8.8.8", "8.8.8.8", "edgeone", ""},
+		{"bad nearest hop cannot reach CDN", "127.0.0.1", "173.245.48.1, unknown, 172.30.0.2:443", "CF-Connecting-IP", "8.8.8.8", "127.0.0.1", "proxy", "invalid_forwarded_chain"},
+		{"untrusted endpoint cannot claim CDN", "172.30.0.2", "173.245.48.1, 9.9.9.9:443", "CF-Connecting-IP", "8.8.8.8", "9.9.9.9", "xff", ""},
 		{"closest untrusted hop", "172.30.0.2", "173.245.48.1, 9.9.9.9", "CF-Connecting-IP", "8.8.8.8", "9.9.9.9", "xff", ""},
 		{"wrong provider header", "47.246.1.1", "8.8.8.8", "CF-Connecting-IP", "8.8.8.8", "47.246.1.1", "esa", "missing_cdn_header"},
 		{"do not recover from XFF", "43.174.1.1", "8.8.8.8", "EO-Connecting-IP", "bogus", "43.174.1.1", "edgeone", "invalid_cdn_header"},
@@ -58,7 +63,7 @@ func TestCDNClientIPTrustAndFallback(t *testing.T) {
 
 func TestCDNRejectsMalformedHeadersAndPseudoIPv4(t *testing.T) {
 	resolver := cdnTestResolver()
-	for _, values := range [][]string{{"8.8.8.8", "1.1.1.1"}, {"8.8.8.8, 1.1.1.1"}, {"8.8.8.8:443"}, {"fe80::1%eth0"}, {""}} {
+	for _, values := range [][]string{{"8.8.8.8", "1.1.1.1"}, {"8.8.8.8, 1.1.1.1"}, {"8.8.8.8:443"}, {"[2606:4700:4700::1111]:443"}, {"fe80::1%eth0"}, {""}} {
 		r := httptest.NewRequest("GET", "/", nil)
 		r.RemoteAddr = "173.245.48.1:443"
 		for _, value := range values {

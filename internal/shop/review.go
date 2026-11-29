@@ -52,6 +52,15 @@ type PublicReview struct {
 	RepliedAt time.Time `json:"replied_at"`
 }
 
+// ReviewReceipt binds a buyer's review to the authenticated order without
+// exposing the administrative moderation record. Public lists use PublicReview.
+type ReviewReceipt struct {
+	PublicReview
+	OrderID string `json:"order_id"`
+	UserID  int64  `json:"user_id,string"`
+	Product string `json:"product"`
+}
+
 type ReviewSummary struct {
 	Count        int     `json:"count"`
 	Average      float64 `json:"average"`
@@ -121,10 +130,14 @@ func publicReview(r Review) PublicReview {
 	return PublicReview{ID: r.ID, Author: author, Variant: r.Variant, ReviewInput: r.ReviewInput, CreatedAt: r.CreatedAt, Reply: r.Reply, RepliedAt: r.RepliedAt}
 }
 
-func (s *Service) CreateReview(ctx context.Context, user int64, orderID, author string, in ReviewInput) (PublicReview, error) {
+func reviewReceipt(r Review) ReviewReceipt {
+	return ReviewReceipt{PublicReview: publicReview(r), OrderID: r.OrderID, UserID: r.UserID, Product: r.Product}
+}
+
+func (s *Service) CreateReview(ctx context.Context, user int64, orderID, author string, in ReviewInput) (ReviewReceipt, error) {
 	in.Content = strings.TrimSpace(in.Content)
 	if user < 1 || !reviewInputOK(in) || !nameOK(author, 160) {
-		return PublicReview{}, ErrReviewInvalid
+		return ReviewReceipt{}, ErrReviewInvalid
 	}
 	var result Review
 	err := s.Backend.Update(ctx, func(st *State) error {
@@ -151,10 +164,10 @@ func (s *Service) CreateReview(ctx context.Context, user int64, orderID, author 
 		st.Reviews[result.ID] = result
 		return nil
 	})
-	return publicReview(result), err
+	return reviewReceipt(result), err
 }
 
-func (s *Service) OrderReview(ctx context.Context, user int64, id string) (*PublicReview, bool, string, error) {
+func (s *Service) OrderReview(ctx context.Context, user int64, id string) (*ReviewReceipt, bool, string, error) {
 	st, err := s.Backend.Read(ctx)
 	if err != nil {
 		return nil, false, "", err
@@ -165,7 +178,7 @@ func (s *Service) OrderReview(ctx context.Context, user int64, id string) (*Publ
 	}
 	for _, r := range st.Reviews {
 		if r.OrderID == id {
-			v, note := publicReview(r), ""
+			v, note := reviewReceipt(r), ""
 			if r.Hidden {
 				note = "此评价已隐藏：" + r.HiddenReason
 			}

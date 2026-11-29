@@ -2,6 +2,8 @@ package httpserver
 
 import (
 	"encoding/json"
+	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -72,6 +74,31 @@ func TestShopHTTPReviewsAuthorizationAndModeration(t *testing.T) {
 	if err = json.Unmarshal(w.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
+	assertReceipt := func(body []byte) {
+		t.Helper()
+		var receipt struct {
+			Review struct {
+				ID      string `json:"id"`
+				OrderID string `json:"order_id"`
+				UserID  string `json:"user_id"`
+				Product string `json:"product"`
+			} `json:"review"`
+		}
+		if err := json.Unmarshal(body, &receipt); err != nil || receipt.Review.ID != result.Review.ID || receipt.Review.OrderID != o.ID || receipt.Review.UserID != strconv.FormatInt(user.UserID, 10) || receipt.Review.Product != o.Product {
+			t.Fatalf("buyer review receipt: %s (%v)", body, err)
+		}
+		for _, private := range []string{`"moderator_id"`, `"hidden_reason"`, `"version"`, "secret delivery"} {
+			if strings.Contains(string(body), private) {
+				t.Fatalf("buyer receipt exposed management data: %s", body)
+			}
+		}
+	}
+	assertReceipt(w.Body.Bytes())
+	w = serveContentAPI(h, cookie, "GET", path, "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	assertReceipt(w.Body.Bytes())
 	w = serveContentAPI(h, cookie, "POST", path, body, authenticatedAPIHeaders(user))
 	if w.Code != 409 {
 		t.Fatal("duplicate", w.Code)
@@ -105,6 +132,7 @@ func TestShopHTTPReviewsAuthorizationAndModeration(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "感谢反馈") || !strings.Contains(w.Body.String(), "包含个人信息") {
 		t.Fatal("owner hidden", w.Body.String())
 	}
+	assertReceipt(w.Body.Bytes())
 	w = serveContentAPI(h, adminCookie, "PUT", moderate, update, authenticatedAPIHeaders(admin))
 	if w.Code != 409 {
 		t.Fatal("stale", w.Code)

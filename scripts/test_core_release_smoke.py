@@ -28,8 +28,8 @@ import uuid
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGET = '1.0.0-beta.2'
-BASE = '1.0.0-beta.1'
+TARGET = '1.0.0-beta.3'
+BASE = '1.0.0-beta.2'
 SHA = 'a' * 40
 
 

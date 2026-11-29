@@ -18,7 +18,7 @@
   {{if .Site.Generator}}<meta name="generator" content="{{.Site.Generator}}">{{end}}
   {{if and .Canonical (not .IsPreview)}}<link rel="canonical" href="{{.Canonical}}">{{end}}
   <meta name="theme-color" content="{{index .ThemeValues "paper_color"}}">
-  {{if eq .BodyClass "is-home"}}<script src="{{if eq (index .ThemeValues "visual_style") "liquid-glass"}}{{asset "js/chunnel-home-glass.js"}}{{else}}{{asset "js/chunnel-home.js"}}{{end}}?v={{.Site.ThemeVersion}}&amp;ui=color-mode-20261118-2" data-home-entry></script>{{else}}<script src="{{asset "js/chunnel-color-mode.js"}}?v={{.Site.ThemeVersion}}&amp;ui=color-mode-20261118-2"></script>{{end}}
+  {{if eq .BodyClass "is-home"}}<script src="{{if eq (index .ThemeValues "visual_style") "liquid-glass"}}{{asset "js/chunnel-home-glass.js"}}{{else}}{{asset "js/chunnel-home.js"}}{{end}}?v={{.Site.ThemeVersion}}&amp;ui=color-mode-20261118-2" data-home-entry data-home-defer-session="{{index .ThemeValues "home_defer_session"}}"></script>{{else}}<script src="{{asset "js/chunnel-color-mode.js"}}?v={{.Site.ThemeVersion}}&amp;ui=color-mode-20261118-2"></script>{{end}}
   <link rel="icon" href="{{.Site.IconURL}}">
   <link rel="apple-touch-icon" sizes="180x180" href="{{asset "images/brand/apple-touch-icon.png"}}?v={{.Site.ThemeVersion}}">
   {{if and true (not .IsPreview)}}

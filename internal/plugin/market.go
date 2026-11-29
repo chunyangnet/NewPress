@@ -24,6 +24,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"newpress.local/newpress/internal/extension"
 	"newpress.local/newpress/internal/packagefs"
 	"newpress.local/newpress/internal/safehttp"
@@ -106,7 +108,7 @@ type marketProbe struct {
 	err      error
 }
 type Market struct {
-	opMu     sync.Mutex // Serialize mutations without blocking View during network requests.
+	opMu     *semaphore.Weighted // Serialize mutations; queued callers can cancel without blocking View.
 	mu       sync.Mutex
 	manager  *Manager
 	stateDir string
@@ -133,7 +135,7 @@ func NewThemeMarket(root string, source MarketSource) (*Market, error) {
 
 func newMarket(manager *Manager, stateDir string, source MarketSource) (*Market, error) {
 	source.URLs = append([]string(nil), source.URLs...)
-	m := &Market{manager: manager, stateDir: stateDir, source: source, client: safehttp.Client(60 * time.Second)}
+	m := &Market{opMu: semaphore.NewWeighted(1), manager: manager, stateDir: stateDir, source: source, client: safehttp.Client(60 * time.Second)}
 	if len(source.URLs) == 0 && source.PublicKey == "" {
 		return m, nil
 	}
@@ -307,21 +309,26 @@ func giteeDownloadURL(origin *url.URL, location string) (string, error) {
 }
 
 func (m *Market) Refresh(ctx context.Context) error {
-	m.opMu.Lock()
-	defer m.opMu.Unlock()
+	if err := m.opMu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer m.opMu.Release(1)
 	return m.refresh(ctx)
 }
 
 // RefreshIfStale coalesces automatic page checks without holding the view lock
 // during network I/O. Manual refresh still bypasses this short interval.
 func (m *Market) RefreshIfStale(ctx context.Context, maxAge time.Duration) error {
-	m.opMu.Lock()
-	defer m.opMu.Unlock()
+	if err := m.opMu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer m.opMu.Release(1)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	view := m.View()
-	if !view.Checked.IsZero() && time.Since(view.Checked) < maxAge && (view.Error != "" || view.Expires.After(time.Now())) {
+	elapsed := time.Since(view.Checked)
+	if !view.Checked.IsZero() && elapsed >= 0 && elapsed < maxAge && (view.Error != "" || view.Expires.After(time.Now())) {
 		if view.Error != "" {
 			return errors.New(view.Error)
 		}
@@ -537,8 +544,10 @@ func (m *Market) Install(ctx context.Context, slug, digest string) error {
 }
 
 func (m *Market) InstallWithProgress(ctx context.Context, slug, digest string, progress extension.Progress) error {
-	m.opMu.Lock()
-	defer m.opMu.Unlock()
+	if err := m.opMu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer m.opMu.Release(1)
 	release, err := m.pluginRelease(slug, digest)
 	if err != nil {
 		return err
@@ -591,8 +600,10 @@ func (m *Market) InstallWithProgress(ctx context.Context, slug, digest string, p
 }
 
 func (m *Market) Update(ctx context.Context, slug, digest, expected, revision string, progress extension.Progress) error {
-	m.opMu.Lock()
-	defer m.opMu.Unlock()
+	if err := m.opMu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer m.opMu.Release(1)
 	release, err := m.pluginRelease(slug, digest)
 	if err != nil {
 		return err
@@ -624,8 +635,10 @@ func (m *Market) Update(ctx context.Context, slug, digest, expected, revision st
 }
 
 func (m *Market) InstallTheme(ctx context.Context, themes *theme.Manager, slug, digest string, progress extension.Progress) error {
-	m.opMu.Lock()
-	defer m.opMu.Unlock()
+	if err := m.opMu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer m.opMu.Release(1)
 	release, err := m.themeRelease(slug, digest)
 	if err != nil {
 		return err
@@ -642,8 +655,10 @@ func (m *Market) InstallTheme(ctx context.Context, themes *theme.Manager, slug, 
 }
 
 func (m *Market) UpdateTheme(ctx context.Context, themes *theme.Manager, slug, digest, expected, revision string, progress extension.Progress) error {
-	m.opMu.Lock()
-	defer m.opMu.Unlock()
+	if err := m.opMu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer m.opMu.Release(1)
 	release, err := m.themeRelease(slug, digest)
 	if err != nil {
 		return err

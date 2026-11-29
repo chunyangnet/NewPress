@@ -14,7 +14,7 @@
 <p align="center">使用 Go 构建的自托管内容管理系统</p>
 
 <p align="center">
-  <a href="internal/version/version.go"><img src="https://img.shields.io/badge/version-1.0.0--beta.2-c98232?style=flat-square" alt="源码版本 1.0.0-beta.2"></a>
+  <a href="internal/version/version.go"><img src="https://img.shields.io/badge/version-1.0.0--beta.3-c98232?style=flat-square" alt="源码版本 1.0.0-beta.3"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.26.11-00ADD8?style=flat-square&amp;logo=go&amp;logoColor=white" alt="Go 工具链 1.26.11"></a>
   <a href="#部署"><img src="https://img.shields.io/badge/deploy-Docker%20%7C%20systemd-4176b8?style=flat-square&amp;logo=docker&amp;logoColor=white" alt="Docker Compose 与 systemd 部署"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-32825b?style=flat-square" alt="Apache-2.0 许可证"></a>
@@ -35,7 +35,7 @@
 NewPress 提供文章、页面、媒体库和管理后台，可用于博客、资源分享、社区及企业站点。标准 Docker 镜像与原生安装向导在新安装时仅预装并默认使用 Chunnel 主题，其他主题按需安装；源码目录还包含开发示例主题。内容可保存在本地文件或 PostgreSQL 中。
 
 > [!NOTE]
-> 当前源码版本为 `1.0.0-beta.2`，尚未发布稳定版。文件存储仅支持单进程写入；登录会话已持久化，有效期内重启可继续使用。会话与多实例边界见[说明](SESSION_PERSISTENCE.md)。
+> 当前源码版本为 `1.0.0-beta.3`，尚未发布稳定版。文件存储仅支持单进程写入；登录会话已持久化，有效期内重启可继续使用。会话与多实例边界见[说明](SESSION_PERSISTENCE.md)。
 
 | 功能 | 内容 |
 | --- | --- |
@@ -79,21 +79,21 @@ NewPress 提供文章、页面、媒体库和管理后台，可用于博客、�
 
 ### 一键安装预编译部署包
 
-安装器默认使用 `v1.0.0-beta.2`，根据 CPU 下载预编译部署包并校验 SHA-256。原生模式直接安装程序，Docker 模式下载并导入预构建镜像；服务器无需 Git、Go、Node.js 或 Buildx。包内容与手动启动方法见 [预编译包使用说明](BINARY_RELEASES.md)。
+安装器默认使用 `v1.0.0-beta.3`，根据 CPU 下载预编译部署包并校验 SHA-256。原生模式直接安装程序，Docker 模式下载并导入预构建镜像；服务器无需 Git、Go、Node.js 或 Buildx。包内容与手动启动方法见 [预编译包使用说明](BINARY_RELEASES.md)。
 
 服务器需要 Linux、Bash、curl、tar 和 sha256sum。Debian / Ubuntu 可先执行 `sudo apt-get update && sudo apt-get install -y curl ca-certificates tar coreutils`。以普通用户运行入口，安装系统服务时按需使用 sudo。
 
 **GitHub 入口：**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://raw.githubusercontent.com/chunyangnet/NewPress/v1.0.0-beta.2/install.sh && \
+curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://raw.githubusercontent.com/chunyangnet/NewPress/v1.0.0-beta.3/install.sh && \
 bash newpress-install.sh --source auto --dir ./newpress
 ```
 
 **Gitee 国内入口（安装器从 Gitee 下载，部署包自动测速 GitHub 加速站）：**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://gitee.com/chunyangnet_0/newpress/raw/v1.0.0-beta.2/install.sh && \
+curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://gitee.com/chunyangnet_0/newpress/raw/v1.0.0-beta.3/install.sh && \
 bash newpress-install.sh --source auto --dir ./newpress
 ```
 
@@ -203,6 +203,8 @@ go run ./cmd/newpress serve
 | `/admin/navigation/` | 导航菜单与链接 |
 | `/admin/users/` | 管理员资料、用户与权限 |
 | `/admin/import/` | 导入 Markdown 或 WordPress WXR 内容，先预览再确认 |
+
+Chunnel 首页默认先加载图文，再读取账号、未读数和会员状态，等待页面资源的时间最多为 3 秒。需要更早显示账号状态时，可在 `/admin/appearance/` 的「性能与可访问性」中关闭「首页账号状态延后加载」。
 
 Linux 向导部署的站点可通过账号菜单查询登录名或重置密码。重置后，该账号原有登录会话失效。
 

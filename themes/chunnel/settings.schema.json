@@ -782,6 +782,17 @@
         "class_prefix": "theme-motion-"
       }
     },
+    "home_defer_session": {
+      "type": "boolean",
+      "title": "首页账号状态延后加载",
+      "description": "先加载首页图文，再读取头像、未读数和会员状态；最多等待 3 秒。关闭后在页面结构就绪时立即读取，适合更看重账号状态即时显示的站点。",
+      "default": true,
+      "x-newpress": {
+        "group": "performance",
+        "control": "toggle",
+        "order": 15
+      }
+    },
     "lazy_images": {
       "type": "boolean",
       "title": "图片懒加载",

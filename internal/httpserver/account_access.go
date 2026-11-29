@@ -17,7 +17,7 @@ func (s *Server) accountAccessPage(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, 404, "页面没有找到")
 		return
 	}
-	if _, ok := s.strictAPIQuery(w, r, map[string]bool{"flow": true}); !ok {
+	if _, ok := s.strictAPIQuery(w, r, map[string]bool{"flow": true, "invite": true}); !ok {
 		return
 	}
 	data := s.baseViewFor(w, "加入与账号恢复", "从一封确认邮件开始，在这里留下你的阅读与创作。", r.URL.RequestURI())
@@ -53,7 +53,9 @@ func (s *Server) socialAccessConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) allowAccess(w http.ResponseWriter, r *http.Request, action string, limit int) bool {
-	if r.Header.Get("Origin") == "" || !s.sameOriginRequest(r) {
+	// Accept a same-origin Referer when Origin is absent, just as other public
+	// writes do. Missing sources and explicit invalid origins remain rejected.
+	if !s.sameOriginPublicWrite(r) {
 		s.writeAPIError(w, r, 403, "auth.origin_invalid", "请求来源未通过校验", nil)
 		return false
 	}

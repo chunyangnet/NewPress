@@ -250,7 +250,7 @@ func validateFileDocument(document fileDocument) error {
 		}
 		normalized, fields := NormalizeEditInput(EditInput{
 			AuthorName: revision.AuthorName, AuthorEmail: revision.AuthorEmail, ContentSource: revision.ContentSource,
-		})
+		}, item.UserID)
 		if len(fields) > 0 || normalized.AuthorName != revision.AuthorName || normalized.AuthorEmail != revision.AuthorEmail ||
 			normalized.ContentSource != revision.ContentSource || RenderPlainText(revision.ContentSource) != revision.ContentHTML ||
 			len([]rune(revision.Actor)) > 160 || containsDisallowedControl(revision.Actor, false) {

@@ -47,13 +47,25 @@ import { requestDeadline } from './async-state';
         history.pushState({ ...history.state }, '', url);
       }
       scroll.keep(() => {
+        const active = document.activeElement;
+        const restoreFocus = active instanceof HTMLElement && region.contains(active);
+        const activeHref = active instanceof HTMLAnchorElement ? active.href : '';
+        const activeName = active?.getAttribute('name');
         region.replaceChildren(...next.childNodes);
         document.title = doc.title;
         const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
         const nextCanonical = doc.querySelector<HTMLLinkElement>('link[rel="canonical"]');
         if (canonical && nextCanonical) canonical.href = nextCanonical.href;
-        if (focus) {
-          const target = [...region.querySelectorAll<HTMLAnchorElement|HTMLInputElement>('a[href], input[name]:not([type="hidden"])')].find(el => focus.href && el instanceof HTMLAnchorElement && el.href === focus.href || focus.name && el.name === focus.name);
+        if (restoreFocus) {
+          const controls = [...region.querySelectorAll<HTMLElement>('a[href], input[name]:not([type="hidden"]), select[name], button')];
+          let target = controls.find(el => active.id && el.id === active.id
+            || activeHref && el instanceof HTMLAnchorElement && el.href === activeHref
+            || activeName && el.getAttribute('name') === activeName);
+          if (!target && focus) target = controls.find(el => focus.href && el instanceof HTMLAnchorElement && el.href === focus.href || focus.name && el.getAttribute('name') === focus.name);
+          if (!target) {
+            target = region.querySelector<HTMLElement>('h1, h2') || undefined;
+            target?.setAttribute('tabindex', '-1');
+          }
           target?.focus({ preventScroll: true });
         }
         document.dispatchEvent(new CustomEvent('chunnel:guest-preferences'));

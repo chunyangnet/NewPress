@@ -3,7 +3,7 @@ import {PluginRequests} from '../shared/plugin-requests';
 import {PluginRequestError,pluginError} from '../shared/plugin-data-common';
 import {apiError} from '../shared/plugin-runtime-data';
 import {phases,busyPhases,terminal,updatePolicy,updateSnapshot,updateState,updateAcknowledgment,updateTicket} from '../shared/update-data';
-import type {UpdatePolicy,UpdateSnapshot,UpdateState} from '../shared/update-data';
+import type {UpdatePolicy,UpdateSnapshot,UpdateState,UpdateExtensionSummary} from '../shared/update-data';
 type PolicyDraft=Pick<UpdatePolicy,'auto_check'|'check_interval_minutes'|'observation_seconds'>;
 (() => {
   'use strict';
@@ -22,6 +22,7 @@ type PolicyDraft=Pick<UpdatePolicy,'auto_check'|'check_interval_minutes'|'observ
   const policyBar = required(policyForm,'[data-admin-savebar]');
   let policyBase:UpdatePolicy|null = null, latestPolicy:UpdatePolicy|null = null, policyEpoch = 0, policySaving = false, policyConflict = false;
   let policyMessage = '', policyError = false;
+  let extensionSignature = '';
   function policyDraft():PolicyDraft {
     return { auto_check: policyInputs.auto_check.checked,
       check_interval_minutes: policyInputs.check_interval_minutes.valueAsNumber,
@@ -64,6 +65,9 @@ type PolicyDraft=Pick<UpdatePolicy,'auto_check'|'check_interval_minutes'|'observ
   function feedback(message:string, error = false) { $('feedback').textContent = message; $('feedback').hidden = !message; $('feedback').className = `np-update-feedback ${error ? 'is-error' : 'is-success'}`; }
   function requireLogin() {
     loginRequired = true;
+    $('extensions').hidden = true;
+    $('extension-list').replaceChildren();
+    extensionSignature = '';
     $('login').hidden = false;
     $('connection').textContent = '需要重新登录';
     feedback('登录会话已结束，请重新登录查看更新结果。', true);
@@ -91,7 +95,7 @@ type PolicyDraft=Pick<UpdatePolicy,'auto_check'|'check_interval_minutes'|'observ
     if (save && busy) save.disabled = true;
     $<HTMLButtonElement>('check').disabled = readOnly || busy || !snapshot?.configured || !snapshot?.trusted_publisher;
     $('install').hidden = !snapshot?.available || terminal.has(state.phase) && ticket !== '';
-    $<HTMLButtonElement>('start').disabled = readOnly || busy || !snapshot?.managed || !snapshot?.revision || !$<HTMLInputElement>('backup').checked;
+    $<HTMLButtonElement>('start').disabled = readOnly || busy || Boolean(snapshot?.extensions.some(entry=>entry.busy)) || !snapshot?.managed || !snapshot?.revision || !$<HTMLInputElement>('backup').checked;
     $<HTMLButtonElement>('cancel').hidden = !['checking', 'downloading', 'verifying', 'staging'].includes(state.phase) || readOnly;
     $<HTMLButtonElement>('cancel').disabled = sending || loginRequired;
   }
@@ -147,12 +151,43 @@ type PolicyDraft=Pick<UpdatePolicy,'auto_check'|'check_interval_minutes'|'observ
     input(form,'token').disabled = official || Boolean(snapshot?.environment_token) || readOnly;
     input(form,'clear_token').disabled = official || Boolean(snapshot?.environment_token) || readOnly;
   }
+  function renderExtensions(entries:UpdateExtensionSummary[]) {
+    const signature=JSON.stringify(entries);
+    if(signature===extensionSignature)return;
+    extensionSignature=signature;
+    $('extensions').hidden=entries.length===0;
+    const cards=entries.map(entry=>{
+      const label=entry.kind==='plugin'?'插件':'主题';
+      const url=entry.kind==='plugin'?'/admin/plugins/updates/':'/admin/appearance/updates/';
+      const card=document.createElement('article');card.className='np-update-extension';card.dataset.kind=entry.kind;
+      card.dataset.status=entry.checking?'checking':entry.error?'error':entry.updates?'available':'current';
+      const header=document.createElement('header'),title=document.createElement('h3'),count=document.createElement('strong');
+      title.textContent=label;
+      const unchecked=entry.checked.startsWith('0001-');
+      count.textContent=entry.checking?'检查中':entry.error?'需要核对':!entry.configured?'待配置':unchecked?'待检查':entry.updates?`${entry.updates} 项可更新`:'暂无可用更新';
+      header.append(title,count);
+      const detail=document.createElement('p');
+      detail.textContent=entry.error|| (entry.checking?'正在获取官方发行信息。':!entry.configured?'请先配置官方发行目录。':unchecked?'开启自动检查后，将按统一间隔获取发行信息。':`已安装 ${entry.installed} 项 · 上次检查 ${window.ChunnelTime?.formatDateTime(entry.checked)||new Date(entry.checked).toISOString()}`);
+      const list=document.createElement('ul');
+      for(const item of entry.items){
+        const row=document.createElement('li'),name=document.createElement('a'),versions=document.createElement('b');
+        name.href=url+'#extension-'+encodeURIComponent(item.slug);name.textContent=item.name;
+        versions.textContent=`${item.current} → ${item.target}`;row.append(name,versions);
+        if(item.review_required){const review=document.createElement('small');review.textContent='需确认配置与权限';row.append(review);}
+        list.append(row);
+      }
+      const link=document.createElement('a');link.href=url;link.textContent=`查看${label}更新 →`;
+      card.append(header,detail,list,link);return card;
+    });
+    $('extension-list').replaceChildren(...cards);
+  }
   function renderSnapshot(value:UpdateSnapshot) {
     if (ticket && terminal.has(value.state.phase) && !(value.state.phase === 'completed' && Date.parse(value.state.protected_until || '') > Date.now())) storeTicket('');
     if (snapshot?.revision !== value.revision) $<HTMLInputElement>('backup').checked = false;
     const discovery = value.discovery;
     $('discovery').textContent = [value.trusted_publisher ? '' : '请由运维配置核心发布公钥', discovery?.interval && discovery.interval !== '0s' ? `自动检查间隔 ${discovery.interval}` : '定时检查已关闭', discovery?.message].filter(Boolean).join(' · ');
     snapshot = value; $('current').textContent = value.current;
+    renderExtensions(value.extensions);
     $('target').textContent = value.available?.version || '—';
     $('notes-wrap').hidden = !value.available?.notes; $('notes').textContent = value.available?.notes || '';
     $('token-status').textContent = value.environment_token ? '由环境配置' : value.token_set ? '已保存' : '未配置';

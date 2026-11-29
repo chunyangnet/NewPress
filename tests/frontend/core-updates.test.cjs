@@ -15,9 +15,9 @@ function fixture(ticket = '', readOnly = false) {
   const calls=[],timers=new Map(),nodes=new Map(),documentEvents={};let clock=0;
   class Input {constructor(value=''){this.value=value;this.checked=false;this.events={};} addEventListener(type,fn){this.events[type]=fn;}}
   const inputs=values=>Object.assign(values,{namedItem(name){return values[name];}});
-  const node = () => ({ dataset: {}, checked: false, events: {}, querySelector: () => null,
+  const node = () => ({ dataset: {}, checked: false, events: {}, children: [], querySelector: () => null,
     setAttribute(key, value) { this[key] = value; },
-    addEventListener(type, fn) { this.events[type] = fn; }, append() {}, replaceChildren() {} });
+    addEventListener(type, fn) { this.events[type] = fn; }, append(...children) {this.children.push(...children);}, replaceChildren(...children) {this.children=children;} });
   const number=(min,max)=>{const field=new Input();Object.defineProperties(field,{valueAsNumber:{get(){return this.value===''?NaN:Number(this.value);}},validity:{get(){return {valid:this.valueAsNumber>=min&&this.valueAsNumber<=max};}}});return field;};
   function get(name) { if (!nodes.has(name)) nodes.set(name, node()); return nodes.get(name); }
   get('source').elements=inputs({official:new Input(),token:new Input(),clear_token:new Input(),owner:new Input('private-owner'),repo:new Input('private-repo'),ref:new Input('main'),manifest:new Input('updates/stable.json')});
@@ -231,4 +231,54 @@ test('BFCache retires old polls and restores one fresh request',async()=>{
   f.window.events.pagehide();assert.equal(old.init.signal.aborted,true);assert.equal([...f.timers.values()].filter(t=>[1000,5000].includes(t.ms)).length,0);
   f.window.events.pageshow({persisted:true});const fresh=f.calls.at(-1);assert.notEqual(old,fresh);
   await f.respond(checked('b'.repeat(64)),200,fresh);await f.respond(checked(),200,old);assert.equal(f.get('target').textContent,'1.1.0');
+});
+
+const extensionSummary=(extra={})=>({kind:'plugin',configured:true,checked:'2026-11-29T01:00:00Z',checking:false,busy:false,error:'',installed:2,updates:1,items:[{slug:'content-age',name:'<img src=x onerror=alert(1)>',current:'1.0.0',target:'1.1.0',review_required:true}],...extra});
+
+test('the update center displays extension versions as text and links to explicit review without installing',async()=>{
+  const f=fixture(),extensions=[extensionSummary(),extensionSummary({kind:'theme',updates:0,items:[]})];
+  await f.respond({...checked(),extensions});await f.respond({...checked(),extensions});
+  assert.equal(f.get('extensions').hidden,false);
+  const [plugins,themes]=f.get('extension-list').children;
+  assert.equal(plugins.children[0].children[1].textContent,'1 项可更新');
+  assert.equal(themes.children[0].children[1].textContent,'暂无可用更新');
+  const row=plugins.children[2].children[0];
+  assert.equal(row.children[0].textContent,'<img src=x onerror=alert(1)>');
+  assert.equal(row.children[0].href,'/admin/plugins/updates/#extension-content-age');
+  assert.equal(row.children[1].textContent,'1.0.0 → 1.1.0');
+  assert.equal(row.children[2].textContent,'需确认配置与权限');
+  assert.equal(plugins.children[3].href,'/admin/plugins/updates/');
+  assert.equal(themes.children[3].href,'/admin/appearance/updates/');
+  assert.ok(f.calls.every(call=>call.init.method==='GET'));
+  f.poll();await f.respond({...checked(),extensions});
+  assert.equal(f.get('extension-list').children[0],plugins,'unchanged polling should preserve focused links');
+  f.documentEvents['chunnel:session']();
+  assert.equal(f.get('extensions').hidden,true);
+  assert.equal(f.get('extension-list').children.length,0);
+});
+
+test('extension checks and failures remain distinct from no updates and disable overlapping core installation',async()=>{
+  const f=fixture(),revision='a'.repeat(64);
+  const payload=extra=>({...checked(revision),extensions:[extensionSummary({updates:0,items:[],...extra})]});
+  await f.respond(payload({checking:true,busy:true}));await f.respond(payload({checking:true,busy:true}));
+  f.confirm();assert.equal(f.get('start').disabled,true);
+  assert.equal(f.get('extension-list').children[0].children[0].children[1].textContent,'检查中');
+  for(const [extra,label]of [[{error:'官方源暂不可用'},'需要核对'],[{checked:'0001-01-01T00:00:00Z'},'待检查'],[{configured:false},'待配置']]){
+    f.poll();await f.respond(payload(extra));
+    assert.equal(f.get('extension-list').children[0].children[0].children[1].textContent,label);
+  }
+  f.confirm();assert.equal(f.get('start').disabled,false);
+});
+
+test('malformed or duplicated extension summaries cannot replace a valid update overview',async()=>{
+  const f=fixture(),good={...checked(),extensions:[extensionSummary()]};await f.respond(good);await f.respond(good);
+  const card=f.get('extension-list').children[0];
+  for(const extensions of [[extensionSummary(),extensionSummary()],[extensionSummary({updates:3})],[extensionSummary({items:[{slug:'broken'}]})],[extensionSummary({kind:'unexpected'})]]){
+    f.poll();await f.respond({...checked(),extensions});
+    assert.equal(f.get('extension-list').children[0],card);
+    assert.equal(f.get('connection').textContent,'重新连接中…');
+  }
+  f.poll();await f.respond({...checked(),extensions:[]});
+  assert.equal(f.get('extensions').hidden,true);
+  assert.equal(f.get('extension-list').children.length,0);
 });

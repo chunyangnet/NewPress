@@ -18,7 +18,7 @@ if (variant === 'typescript') {
   const [color, scroll, shell, mobile, home] = await Promise.all(['color-mode', 'scroll', 'shell', 'mobile-nav', 'home-controller'].map(code));
   for (const glass of [false, true]) tsAssets.set(`chunnel-home${glass ? '-glass' : ''}.js`,
     color + '\ndocument.addEventListener("DOMContentLoaded", () => {\n' + scroll + '\n' + shell + (glass ? '\n' + mobile : '') + '\n' + home + '\n}, { once: true });');
-  for (const name of ['home-member', 'home-feed', 'home-blocks']) tsAssets.set(`chunnel-${name}.js`, await code(name));
+  for (const name of ['home-session', 'home-member', 'home-feed', 'home-blocks']) tsAssets.set(`chunnel-${name}.js`, await code(name));
 }
 
 for (const name of selected) {
@@ -27,7 +27,8 @@ for (const name of selected) {
   const page = await context.newPage(), errors = [], writes = [], scripts = [], reads = [], layouts = [];
   page.setDefaultTimeout(12000);
   let featureMode = 'normal', overlayMode = 'normal', feedScriptMode = 'normal', feedMode = 'normal', badgeMode = 'normal';
-  let releaseFeature, releaseOverlay, releaseFeed, heldFeedURL, feedMarker = '', memberOverride;
+  let slowResource = false, deferSession = true, sessionMode = 'normal';
+  let releaseFeature, releaseOverlay, releaseFeed, releaseResource, releaseSession, heldFeedURL, feedMarker = '', memberOverride;
   const fulfillAsset = route => {
     const source = tsAssets.get(new URL(route.request().url()).pathname.split('/').pop());
     return source ? route.fulfill({ contentType: 'application/javascript', body: source }) : route.continue();
@@ -43,6 +44,19 @@ for (const name of selected) {
     if (!['GET', 'HEAD'].includes(request.method())) {
       writes.push({ method: request.method(), path: url.pathname });
       return route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"browser QA does not persist actions"}' });
+    }
+    if (url.pathname === '/fixture/home-loading.svg') {
+      releaseResource = () => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' });
+      return;
+    }
+    if (url.pathname === '/' && request.isNavigationRequest() && slowResource) {
+      const response = await route.fetch();
+      let body = (await response.text()).replace('</body>', '<img src="/fixture/home-loading.svg" alt="" width="1" height="1" hidden></body>');
+      if (!deferSession) body = body.replace('data-home-defer-session="true"', 'data-home-defer-session="false"');
+      return route.fulfill({ response, body });
+    }
+    if (url.pathname.endsWith('/chunnel-home-session.js') && sessionMode === 'hold') {
+      releaseSession = () => fulfillAsset(route); return;
     }
     if (url.pathname.endsWith('/chunnel-home-features.js')) {
       if (featureMode === 'fail') return route.abort('failed');
@@ -93,6 +107,25 @@ for (const name of selected) {
     assert.equal(scripts.some(path => /chunnel-home-(?:features|search|feed)\.js$/.test(path)), false);
     assert.equal(await page.locator('[data-background-video]').getAttribute('src'), null);
     check('Anonymous reading and hover/scroll keep interactive bundles unloaded; reduced motion leaves the background video unloaded.');
+
+    for (const deferred of [true, false]) {
+      slowResource = true; deferSession = deferred; releaseResource = undefined;
+      const readsBefore = reads.length, scriptsBefore = scripts.length;
+      await page.goto(fixture.url + '/', { waitUntil: 'domcontentloaded' });
+      await until(() => releaseResource);
+      try {
+        if (deferred) {
+          assert.equal(scripts.slice(scriptsBefore).some(path => path.endsWith('/chunnel-home-session.js')), false);
+          assert.equal(reads.length, readsBefore);
+        } else {
+          await until(() => reads.slice(readsBefore).some(path => path.endsWith('/session')));
+          assert.notEqual(await page.evaluate(() => document.readyState), 'complete');
+        }
+      } finally { await releaseResource(); slowResource = false; }
+      await page.waitForLoadState('networkidle');
+      assert.ok(reads.slice(readsBefore).some(path => path.endsWith('/session')));
+    }
+    check('Default account loading waits for initial resources; disabling the setting reads the session before window load.');
 
     featureMode = 'fail'; await login().click();
     await page.locator('.home-feature-status button').getByText('重试', { exact: true }).waitFor({ state: 'visible' });
@@ -204,6 +237,17 @@ for (const name of selected) {
     await page.evaluate(() => document.dispatchEvent(new Event('chunnel:checkin')));
     await page.waitForFunction(() => document.querySelector('[data-home-member-state]').textContent !== '会员状态暂不可用');
     check('Actual authenticated Go session/progression data paints the homepage; a mismatched owner is rejected and a later refresh recovers.');
+
+    sessionMode = 'hold'; releaseSession = undefined;
+    await page.goto(fixture.url + '/'); await until(() => releaseSession);
+    await page.locator('header [data-drawer-open="notification-drawer"]').filter({ visible: true }).first().click();
+    await page.waitForFunction(() => window.ChunnelHomeFeaturesReady === true);
+    await page.locator('#notification-drawer').waitFor({ state: 'visible' });
+    sessionMode = 'normal'; await releaseSession();
+    await page.waitForFunction(() => document.querySelector('[data-home-xp]')?.textContent.includes('经验'));
+    assert.equal(await page.locator('#notification-drawer').isVisible(), true);
+    await page.keyboard.press('Escape');
+    check('Interaction before the delayed account script keeps membership synchronization and the active drawer intact.');
 
     for (const style of ['classic', 'liquid-glass']) {
       assert.equal((await context.request.post(fixture.url + '/fixture/style/' + style)).status(), 204);

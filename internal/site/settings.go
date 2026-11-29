@@ -88,6 +88,7 @@ type WritingSettings struct {
 
 type DiscussionSettings struct {
 	RequireLogin             bool   `json:"require_login"`
+	AllowAccountWithoutEmail bool   `json:"allow_account_without_email,omitempty"`
 	PublicSubmissionsEnabled bool   `json:"public_submissions_enabled"`
 	RequireModeration        bool   `json:"require_moderation"`
 	AllowReplies             bool   `json:"allow_replies"`

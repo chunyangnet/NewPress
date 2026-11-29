@@ -22,7 +22,7 @@ func TestPublicSearchFieldsMeasurements(t *testing.T) {
 		posts int
 		mixed bool
 		tags  int
-	}{{"ready-1000", 1000, false, 0}, {"ready-10000", 10000, false, 0}, {"changed-1000", 1000, true, 0}, {"tags-1000x32", 1000, false, 32}} {
+	}{{"ready-1000", 1000, false, 0}, {"ready-10000", 10000, false, 0}, {"changed-1000", 1000, true, 0}, {"tags-1000x20", 1000, false, MaxTagsPerPost}} {
 		t.Run(shape.name, func(t *testing.T) {
 			state := contentHistoryLoadingFixture(t, shape.posts, 0, 0)
 			var tags []Term

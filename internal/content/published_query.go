@@ -159,6 +159,42 @@ func (repository *MemoryRepository) SearchPublished(ctx context.Context, query P
 		return left.ID > right.ID
 	}
 	total := 0
+	addCandidate := func(candidate publishedCandidate) {
+		total++
+		if query.Sort == "title" && prefix > 0 {
+			candidate.title = NormalizePublicSearchText(repository.posts[candidate.index].Title)
+		}
+		window.add(candidate)
+	}
+	var pending [publicSearchBodyBatchSize]publishedCandidate
+	var sources, projections [publicSearchBodyBatchSize]string
+	count := 0
+	scorePending := func() error {
+		for start := 0; start < count; {
+			filled, err := repository.searchBodies.fillBodies(ctx, sources[start:count], projections[start:count])
+			if err != nil {
+				return err
+			}
+			end := start + filled
+			if end < count {
+				// Parse at most one miss at a time. Cached prefixes refer to
+				// existing projections; uncached large bodies are never queued.
+				projections[end] = repository.searchBodies.body(sources[end])
+				end++
+			}
+			for i := start; i < end; i++ {
+				candidate := pending[i]
+				candidate.score = publicSearchScore(repository.posts[candidate.index], needle, projections[i])
+				projections[i] = ""
+				if candidate.score != 0 {
+					addCandidate(candidate)
+				}
+			}
+			start = end
+		}
+		count = 0
+		return nil
+	}
 	for index, post := range repository.posts {
 		if err := ctx.Err(); err != nil {
 			return PublishedPage{}, err
@@ -189,18 +225,21 @@ func (repository *MemoryRepository) SearchPublished(ctx context.Context, query P
 		}
 		candidate := publishedCandidate{index: index}
 		if needle != "" {
-			candidate.score = publicSearchScore(post, needle, repository.searchBodies.body(post.ContentHTML))
-			if candidate.score == 0 {
-				continue
+			pending[count], sources[count] = candidate, post.ContentHTML
+			count++
+			if count == len(pending) {
+				if err := scorePending(); err != nil {
+					return PublishedPage{}, err
+				}
 			}
+			continue
 		}
-		total++
-		if query.Sort == "title" && prefix > 0 {
-			candidate.title = NormalizePublicSearchText(post.Title)
-		}
-		window.add(candidate)
+		addCandidate(candidate)
 	}
 	if err := ctx.Err(); err != nil {
+		return PublishedPage{}, err
+	}
+	if err := scorePending(); err != nil {
 		return PublishedPage{}, err
 	}
 	window.order()

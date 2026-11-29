@@ -442,6 +442,27 @@ Navigation-only category lookups run only for assigned, visible local links that
 need category aliases. These budgets require storage to honor context; they do
 not interrupt synchronous filesystem operations or retract sent bytes.
 
+Navigation validators include complete content rather than relying on ID/version
+counters, which can repeat after a backup is restored and edited. Public JSON
+validators hash the emitted tree; registry revisions cover menu/item metadata,
+badges, locations and timestamps and protect stylesheet URLs, exports and bulk
+replacement. Single-menu API ETags also include content, so stale PATCH/PUT/DELETE
+conditions from a different restored branch fail. Validators remain opaque: after
+the algorithm upgrade, clients must re-read ETags and refresh import previews.
+This does not change the version-only contract of HTML single-menu edit forms or
+store mutations; those are not restore-generation tokens.
+
+The file navigation store uses cancellable shared/exclusive admission for all
+reads and mutations. A request can leave the store lock queue without waiting
+for an active writer or reader, while live readers remain concurrent. Reads
+discard copied data when cancellation is observed. Mutations check cancellation
+before persistence and again after encoding; cancellation at those boundaries
+leaves menu data, identity counters, creation receipts and audit records intact.
+Once synchronous file/audit commit begins, it completes under exclusive access
+and publishes matching memory state; a completed write is not reported as a
+cancelled operation. Filesystem calls and internal audit-ledger locks themselves
+are not interruptible by this store's context.
+
 Each balance caller waits with its own cancellable context. A cancelled initiator
 returns promptly while other callers can continue the shared probe; the last
 departing waiter cancels the worker and removes its pending cache entry. Workers

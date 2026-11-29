@@ -143,14 +143,16 @@ test('personal quotas require the exact current account and do not fabricate una
   }
   assert.throws(() => D.shopSession({ ...response, raffle_quotas: { raffle: { product_left: -2 } } }, '2'));
 });
-test('review parsing distinguishes public reviews from order-bound private receipts', () => {
+test('buyer review receipts match the order without requiring moderation fields', () => {
   const page = { reviews: [F.review()], summary: F.summary({ count: 1, average: 5, positive: 1, distribution: [0, 0, 0, 0, 1] }), total: 1, page: 1, page_size: 10 };
   assert.equal(D.shopReviews(page, 1).reviews[0].content, '交付及时');
   assert.throws(() => D.shopReviews(page, 2));
   const order = D.shopOrder(F.order({ status: 'completed' }), '2');
-  assert.equal(D.shopOrderReview({ review: F.ownReview(), eligible: false, note: '' }, order).review.order_id, F.orderID);
-  assert.throws(() => D.ownShopReview(F.ownReview({ user_id: '3' }), order));
-  assert.throws(() => D.ownShopReview(F.ownReview({ product: 'other' }), order));
+  assert.equal(D.shopOrderReview({ review: F.reviewReceipt(), eligible: false, note: '' }, order).review.order_id, F.orderID);
+  for (const patch of [{ user_id: '3' }, { product: 'other' }, { order_id: 'so_' + 'f'.repeat(28) }, { user_id: 2 }, { order_id: undefined }, { rating: 6 }]) {
+    assert.throws(() => D.shopOrderReview({ review: F.reviewReceipt(patch), eligible: false, note: '' }, order));
+  }
+  assert.throws(() => D.shopOrderReview({ review: F.review(), eligible: false, note: '' }, order));
   assert.equal(D.shopOrderReview({ review: null, eligible: true, note: '' }, order).review, null);
 });
 test('storefront helpers retain exact cents, supported purchase modes and strict calendar dates', () => {

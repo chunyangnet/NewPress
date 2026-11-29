@@ -29,8 +29,9 @@ type FileRepository struct {
 	state  *MemoryRepository
 	path   string
 	digest [sha256.Size]byte
-	// Public searches may retain a committed state while the next file write
-	// prepares its detached candidate. Publish only after durable replacement.
+	// Public searches and snippet impact queries may retain a committed state
+	// while the next write prepares its detached candidate. Publish only after
+	// durable replacement.
 	searchState atomic.Pointer[MemoryRepository]
 }
 

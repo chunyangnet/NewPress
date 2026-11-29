@@ -271,6 +271,7 @@
     ],
     "composites": [],
     "tests": [
+      "tests/frontend/list-navigation-focus.test.cjs",
       "tests/frontend/scroll-stability.test.cjs"
     ]
   },
@@ -1167,17 +1168,38 @@
     "source": "frontend/themes/chunnel/home.ts",
     "outputs": [],
     "pages": [
-      "Chunnel homepage initial controls and readonly session"
+      "Chunnel homepage initial controls and deferred session loader"
     ],
     "composites": [
       "chunnel-home.js",
       "chunnel-home-glass.js"
     ],
     "tests": [
+      "tests/frontend/home-session-loader.test.cjs",
       "tests/frontend/home-session.test.cjs",
       "tests/frontend/home-resource-loader.test.cjs",
       "tests/frontend/search-lifecycle.test.cjs",
       "internal/httpserver/frontend_render_test.go",
+      "scripts/verify_home_browser.mjs"
+    ]
+  },
+  {
+    "name": "home-session",
+    "source": "frontend/themes/chunnel/home-session-entry.ts",
+    "outputs": [
+      {
+        "scope": "chunnel",
+        "path": "themes/chunnel/assets/js/chunnel-home-session.js"
+      }
+    ],
+    "pages": [
+      "Chunnel homepage account status after initial resources"
+    ],
+    "composites": [],
+    "tests": [
+      "tests/frontend/home-session.test.cjs",
+      "tests/frontend/home-session-loader.test.cjs",
+      "tests/frontend/home-preferences.test.cjs",
       "scripts/verify_home_browser.mjs"
     ]
   },
@@ -1281,6 +1303,7 @@
     ],
     "composites": [],
     "tests": [
+      "tests/frontend/referrals.test.cjs",
       "tests/frontend/account-loading.test.cjs",
       "tests/frontend/scroll-stability.test.cjs",
       "tests/frontend/account-data.test.cjs",

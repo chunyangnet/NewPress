@@ -36,9 +36,17 @@ func TestClientIPResolverTrustBoundaryAndForwardedChain(t *testing.T) {
 		{name: "all forwarded hops trusted", remote: "172.30.0.4:4000", forwarded: []string{"10.2.0.8, 172.30.0.3"}, want: "172.30.0.4"},
 		{name: "IPv6 chain", remote: "[fd00::4]:4000", forwarded: []string{"[2001:db8::7], fd00::3"}, want: "2001:db8::7"},
 		{name: "mapped IPv4 normalized", remote: "172.30.0.2:4000", forwarded: []string{"::ffff:198.51.100.9"}, want: "198.51.100.9"},
-		{name: "malformed chain falls back", remote: "172.30.0.2:4000", forwarded: []string{"not-an-ip, 198.51.100.8"}, want: "172.30.0.2"},
+		{name: "ignore malformed prefix beyond client", remote: "172.30.0.2:4000", forwarded: []string{"not-an-ip, 198.51.100.8"}, want: "198.51.100.8"},
+		{name: "ignore empty prefix beyond client", remote: "172.30.0.2:4000", forwarded: []string{", 198.51.100.8"}, want: "198.51.100.8"},
+		{name: "ignore earlier header beyond client", remote: "172.30.0.2:4000", forwarded: []string{"unknown", "198.51.100.8, 172.30.0.3"}, want: "198.51.100.8"},
+		{name: "malformed trusted suffix falls back", remote: "172.30.0.2:4000", forwarded: []string{"198.51.100.8, not-an-ip, 172.30.0.3"}, want: "172.30.0.2"},
 		{name: "empty chain member falls back", remote: "172.30.0.2:4000", forwarded: []string{"198.51.100.8,,172.30.0.3"}, want: "172.30.0.2"},
-		{name: "address with port rejected", remote: "172.30.0.2:4000", forwarded: []string{"198.51.100.8:1234"}, want: "172.30.0.2"},
+		{name: "IPv4 client with port", remote: "172.30.0.2:4000", forwarded: []string{"198.51.100.8:1234"}, want: "198.51.100.8"},
+		{name: "IPv6 client with port", remote: "172.30.0.2:4000", forwarded: []string{"[2001:db8::7]:1234"}, want: "2001:db8::7"},
+		{name: "mapped client with port", remote: "172.30.0.2:4000", forwarded: []string{"[::ffff:198.51.100.9]:1234"}, want: "198.51.100.9"},
+		{name: "trusted proxies with ports", remote: "172.30.0.2:4000", forwarded: []string{"192.0.2.250, 198.51.100.8:1234, 172.30.0.3:8443, [fd00::3]:443"}, want: "198.51.100.8"},
+		{name: "all trusted hops with ports", remote: "172.30.0.2:4000", forwarded: []string{"10.2.0.8:1234, [fd00::3]:443"}, want: "172.30.0.2"},
+		{name: "bare IPv6 suffix is not a port", remote: "172.30.0.2:4000", forwarded: []string{"2001:db8::7:1234"}, want: "2001:db8::7:1234"},
 		{name: "zone rejected", remote: "172.30.0.2:4000", forwarded: []string{"fe80::1%eth0"}, want: "172.30.0.2"},
 		{name: "bracketed peer without port", remote: "[2001:db8::20]", want: "2001:db8::20"},
 		{name: "default resolver trusts nobody", remote: "172.30.0.2:4000", forwarded: []string{"198.51.100.8"}, useDefault: true, want: "172.30.0.2"},
@@ -59,6 +67,26 @@ func TestClientIPResolverTrustBoundaryAndForwardedChain(t *testing.T) {
 			}
 			if got := current.string(request); got != test.want {
 				t.Fatalf("client address = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestClientIPResolverRejectsMalformedForwardedEndpoint(t *testing.T) {
+	resolver := newClientIPResolver([]netip.Prefix{netip.MustParsePrefix("172.30.0.0/24")})
+	for _, value := range []string{
+		"198.51.100.8:", "198.51.100.8:http", "198.51.100.8:-1", "198.51.100.8:65536",
+		"[2001:db8::7]:", "[2001:db8::7]:65536", "[fe80::1%eth0]:443",
+		"example.test:443", "\"198.51.100.8:443\"", "for=198.51.100.8:443",
+	} {
+		t.Run(value, func(t *testing.T) {
+			request := httptest.NewRequest("GET", "/", nil)
+			request.RemoteAddr = "172.30.0.2:4000"
+			request.Header.Set("X-Forwarded-For", "8.8.8.8, "+value)
+			request.Header.Set("X-Real-IP", "1.1.1.1")
+			got := resolver.resolve(request)
+			if got.Reliable || got.Address.String() != "172.30.0.2" || got.Issue != "invalid_forwarded_chain" {
+				t.Fatalf("malformed endpoint accepted or skipped: %+v", got)
 			}
 		})
 	}

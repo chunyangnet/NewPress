@@ -82,10 +82,6 @@ func (store *FileStore) Edit(ctx context.Context, id int64, mutation Mutation, i
 	if !actorOK {
 		return Comment{}, &ValidationError{Fields: map[string]string{"actor": "编辑者名称需为 1–160 个字符且不能包含控制字符"}}
 	}
-	normalized, fields := NormalizeEditInput(input)
-	if len(fields) > 0 {
-		return Comment{}, &ValidationError{Fields: fields}
-	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -97,6 +93,10 @@ func (store *FileStore) Edit(ctx context.Context, id int64, mutation Mutation, i
 	}
 	if item.Version != mutation.ExpectedVersion {
 		return Comment{}, ErrVersionConflict
+	}
+	normalized, fields := NormalizeEditInput(input, item.UserID)
+	if len(fields) > 0 {
+		return Comment{}, &ValidationError{Fields: fields}
 	}
 	if item.AuthorName == normalized.AuthorName && item.AuthorEmail == normalized.AuthorEmail && item.ContentSource == normalized.ContentSource {
 		return item, nil
@@ -170,7 +170,7 @@ func (store *FileStore) RestoreRevision(ctx context.Context, id, sourceVersion i
 	}
 	normalized, fields := NormalizeEditInput(EditInput{
 		AuthorName: source.AuthorName, AuthorEmail: source.AuthorEmail, ContentSource: source.ContentSource,
-	})
+	}, item.UserID)
 	if len(fields) > 0 {
 		return Comment{}, &ValidationError{Fields: fields}
 	}

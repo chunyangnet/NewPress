@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +20,123 @@ type navigationCancelFixture struct {
 	ledger  *audit.Ledger
 	menu    Menu
 	receipt Creation
+}
+
+// Cancel at each cooperative checkpoint in turn. The assertion concerns the
+// resulting durable state and retry, not the number or placement of checks.
+type navigationCheckpointContext struct {
+	context.Context
+	cancel    context.CancelFunc
+	remaining atomic.Int64
+}
+
+func (c *navigationCheckpointContext) Err() error {
+	if c.remaining.Add(-1) == 0 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestFileNavigationCancellationCheckpoints(t *testing.T) {
+	for _, operation := range []string{"list", "get", "location", "snapshot", "receipt", "create", "create-once", "update", "items", "delete", "registry"} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			f := newNavigationCancelFixture(t)
+			before, err := f.store.Snapshot(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(f.store.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			auditBefore := f.ledger.Records()
+			for checkpoint := int64(1); checkpoint <= 24; checkpoint++ {
+				parent, cancel := context.WithCancel(t.Context())
+				ctx := &navigationCheckpointContext{Context: parent, cancel: cancel}
+				ctx.remaining.Store(checkpoint)
+				err := f.call(ctx, operation)
+				cancel()
+				if err == nil {
+					reopened, err := NewFileStore(f.store.path, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					actual, err := f.store.Snapshot(t.Context())
+					if err != nil {
+						t.Fatal(err)
+					}
+					durable, err := reopened.Snapshot(t.Context())
+					if err != nil || !reflect.DeepEqual(actual, durable) {
+						t.Fatal("successful result differs from durable state", err)
+					}
+					return
+				}
+				if !errors.Is(err, context.Canceled) {
+					t.Fatal("unexpected checkpoint error", checkpoint, err)
+				}
+				after, err := f.store.Snapshot(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				afterRaw, err := os.ReadFile(f.store.path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(before, after) || !bytes.Equal(raw, afterRaw) || !reflect.DeepEqual(auditBefore, f.ledger.Records()) || f.store.persistFault != nil || f.store.auditFault != nil {
+					t.Fatal("checkpoint cancellation partially committed or poisoned the store", checkpoint)
+				}
+			}
+			t.Fatal("live operation never succeeded after cancellation checkpoints")
+		})
+	}
+}
+
+func TestFileNavigationCancelledWaitersDoNotBlockLiveReader(t *testing.T) {
+	f := newNavigationCancelFixture(t)
+	f.store.mu.Lock()
+	var once sync.Once
+	unlock := func() { once.Do(f.store.mu.Unlock) }
+	defer unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 48)
+	var started sync.WaitGroup
+	started.Add(48)
+	for i := range 48 {
+		go func() {
+			started.Done()
+			if i%2 == 0 {
+				done <- f.call(ctx, "update")
+			} else {
+				done <- f.call(ctx, "snapshot")
+			}
+		}()
+	}
+	started.Wait()
+	cancel()
+	for range 48 {
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Error("waiter ignored cancellation", err)
+			}
+		case <-time.After(500 * time.Millisecond):
+			t.Error("cancelled waiters retained until unlock")
+			unlock()
+			err := <-done
+			if !errors.Is(err, context.Canceled) {
+				t.Error(err)
+			}
+		}
+	}
+	unlock()
+	if err := f.call(t.Context(), "snapshot"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.call(t.Context(), "update"); err != nil {
+		t.Fatal("cancelled queue retained capacity", err)
+	}
 }
 
 func newNavigationCancelFixture(t *testing.T) navigationCancelFixture {

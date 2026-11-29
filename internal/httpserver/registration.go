@@ -348,26 +348,19 @@ func (s *Server) registerOrBind(w http.ResponseWriter, r *http.Request, binding 
 	requestKey := secretDigest(browser + ":" + input.RequestID)
 	// Reconcile a committed registration before consuming another verification
 	// proof. The browser secret and complete request digest must both match.
-	if prior, err := s.auth.FindRegistration(r.Context(), "request", requestKey); err == nil {
-		if prior.RegistrationDigest != digest || prior.RegistrationVersion != prior.Version || time.Since(prior.UpdatedAt) > 15*time.Minute {
-			s.accessError(w, r, auth.ErrRegistrationConflict)
-			return
-		}
-		if len(prior.OAuthBindings) > 0 && len(missingOAuthBindings(p, prior)) > 0 {
-			s.writeAPIError(w, r, 409, "auth.registration_updated", "绑定要求已更新，请重新快捷登录", nil)
-			return
-		}
-		s.finishRegistration(w, r, prior)
+	if s.reconcileRegistration(w, r, requestKey, digest, p) {
 		return
-	} else if !errors.Is(err, auth.ErrUserNotFound) {
-		s.accessError(w, r, err)
+	}
+	s.registration.mu.Lock()
+	defer s.registration.mu.Unlock()
+	// Another attempt can commit while this one waits for the lock. Recheck
+	// before looking at the one-time codes or OAuth state that it consumed.
+	if s.reconcileRegistration(w, r, requestKey, digest, p) {
 		return
 	}
 	if !s.requireVerification(w, r, "register", input.VerificationToken) {
 		return
 	}
-	s.registration.mu.Lock()
-	defer s.registration.mu.Unlock()
 	s.registration.prepare()
 	var pending oauthPending
 	var existing auth.User
@@ -580,6 +573,27 @@ func (s *Server) registerOrBind(w http.ResponseWriter, r *http.Request, binding 
 	delete(s.registration.codes, secretDigest(input.PhoneChallenge))
 	delete(s.registration.pending, browser)
 	s.finishRegistration(w, r, u)
+}
+
+func (s *Server) reconcileRegistration(w http.ResponseWriter, r *http.Request, requestKey, digest string, p site.RegistrationPolicy) bool {
+	prior, err := s.auth.FindRegistration(r.Context(), "request", requestKey)
+	if errors.Is(err, auth.ErrUserNotFound) {
+		return false
+	}
+	if err != nil {
+		s.accessError(w, r, err)
+		return true
+	}
+	if prior.RegistrationDigest != digest || prior.RegistrationVersion != prior.Version || time.Since(prior.UpdatedAt) > 15*time.Minute {
+		s.accessError(w, r, auth.ErrRegistrationConflict)
+		return true
+	}
+	if len(prior.OAuthBindings) > 0 && len(missingOAuthBindings(p, prior)) > 0 {
+		s.writeAPIError(w, r, 409, "auth.registration_updated", "绑定要求已更新，请重新快捷登录", nil)
+		return true
+	}
+	s.finishRegistration(w, r, prior)
+	return true
 }
 
 func (s *Server) finishRegistration(w http.ResponseWriter, r *http.Request, u auth.User) {

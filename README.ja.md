@@ -14,7 +14,7 @@
 <p align="center">Go 製のセルフホスト型コンテンツ管理システム</p>
 
 <p align="center">
-  <a href="internal/version/version.go"><img src="https://img.shields.io/badge/version-1.0.0--beta.2-c98232?style=flat-square" alt="ソースコードのバージョン 1.0.0-beta.2"></a>
+  <a href="internal/version/version.go"><img src="https://img.shields.io/badge/version-1.0.0--beta.3-c98232?style=flat-square" alt="ソースコードのバージョン 1.0.0-beta.3"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.26.11-00ADD8?style=flat-square&amp;logo=go&amp;logoColor=white" alt="Go ツールチェーン 1.26.11"></a>
   <a href="#デプロイ"><img src="https://img.shields.io/badge/deploy-Docker%20%7C%20systemd-4176b8?style=flat-square&amp;logo=docker&amp;logoColor=white" alt="Docker Compose と systemd によるデプロイ"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-32825b?style=flat-square" alt="Apache-2.0 ライセンス"></a>
@@ -35,7 +35,7 @@
 NewPress は、投稿、固定ページ、メディアライブラリ、管理画面を備え、ブログ、リソース共有サイト、コミュニティ、企業サイトに利用できます。標準 Docker イメージとネイティブインストールウィザードによる新規インストールでは、標準テーマの Chunnel のみをプリインストールし、他のテーマは必要に応じてインストールします。ソースツリーには開発用のサンプルテーマも含まれています。コンテンツはローカルファイルまたは PostgreSQL に保存します。
 
 > [!NOTE]
-> 現在のソースコードのバージョンは `1.0.0-beta.2` です。安定版はまだリリースされていません。ファイルストレージへの書き込みは単一プロセスのみ対応しています。ログインセッションは永続化され、有効期限内であれば再起動後も利用できます。詳細は[セッションとデプロイの制約](SESSION_PERSISTENCE.md)を参照してください。
+> 現在のソースコードのバージョンは `1.0.0-beta.3` です。安定版はまだリリースされていません。ファイルストレージへの書き込みは単一プロセスのみ対応しています。ログインセッションは永続化され、有効期限内であれば再起動後も利用できます。詳細は[セッションとデプロイの制約](SESSION_PERSISTENCE.md)を参照してください。
 
 | 機能 | 内容 |
 | --- | --- |
@@ -79,21 +79,21 @@ NewPress は、投稿、固定ページ、メディアライブラリ、管理�
 
 ### ビルド済みパッケージのワンコマンドインストール
 
-インストーラーは既定で `v1.0.0-beta.2` を使い、CPU に合った配布物をダウンロードして SHA-256 を確認します。ネイティブでは同梱バイナリ、Docker では事前ビルド済みイメージを使用します。導入先に Git、Go、Node.js、Buildx は不要です。[バイナリ配布](BINARY_RELEASES.md) を参照してください。
+インストーラーは既定で `v1.0.0-beta.3` を使い、CPU に合った配布物をダウンロードして SHA-256 を確認します。ネイティブでは同梱バイナリ、Docker では事前ビルド済みイメージを使用します。導入先に Git、Go、Node.js、Buildx は不要です。[バイナリ配布](BINARY_RELEASES.md) を参照してください。
 
 Linux、Bash、curl、tar、sha256sum が必要です。Debian / Ubuntu: `sudo apt-get update && sudo apt-get install -y curl ca-certificates tar coreutils`。通常ユーザーで実行し、サービスのインストール時に必要に応じて sudo を使います。
 
 **GitHub：**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://raw.githubusercontent.com/chunyangnet/NewPress/v1.0.0-beta.2/install.sh && \
+curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://raw.githubusercontent.com/chunyangnet/NewPress/v1.0.0-beta.3/install.sh && \
 bash newpress-install.sh --source auto --dir ./newpress
 ```
 
 **Gitee 入口（インストーラーは Gitee、配布物は GitHub プロキシを速度測定して取得）：**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://gitee.com/chunyangnet_0/newpress/raw/v1.0.0-beta.2/install.sh && \
+curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://gitee.com/chunyangnet_0/newpress/raw/v1.0.0-beta.3/install.sh && \
 bash newpress-install.sh --source auto --dir ./newpress
 ```
 

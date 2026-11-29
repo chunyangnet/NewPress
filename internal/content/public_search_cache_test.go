@@ -22,12 +22,14 @@ func TestPublicSearchBodyCacheBoundsAndEviction(t *testing.T) {
 		}
 	}
 	cache.body("<p>ABCD</p>") // Touch the older entry before admitting another.
+	cache.body("<p>中文</p>")   // First pressure miss records a bounded candidate.
 	cache.body("<p>中文</p>")
 	if cache.bytes != 6 || len(cache.entries) != 1 || cache.entries[sha256.Sum256([]byte("<p>中文</p>"))] == nil {
 		t.Fatal("byte budget must evict enough complete entries")
 	}
 	cache.body("<!-- empty -->")
 	cache.body("<p>中文</p>")
+	cache.body("<img alt='unsearchable'>") // Repeated miss admits the empty text.
 	cache.body("<img alt='unsearchable'>")
 	if len(cache.entries) != 2 || cache.bytes != 6 || cache.entries[sha256.Sum256([]byte("<!-- empty -->"))] != nil {
 		t.Fatal("empty projections must count toward the entry limit and respect recency")
@@ -73,6 +75,7 @@ func TestPublicSearchBodyCacheConcurrentChurn(t *testing.T) {
 	if total != cache.bytes || total > cache.maxBytes || len(cache.entries) > cache.maxEntries || cache.recent.Len() != len(cache.entries) {
 		t.Fatal("concurrent eviction lost the cache bound")
 	}
+	checkPublicSearchAdmissionBounds(t, cache)
 }
 
 func TestPublicSearchCachedBodyKeepsCurrentMetadataAndVisibility(t *testing.T) {

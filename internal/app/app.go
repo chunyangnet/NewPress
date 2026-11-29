@@ -626,7 +626,7 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}()
 	updateChecksDone := make(chan struct{})
-	go func() { defer close(updateChecksDone); a.updates.RunChecks(workerCtx) }()
+	go func() { defer close(updateChecksDone); a.updates.RunChecks(workerCtx, a.server.CheckExtensionUpdates) }()
 	done := make(chan struct{})
 	go func() { defer close(done); a.notifications.Run(workerCtx) }()
 	aiDone := make(chan struct{})

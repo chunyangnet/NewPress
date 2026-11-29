@@ -251,13 +251,16 @@ func (s *Server) publicCommentCreate(writer http.ResponseWriter, request *http.R
 		s.renderPublicPost(writer, request, http.StatusUnauthorized, post, 1, input, nil, adminNotice{"请先登录账号再发表评论，输入内容已保留。", "warning"})
 		return
 	}
-	normalized, validationFields := normalizePublicCommentInput(post, settings, input, s.commentGuard.sourceDigest(s.clientIPs.string(request)), request.UserAgent())
-	normalized.UserID = userID
+	normalized, validationFields := normalizePublicCommentInput(post, settings, input, userID, s.commentGuard.sourceDigest(s.clientIPs.string(request)), request.UserAgent())
 	for key, message := range validationFields {
 		fields[key] = message
 	}
 	if len(fields) > 0 {
-		s.renderPublicPost(writer, request, http.StatusUnprocessableEntity, post, 1, input, fields, adminNotice{"请检查标记字段后再提交", "error"})
+		notice := "请检查标记字段后再提交"
+		if userID > 0 && fields["email"] != "" {
+			notice = fields["email"]
+		}
+		s.renderPublicPost(writer, request, http.StatusUnprocessableEntity, post, 1, input, fields, adminNotice{notice, "error"})
 		return
 	}
 	allowed, retry := s.commentGuard.allow(normalized.AuthorIPHash, post.ID, settings.Discussion.RateLimitPerTenMinutes, time.Now())
@@ -439,8 +442,7 @@ func (s *Server) publicCommentSubmissionAPI(writer http.ResponseWriter, request 
 		s.writeAPIError(writer, request, http.StatusUnauthorized, "comments.login_required", "请先登录账号再发表评论，草稿已保留。", nil)
 		return
 	}
-	normalized, fields := normalizePublicCommentInput(post, settings, form, s.commentGuard.sourceDigest(s.clientIPs.string(request)), request.UserAgent())
-	normalized.UserID = userID
+	normalized, fields := normalizePublicCommentInput(post, settings, form, userID, s.commentGuard.sourceDigest(s.clientIPs.string(request)), request.UserAgent())
 	if len(fields) > 0 {
 		s.writeAPIError(writer, request, http.StatusUnprocessableEntity, "comments.validation_failed", "评论没有通过服务端校验", map[string]any{"fields": fields})
 		return
@@ -626,17 +628,20 @@ func (s *Server) decodeStrictCommentJSON(writer http.ResponseWriter, request *ht
 	return true
 }
 
-func normalizePublicCommentInput(post content.Post, settings site.Settings, form publicCommentForm, sourceDigest, userAgent string) (comment.CreateInput, map[string]string) {
+func normalizePublicCommentInput(post content.Post, settings site.Settings, form publicCommentForm, userID int64, sourceDigest, userAgent string) (comment.CreateInput, map[string]string) {
 	status := comment.StatusApproved
 	if settings.Discussion.RequireModeration {
 		status = comment.StatusPending
 	}
 	input := comment.CreateInput{
-		PostID: post.ID, ParentID: form.ParentID, AuthorName: form.AuthorName, AuthorEmail: form.AuthorEmail,
+		PostID: post.ID, ParentID: form.ParentID, UserID: userID, AuthorName: form.AuthorName, AuthorEmail: form.AuthorEmail,
 		Status: status, ContentSource: form.Content, AuthorIPHash: sourceDigest, UserAgent: boundedCommentUserAgent(userAgent),
 	}
 	normalized, rawFields := comment.NormalizeCreateInput(input)
 	fields := publicCommentValidationFields(rawFields)
+	if userID > 0 && normalized.AuthorEmail == "" && !settings.Discussion.AllowAccountWithoutEmail {
+		fields["email"] = "请先在个人中心填写邮箱后再发表评论"
+	}
 	if utf8.RuneCountInString(normalized.ContentSource) > settings.Discussion.MaxLength {
 		fields["content"] = "评论不能超过 " + strconv.Itoa(settings.Discussion.MaxLength) + " 个字符"
 	}

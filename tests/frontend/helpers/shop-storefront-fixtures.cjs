@@ -32,4 +32,5 @@ function catalog(patch = {}) {
 function payment(patch = {}) { return P.order({ kind: 'shop', title: '数字商品', amount: '50.00', target_currency: '', credit: '0', created_at: now, expires_at: later, ...patch }); }
 function review(patch = {}) { return { id: 'sr_' + 'c'.repeat(28), author: '买家', variant: '', rating: 5, content: '交付及时', anonymous: false, created_at: now, reply: '', replied_at: zero, ...patch }; }
 function ownReview(patch = {}) { return { ...review(), order_id: orderID, user_id: '2', product: 'digital', title: '数字商品', hidden: false, hidden_reason: '', updated_at: now, moderator_id: '0', version: '1', ...patch }; }
-module.exports = { zero, now, later, orderID, groupID, address, product, part, quote, draft, order, summary, catalog, payment, review, ownReview };
+function reviewReceipt(patch = {}) { return { ...review(), order_id: orderID, user_id: '2', product: 'digital', ...patch }; }
+module.exports = { zero, now, later, orderID, groupID, address, product, part, quote, draft, order, summary, catalog, payment, review, ownReview, reviewReceipt };

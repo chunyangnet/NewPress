@@ -60,6 +60,7 @@ func settingGroups(settings Settings) []SettingGroup {
 			Fields: []SettingField{
 				boolField("public_comment_submissions", "discussion", "允许公开提交评论", "关闭后保留已审核讨论，但文章页不再接受新评论。", settings.Discussion.PublicSubmissionsEnabled, true),
 				boolField("comments_require_login", "discussion", "仅登录账号可评论", "开启后，访客需先注册或登录；页面显示登录遮罩，所有评论提交接口同时校验账号。", settings.Discussion.RequireLogin, true),
+				boolField("comments_allow_account_without_email", "discussion", "允许无邮箱账号评论", "开启后，已登录但未填写邮箱的账号也可发表评论。关闭时需先在个人中心填写邮箱；访客评论仍需填写有效邮箱。", settings.Discussion.AllowAccountWithoutEmail, false),
 				boolField("comments_require_moderation", "discussion", "新评论必须审核", "默认进入待审队列，避免未审内容直接出现在公开页面。", settings.Discussion.RequireModeration, true),
 				boolField("comments_allow_replies", "discussion", "允许嵌套回复", "回复必须指向同一内容下已公开评论，最多五层。", settings.Discussion.AllowReplies, false),
 				intField("comment_max_length", "discussion", "评论字符上限", "HTTP 层和领域层共同限制；绝不接受任意 HTML。", settings.Discussion.MaxLength, 100, 5000, 100, "字符"),

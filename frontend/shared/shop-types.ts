@@ -47,7 +47,8 @@ export interface ShopRaffleRound { entries: number; winners: number; drawn: bool
 export interface ShopReviewSummary { count: number; average: number; positive: number; distribution: number[] }
 export interface ShopProductStats extends ShopReviewSummary { sold: number }
 export interface ShopPublicReview { id: string; author: string; variant: string; rating: number; content: string; anonymous: boolean; created_at: string; reply: string; replied_at: string }
-export interface ShopOwnReview extends ShopPublicReview { order_id: string; user_id: string; product: string; title: string; hidden: boolean; hidden_reason: string; updated_at: string; version: string; moderator_id: string }
+export interface ShopReviewReceipt extends ShopPublicReview { order_id: string; user_id: string; product: string }
+export interface ShopOwnReview extends ShopReviewReceipt { title: string; hidden: boolean; hidden_reason: string; updated_at: string; version: string; moderator_id: string }
 export interface ShopReviews { reviews: ShopPublicReview[]; summary: ShopReviewSummary; total: number; page: number; page_size: number }
 export interface ShopCatalogResponse {
   catalog: ShopCatalog; groups: ShopGroup[]; channels: PublicChannel[]; payment_enabled: boolean; currencies: ShopCurrency[]; coupons: CouponOption[];

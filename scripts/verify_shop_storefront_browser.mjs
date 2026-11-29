@@ -57,7 +57,7 @@ for (const name of names) {
       const match = path.match(/^\/api\/v1\/shop\/orders\/(so_[a-f0-9]+)(\/review)?$/);
       if (match && orders.has(match[1])) {
         if (mode === 'order-read-fail') return json(route, { error: { message: '订单读取暂时失败' } }, 503);
-        if (match[2]) return json(route, { review: reviews.get(match[1]) || null, eligible: orders.get(match[1]).status === 'completed', note: '' });
+        if (match[2]) return json(route, { review: reviews.get(match[1]) || null, eligible: !reviews.has(match[1]) && orders.get(match[1]).status === 'completed', note: '' });
         return json(route, { order: orders.get(match[1]), payments: payments.get(match[1]) || [] });
       }
       return route.continue();
@@ -103,7 +103,7 @@ for (const name of names) {
       }
       if (operation === 'sync') return json(route, { order, sync_pending: false });
       if (operation === 'review') {
-        const review = F.ownReview({ ...body, order_id: order.id, user_id: owner, product: order.product, title: order.title }); reviews.set(order.id, review);
+        const { review } = await responseFor('review', { ...body, order_id: order.id, product: order.product, variant: order.variant }); reviews.set(order.id, review);
         if (mode === 'review-refresh-fail') catalogFail = true;
         return json(route, { review });
       }
@@ -138,6 +138,17 @@ for (const name of names) {
     await open('/shop/'); await page.locator('.shop-product').first().waitFor({ state: 'visible' });
     if (await page.locator('[data-cookie-consent] [data-cookie-reject]').isVisible()) await page.locator('[data-cookie-consent] [data-cookie-reject]').click();
     assert.equal(await page.locator('.shop-product').count(), actualCatalog.catalog.products.length); check('Real catalog loads all product kinds, purchase modes and wallet settlement.');
+    const couponNavigations=[];
+    const trackCouponNavigation=request=>{if(request.isNavigationRequest()&&request.frame()===page.mainFrame())couponNavigations.push(request.url());};
+    page.on('request',trackCouponNavigation);
+    await open('/shop/?coupons=1');
+    await page.locator('[data-shop-market-coupons][open]').waitFor();
+    await page.locator('[data-shop-claim="PHOTO-5"]').waitFor();
+    await settled();page.off('request',trackCouponNavigation);
+    assert.equal(couponNavigations.length,1,'direct coupon entry must not reload the catalog');
+    await page.locator('[data-shop-coupons-close]').click();
+    assert.equal(await page.locator('[data-shop-catalog]').isVisible(),true);
+    check('Direct coupon entry opens the dialog once and keeps the product catalog usable.');
     for (const product of ['digital','physical','cdk','donation','raffle','draw','bundle','presale','deposit','installment','group']) {
       await quoteProduct(product); assert.equal(quote.product, product);
       const expected = '¥' + (BigInt(quote.total) / 100n) + '.' + String(BigInt(quote.total) % 100n).padStart(2, '0');
@@ -187,9 +198,10 @@ for (const name of names) {
     orders.set(completed.id, completed); await reset(); await open('/shop/orders/?order=' + completed.id); await page.locator('[data-shop-received]').click(); await text('[data-shop-order-message]', '收货已确认');
     await page.locator('[data-shop-order-review] input[name=rating][value="5"]').check(); await page.locator('[data-shop-order-review] textarea').fill('商品交付及时，验收评价'); mode = 'review-refresh-fail';
     await page.locator('[data-shop-order-review] button[type=submit]').click(); await text('[data-shop-order-review]', '评价已提交'); check('Received and review receipts are validated; a later catalog failure retains the confirmed review.');
-    catalogFail = false; await page.locator('[data-shop-refund]').click(); await text('[data-shop-order-message]', '退款申请已提交'); check('Refund requests retain paid history and clear payment controls.');
-    await reset(); await open('/shop/?coupons=1'); const claim = page.locator('[data-shop-claim="PHOTO-5"]'); await claim.waitFor(); mode = 'bad-claim'; await claim.click(); await text('[data-shop-message]', '领取回执未确认');
-    const claimBefore = counts('/api/v1/shop/coupons/claim'); mode = 'valid'; await claim.click(); await text('[data-shop-message]', '已核对上次领取结果'); assert.equal(counts('/api/v1/shop/coupons/claim'), claimBefore); check('Reconciling a successful uncertain coupon claim never submits another claim.');
+    catalogFail = false; await page.reload(); await text('[data-shop-order-review]', '商品交付及时，验收评价'); assert.equal(await page.locator('[data-shop-order-review] form').count(), 0); assert(!(await page.locator('[data-shop-order-review]').innerText()).includes('回执未匹配')); check('Reload reads the saved Go review receipt without showing an error or another submission form.');
+    await page.locator('[data-shop-refund]').click(); await text('[data-shop-order-message]', '退款申请已提交'); check('Refund requests retain paid history and clear payment controls.');
+    await reset(); await open('/shop/?coupons=1'); const claim = page.locator('[data-shop-claim="PHOTO-5"]'); await claim.waitFor(); mode = 'bad-claim'; await claim.click(); await text('[data-shop-coupon-message]', '领取回执未确认');
+    const claimBefore = counts('/api/v1/shop/coupons/claim'); mode = 'valid'; await claim.click(); await text('[data-shop-coupon-message]', '已核对上次领取结果'); assert.equal(counts('/api/v1/shop/coupons/claim'), claimBefore); check('Reconciling a successful uncertain coupon claim never submits another claim.');
     await reset(); await quoteProduct('digital'); mode = 'hold-create'; await submit(); await until(() => held); const switched = await page.evaluate(() => {
       document.dispatchEvent(new CustomEvent('chunnel:session', { detail: { authenticated: true, id: 999, csrf_token: 'other-token' } })); return true;
     }); assert.ok(switched); await held().catch(() => {}); held = null; await page.waitForTimeout(80); assert.equal(await page.locator('[data-shop-order-dialog]').isVisible(), false); assert.ok(await page.evaluate(key => sessionStorage.getItem(key), key)); check('An old account receipt cannot open an order or erase its recovery after identity changes.');
