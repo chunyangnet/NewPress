@@ -1,0 +1,36 @@
+name: release-publish
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        description: Reviewed publication request JSON with fixed commits and SHA-256 values
+        required: true
+        type: string
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NEWPRESS_PUBLICATION_REQUEST: ${{ inputs.request }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify the fixed release request and successful validation runs
+        id: request
+        run: python3 scripts/publish_prebuilt.py prepare
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ steps.request.outputs.run_id }}
+          github-token: ${{ github.token }}
+          pattern: release-linux-*
+          path: output/publication/artifacts
+      - name: Verify signed packages, publish attachments and synchronize the channel
+        run: python3 scripts/publish_prebuilt.py publish
