@@ -62,9 +62,12 @@ def validate_request(value):
     return channel
 
 
-def unpack(ref, destination):
+def unpack(ref, destination, *, windows_eol=False):
     archive = destination.with_suffix('.zip')
-    subprocess.run(['git', 'archive', '--format=zip', '--output=' + str(archive), ref], cwd=ROOT, check=True)
+    # Reviewed Windows runtime/source archives may use CRLF for text without
+    # explicit attributes. Channel files always retain their exact Git bytes.
+    eol = 'true' if windows_eol else 'false'
+    subprocess.run(['git', '-c', 'core.autocrlf=' + eol, 'archive', '--format=zip', '--output=' + str(archive), ref], cwd=ROOT, check=True)
     destination.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive) as z:
         for name in z.namelist():
@@ -109,7 +112,7 @@ def publish(value):
     if command('git', 'rev-parse', 'FETCH_HEAD').decode().strip() != value['channel']:
         raise ValueError('mirror channel changed')
     source = OUT / 'source'
-    source_zip = unpack(value['source'], source)
+    source_zip = unpack(value['source'], source, windows_eol=value.get('windows_eol', False))
     channel = OUT / 'channel'
     unpack(value['channel'], channel)
     verify_manifest(value, source, channel)
