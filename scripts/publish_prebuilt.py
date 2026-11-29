@@ -67,7 +67,8 @@ def unpack(ref, destination, *, windows_eol=False):
     # Reviewed Windows runtime/source archives may use CRLF for text without
     # explicit attributes. Channel files always retain their exact Git bytes.
     eol = 'true' if windows_eol else 'false'
-    subprocess.run(['git', '-c', 'core.autocrlf=' + eol, 'archive', '--format=zip', '--output=' + str(archive), ref], cwd=ROOT, check=True)
+    environment = dict(os.environ, TZ='CST-8' if windows_eol else 'UTC')
+    subprocess.run(['git', '-c', 'core.autocrlf=' + eol, 'archive', '--format=zip', '--output=' + str(archive), ref], cwd=ROOT, env=environment, check=True)
     destination.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive) as z:
         for name in z.namelist():
