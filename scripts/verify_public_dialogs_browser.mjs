@@ -55,6 +55,7 @@ for (const engine of selected) {
           for (let i = 0; i < 40; i++) { const p = document.createElement('p'); p.textContent = `第 ${i + 1} 条长内容：滚动查看详细说明，关闭按钮应始终可见。`; content.append(p); }
           el.append(content);
         });
+        await page.evaluate(() => document.fonts.ready);
         const close = dialog.locator('.np-dialog-close').first(), before = await close.boundingBox();
         assert.ok(before && before.width >= 44 && before.height >= 44, `${selector}: accessible close target`);
         assert.ok(before.x >= 0 && before.y >= 0 && before.x + before.width <= width + 1 && before.y + before.height <= height + 1, `${selector}: close fits viewport`);
@@ -62,7 +63,7 @@ for (const engine of selected) {
         await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
         assert.ok(await scroller.evaluate(el => el.scrollTop > 0), `${selector}: content really scrolls`);
         const after = await close.boundingBox();
-        assert.ok(after && Math.abs(after.y - before.y) < 1 && Math.abs(after.x - before.x) < 1, `${selector}: close stays stationary`);
+        assert.ok(after && Math.abs(after.y - before.y) < 1 && Math.abs(after.x - before.x) < 1, `${selector}: close stays stationary ${JSON.stringify({before,after})}`);
         assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), `${selector}: no horizontal overflow`);
         await page.mouse.move(2, 2); await page.mouse.wheel(0, 500);
         await page.waitForTimeout(60);
@@ -84,6 +85,7 @@ for (const engine of selected) {
       };
       try {
         await page.goto(fixture.base + '/', { waitUntil: 'networkidle' });
+        assert.equal(await page.locator('script[src*="newpress-dialogs-runtime.js"], link[href*="newpress-dialogs.css"]').count(), 0, 'quiet homepage defers dialog presentation');
         if (await visible('[data-cookie-reject]').count()) await visible('[data-cookie-reject]').click();
         if (fixture.theme === 'docshub' && width <= 760) {
           await visible('[data-menu-toggle]').click();

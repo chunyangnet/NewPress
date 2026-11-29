@@ -14,6 +14,7 @@ declare global {
     ChunnelTime: SiteTime;
     NewPressClient?: NewPressClientAPI;
     NewPressFeedback?: FeedbackAPI;
+    NewPressDialogLauncher?: HTMLElement;
     NewPressAnalytics?: { mount: () => void };
     NewPressSelects?: boolean;
     NewPressChoiceMenu?: ChoiceMenuAPI;

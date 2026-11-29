@@ -98,7 +98,6 @@
   {{$hasRecognition := or (eq .Kind "single") (eq .BodyClass "is-account") (eq .BodyClass "is-author")}}
   {{if $hasRecognition}}<link rel="stylesheet" href="{{asset "css/newpress-recognition.css"}}"><script src="{{asset "js/newpress-client.js"}}" defer></script><script src="{{asset "js/newpress-recognition.js"}}" defer></script>{{end}}
   {{if eq .BodyClass "is-questions"}}<link rel="stylesheet" href="/core-assets/css/newpress-questions.css"><script src="/core-assets/js/newpress-questions.js" defer></script>{{end}}
-  <link rel="stylesheet" href="/core-assets/css/newpress-dialogs.css">
 </head>
 <body class="{{.BodyClass}} {{.ThemeClass}} portal-site">
   {{template "icon-sprite" .}}

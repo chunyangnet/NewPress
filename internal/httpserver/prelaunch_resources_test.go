@@ -42,6 +42,7 @@ func TestPrelaunchPageResourceBudgets(t *testing.T) {
 			body := noscript.ReplaceAllString(response.Body.String(), "")
 			sizes := map[string]int{}
 			consentSizes := map[string]int{}
+			feedbackBytes := 0
 			raw := map[string]int{}
 			count := 0
 			seen := map[string]bool{}
@@ -65,6 +66,9 @@ func TestPrelaunchPageResourceBudgets(t *testing.T) {
 				_, _ = writer.Write(asset.Body.Bytes())
 				_ = writer.Close()
 				sizes[kind] += compressed.Len()
+				if strings.Contains(target, "/js/newpress-feedback-loader.js") {
+					feedbackBytes += compressed.Len()
+				}
 				// Match TestHomepageResourceBudget: the optional consent UI has
 				// its own 2 KiB allowance, while the shell keeps its existing cap.
 				if page.path == "/" && (strings.Contains(target, "/css/cookie-consent.css?") || strings.Contains(target, "/js/cookie-consent.js?")) {
@@ -82,7 +86,11 @@ func TestPrelaunchPageResourceBudgets(t *testing.T) {
 					}
 				}
 			}
-			if sizes["CSS"]-consentSizes["CSS"] >= page.css || sizes["JS"]-consentSizes["JS"] >= page.js {
+			t.Logf("shared feedback bridge=%d B (included in total JS, separate 1.5 KiB allowance)", feedbackBytes)
+			if feedbackBytes == 0 || feedbackBytes >= 1536 {
+				t.Errorf("feedback bridge missing or over budget: %d", feedbackBytes)
+			}
+			if sizes["CSS"]-consentSizes["CSS"] >= page.css || sizes["JS"]-consentSizes["JS"]-feedbackBytes >= page.js {
 				t.Errorf("resource budget exceeded (CSS < %d; JS < %d)", page.css, page.js)
 			}
 			// Optional local HTML snapshots are safe fixtures without account secrets.

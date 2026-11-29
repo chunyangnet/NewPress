@@ -68,7 +68,7 @@ func TestEditorOptionalToolsResourceContract(t *testing.T) {
 		return measuredAsset{target, count, hex.EncodeToString(hash[:])}
 	}
 	var initial []measuredAsset
-	initialBytes, documentEditors, pageEntries := 0, 0, 0
+	initialBytes, documentEditors, pageEntries, feedbackEntries := 0, 0, 0, 0
 	for _, script := range scripts {
 		for _, name := range []string{"chunnel-editor-reuse.js", "newpress-editor-snippets.js", "chunnel-editor-widgets.js", "newpress-editor-insert-tools.js", "chunnel-admin-media.js", "newpress-editor-media-dialog.js", "newpress-editor-emoji-picker.js"} {
 			if strings.Contains(script[1], name) {
@@ -87,10 +87,16 @@ func TestEditorOptionalToolsResourceContract(t *testing.T) {
 			documentEditors++
 		}
 		asset := measure(script[1])
+		if strings.Contains(script[1], "/newpress-feedback-loader.js") {
+			feedbackEntries++
+			if asset.Gzip >= 1536 {
+				t.Errorf("shared feedback bridge exceeds its 1.5 KiB allowance: %d", asset.Gzip)
+			}
+		}
 		initial = append(initial, asset)
 		initialBytes += asset.Gzip
 	}
-	if documentEditors != 1 || pageEntries != 1 || len(initial) != 4 {
+	if documentEditors != 1 || pageEntries != 1 || feedbackEntries != 1 || len(initial) != 5 {
 		t.Fatalf("default document editors/page entries/initial requests = %d/%d/%d", documentEditors, pageEntries, len(initial))
 	}
 	pageTag := regexp.MustCompile(`<script src="[^"]+/newpress-editor-page\.js[^>]+>`).FindString(body)

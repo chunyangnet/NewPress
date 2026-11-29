@@ -2,18 +2,36 @@
   {
     "name": "feedback-loader",
     "source": "frontend/shared/feedback-loader.ts",
-    "outputs": [{ "scope": "core", "path": "internal/coreui/assets/js/newpress-feedback-loader.js" }],
-    "pages": ["all public and admin pages"],
+    "outputs": [
+      {
+        "scope": "core",
+        "path": "internal/coreui/assets/js/newpress-feedback-loader.js"
+      }
+    ],
+    "pages": [
+      "all public and admin pages"
+    ],
     "composites": [],
-    "tests": ["tests/frontend/feedback-browser.test.cjs"]
+    "tests": [
+      "tests/frontend/feedback-browser.test.cjs"
+    ]
   },
   {
     "name": "feedback-global",
     "source": "frontend/shared/feedback-global.ts",
-    "outputs": [{ "scope": "core", "path": "internal/coreui/assets/js/newpress-feedback.js" }],
-    "pages": ["all built-in public and admin pages"],
+    "outputs": [
+      {
+        "scope": "core",
+        "path": "internal/coreui/assets/js/newpress-feedback.js"
+      }
+    ],
+    "pages": [
+      "all built-in public and admin pages"
+    ],
     "composites": [],
-    "tests": ["tests/frontend/feedback-browser.test.cjs"]
+    "tests": [
+      "tests/frontend/feedback-browser.test.cjs"
+    ]
   },
   {
     "name": "editor-emoji-picker",
@@ -2796,11 +2814,28 @@
     "outputs": [
       {
         "scope": "core",
-        "path": "internal/coreui/assets/js/newpress-dialogs.js"
+        "path": "internal/coreui/assets/js/newpress-dialogs-runtime.js"
       }
     ],
     "pages": [
       "All public theme dialogs and popovers"
+    ],
+    "composites": [],
+    "tests": [
+      "scripts/verify_public_dialogs_browser.mjs"
+    ]
+  },
+  {
+    "name": "public-dialogs-loader",
+    "source": "frontend/shared/public-dialogs-loader.ts",
+    "outputs": [
+      {
+        "scope": "core",
+        "path": "internal/coreui/assets/js/newpress-dialogs.js"
+      }
+    ],
+    "pages": [
+      "All public pages: load dialog presentation on interaction"
     ],
     "composites": [],
     "tests": [

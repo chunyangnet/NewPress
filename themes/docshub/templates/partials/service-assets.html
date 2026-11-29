@@ -17,7 +17,6 @@
 {{if or (eq .Kind "single") (eq .Kind "account") (eq .Kind "author")}}<link rel="stylesheet" href="/core-assets/css/newpress-recognition.css">{{end}}
 {{if .VerificationEnabled}}<link rel="stylesheet" href="/core-assets/css/chunnel-verification.css">{{end}}
 {{if index .Settings "cookie_consent_enabled"}}<link rel="stylesheet" href="{{asset "css/docshub-consent.css"}}"><script src="{{asset "js/docshub-consent.js"}}" defer></script>{{end}}
-<link rel="stylesheet" href="/core-assets/css/newpress-dialogs.css">
 {{end}}
 
 {{define "service-scripts"}}

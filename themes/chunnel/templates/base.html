@@ -109,7 +109,6 @@
   {{if or (and (eq .BodyClass "is-questions") (not .Questions.New) (not .Questions.Question.ID)) (and (eq .BodyClass "is-circles") .Circles.Directory)}}<link rel="stylesheet" href="{{asset "css/chunnel-channels.css"}}?v={{.Site.ThemeVersion}}">{{end}}
   {{if eq .BodyClass "is-page is-announcements"}}<link rel="stylesheet" href="{{asset "css/chunnel-announcements.css"}}?v={{.Site.ThemeVersion}}">{{end}}
 {{template "child-head" .}}
-  <link rel="stylesheet" href="/core-assets/css/newpress-dialogs.css">
 </head>
 <body class="{{.BodyClass}} {{.ThemeClass}}{{if ne .BodyClass "is-home"}} portal-site{{end}}">
   {{template "icon-sprite" .}}

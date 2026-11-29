@@ -210,6 +210,7 @@ import "embed"
 //go:embed assets/js/newpress-component-loader.js
 //go:embed assets/js/newpress-components.js
 //go:embed assets/js/newpress-device-mockup.js
+//go:embed assets/js/newpress-dialogs-runtime.js
 //go:embed assets/js/newpress-dialogs.js
 //go:embed assets/js/newpress-document-editor.js
 //go:embed assets/js/newpress-editor-emoji-picker.js

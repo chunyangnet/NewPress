@@ -10,7 +10,7 @@ const selectors = [
 const closeSelector = '.modal-close, [data-drawer-close]:is(button), .billing-close, .recognition-close, .cookie-dialog-close, [data-search-close], .npr-close';
 type Session = { launcher: HTMLElement | null; open: boolean };
 const sessions = new Map<HTMLDialogElement, Session>();
-let launcher: HTMLElement | null = null;
+let launcher: HTMLElement | null = window.NewPressDialogLauncher || null;
 let titleID = 0;
 let focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
@@ -127,7 +127,7 @@ function opened(dialog: HTMLDialogElement, session: Session) {
 function prepare(dialog: HTMLDialogElement) {
   if (sessions.has(dialog)) return;
   const active = document.activeElement;
-  const session = { launcher: active instanceof HTMLElement ? active : null, open: false };
+  const session = { launcher: launcher || (active instanceof HTMLElement ? active : null), open: false };
   sessions.set(dialog, session);
   dialog.dataset.publicDialog = '';
   frame(dialog);
