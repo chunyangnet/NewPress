@@ -131,26 +131,33 @@ def exercise(root, seed, public, host, platform, env, on_download, db=None, pg=N
         request('/admin/login/', urllib.parse.urlencode({'username':'admin', 'password':password, 'next':'/admin/updates/'}).encode(), 'POST', {'Origin':base, 'Content-Type':'application/x-www-form-urlencoded'})
         return json.loads(request('/api/v1/admin/session'))['csrf_token']
     def write(path, obj=None, method='POST'):
+        if path == 'start':
+            # The update page waits for automatic extension discovery to
+            # release the shared slot before submitting one explicit install.
+            wait(lambda: not any(item.get('busy') for item in status().get('extensions', [])), 90)
         data = b'' if obj is None else json.dumps(obj).encode()
         return json.loads(request('/api/v1/admin/updates/'+path, data, method, {'Origin':base, 'Content-Type':'application/json', 'X-CSRF-Token':csrf}))
     def status():
         return json.loads(request('/api/v1/admin/updates'))
     def frontend_snapshot():
-        page = request('/admin/content/new/').decode('utf-8')
         assets, revisions = {}, set()
-        for encoded in re.findall(r'(?:src|href)="([^"]+)"', page):
-            url = html.unescape(encoded)
-            match = re.fullmatch(r'/core-assets/([a-f0-9]+)/(.+)', urllib.parse.urlsplit(url).path)
-            if not match:
-                continue
-            revisions.add(match[1])
-            with client.open(base + url, timeout=10) as response:
-                assert response.headers.get('ETag') and 'immutable' in response.headers.get('Cache-Control', '')
-                digest = hashlib.sha256(response.read()).hexdigest()
-            if match[2] in assets:
-                assert assets[match[2]] == digest
-            assets[match[2]] = digest
-        assert len(revisions) == 1 and 'js/newpress-document-editor.js' in assets
+        # Releases may change the update center while retaining editor bytes.
+        # Verify both real pages, including shared assets after cutover/restart.
+        for path in ('/admin/content/new/', '/admin/updates/'):
+            page = request(path).decode('utf-8')
+            for encoded in re.findall(r'(?:src|href)="([^"]+)"', page):
+                url = html.unescape(encoded)
+                match = re.fullmatch(r'/core-assets/([a-f0-9]+)/(.+)', urllib.parse.urlsplit(url).path)
+                if not match:
+                    continue
+                revisions.add(match[1])
+                with client.open(base + url, timeout=10) as response:
+                    assert response.headers.get('ETag') and 'immutable' in response.headers.get('Cache-Control', '')
+                    digest = hashlib.sha256(response.read()).hexdigest()
+                if match[2] in assets:
+                    assert assets[match[2]] == digest
+                assets[match[2]] = digest
+        assert len(revisions) == 1 and {'js/newpress-document-editor.js', 'js/chunnel-updates.js'} <= assets.keys()
         return {'revision': next(iter(revisions)), 'assets': assets}
     def finish_check():
         snap = status(); phase = snap['state']['phase']
