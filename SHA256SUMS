@@ -7,6 +7,8 @@ a0a2d4f5c875f02503ccd2d86c2ecedce61a318dbf4add91ddb774e05bf3f584  distributions/
 05c618ad174e2900fa0690124b260e41df1ea6908f9b16dd4c1d45306cd6bdd5  distributions/1.0.0-beta.3/docker-linux-arm64.json
 18cb25af1ceb4e96db49b0d37abf895122dbaec007736c0122b3f55f7df0bbe9  distributions/1.0.0-beta.3/newpress-1.0.0-beta.3-linux-amd64-deploy.tar.gz.sha256
 e2d4432b86b39f3f712e2be23eef2e757daef7194de7dfbf9d200e305958f4a0  distributions/1.0.0-beta.3/newpress-1.0.0-beta.3-linux-arm64-deploy.tar.gz.sha256
+b0f5420ed8180823bd9106bc8eed122711e0cf915a7dd930e02117f117f55834  distributions/1.0.0-beta.3/newpress-1.0.0-beta.3-source.zip
+ad0f84f4af1a634d20547ab43bd1dda9fda380ccadea1773c15f1b1e3b226e63  distributions/1.0.0-beta.3/newpress-1.0.0-beta.3-windows-amd64-runtime.zip
 1d192969e70631803a87da3573d16b3703be462003d486b00ac3c2db1baf95f8  DOWNLOAD_SHA256SUMS
 fae67abe2ded34b5331d4340e549fa409ed3c62e0b6b485b8f10aa2247933c84  LICENSE
 4ee3a6ddfd6e7c826ba6c4fdba1011a4179743ff798b00b12bfe8f2a0bf42971  official_ed25519.pub
