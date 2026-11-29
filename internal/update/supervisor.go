@@ -17,6 +17,7 @@ import (
 
 	"newpress.local/newpress/internal/config"
 	"newpress.local/newpress/internal/dirlock"
+	"newpress.local/newpress/internal/recovery"
 	"newpress.local/newpress/internal/version"
 )
 
@@ -262,8 +263,13 @@ func Run(ctx context.Context, cfg config.Config) error {
 		return errors.New("无法读取更新恢复日志")
 	}
 	defer func() { child.stop() }()
+	launcherRefreshID, err := m.prepareLauncherRefresh(ctx, seed, cfg, active)
+	if err != nil {
+		return err
+	}
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
+	var nextCleanup time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -282,6 +288,15 @@ func Run(ctx context.Context, cfg config.Config) error {
 			}
 			return nil
 		case <-ticker.C:
+			if time.Now().After(nextCleanup) {
+				m.mu.Lock()
+				m.runningID = active.ID
+				m.mu.Unlock()
+				nextCleanup = time.Now().Add(time.Minute)
+				if _, cleanErr := m.Cleanup(""); cleanErr != nil && !errors.Is(cleanErr, ErrBusy) {
+					fmt.Fprintln(os.Stderr, "历史自动清理暂未完成:", cleanErr)
+				}
+			}
 			var tx Transaction
 			if err = readJSON(filepath.Join(root, "request.json"), &tx); errors.Is(err, os.ErrNotExist) {
 				continue
@@ -308,7 +323,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 				err = errors.New("发布授权已过期，请重新检查")
 			}
 			if err == nil && cfg.DatabaseURL != "" {
-				err = verifyBackupReceipt(cfg.PublicURL, active.Version, tx.Candidate.Version)
+				err = recovery.Check(ctx, cfg.DatabaseURL)
 			}
 			if err != nil {
 				tx.State.step("failed", 82, err.Error())
@@ -320,7 +335,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 				}
 				continue
 			}
-			if !newer(tx.Candidate.Version, active.Version) {
+			if !newer(tx.Candidate.Version, active.Version) && tx.Candidate.ID != launcherRefreshID {
 				tx.State.step("failed", 82, "目标版本不高于当前版本")
 				if err = m.save(tx.State); err != nil {
 					return err
@@ -346,20 +361,36 @@ func Run(ctx context.Context, cfg config.Config) error {
 				return nil
 			}
 			var installErr error
-			if cfg.DatabaseURL == "" {
-				tx.State.step("backup", 88, "正在创建离线站点备份，保留更新前恢复点")
+			{
+				tx.State.step("backup", 88, "正在自动备份并验证恢复，完成后继续安装")
 				if err = m.save(tx.State); err != nil {
 					return err
 				}
 				backupCfg := cfg
 				backupCfg.ThemesDir = releaseThemes(root, active, cfg.ThemesDir)
 				// Use the running release's backup implementation and version stamp.
-				backupCommand := exec.CommandContext(ctx, executable(root, active, seed), "backup", "create", filepath.Join(root, "backup-"+tx.State.ID+".zip"))
+				backupContext, cancelBackup := context.WithTimeout(ctx, 30*time.Minute)
+				backupExecutable := executable(root, active, seed)
+				if tx.Candidate.ID == launcherRefreshID {
+					backupExecutable = seed
+				}
+				backupCommand := exec.CommandContext(backupContext, backupExecutable, "backup", "create", filepath.Join(root, "backup-"+tx.State.ID+".zip"))
 				backupCommand.Env = replaceEnvironment(os.Environ(), map[string]string{"NEWPRESS_THEMES_DIR": backupCfg.ThemesDir, "NEWPRESS_DATA_DIR": cfg.DataDir, "NEWPRESS_PLUGINS_DIR": cfg.PluginsDir, "NEWPRESS_UPDATE_DIR": root})
 				backupCommand.Stdout, backupCommand.Stderr = os.Stdout, os.Stderr
 				installErr = backupCommand.Run()
+				cancelBackup()
 				if installErr != nil {
-					installErr = errors.New("离线备份失败，已停止更新并恢复旧版本")
+					installErr = errors.New("自动备份或恢复验证失败，已停止更新并恢复旧版本；请检查数据库权限、备份工具和磁盘空间")
+				} else {
+					archiveHash, hashErr := hashFile(filepath.Join(root, "backup-"+tx.State.ID+".zip"))
+					installErr = hashErr
+					if hashErr == nil {
+						databaseHash := ""
+						if cfg.DatabaseURL != "" {
+							databaseHash = archiveHash
+						}
+						installErr = writeJSON(filepath.Join(root, "backup-"+tx.State.ID+".json"), backupReceipt{Schema: 1, Site: cfg.PublicURL, From: active.Version, To: tx.Candidate.Version, Captured: tx.State.UpdatedAt, Verified: time.Now().UTC(), Database: databaseHash, Files: archiveHash})
+					}
 				}
 			}
 			if installErr == nil && !tx.Expires.After(time.Now()) {
@@ -405,7 +436,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 			}
 			if installErr != nil {
 				child.stop()
-				child, err = restorePrevious(ctx, m, seed, cfg, tx, "新版本未能完成切换，正在恢复原版本")
+				child, err = restorePrevious(ctx, m, seed, cfg, tx, installErr.Error()+"；正在恢复原版本")
 				if err != nil {
 					return err
 				}

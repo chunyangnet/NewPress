@@ -207,3 +207,65 @@ func (s *Server) adminUpdateProgress(w http.ResponseWriter, r *http.Request) {
 	}
 	s.writeAPIError(w, r, http.StatusUnauthorized, "updates.invalid_ticket", "进度凭据已过期，请重新登录查看结果", nil)
 }
+
+func (s *Server) adminUpdateHistory(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.requireAdminJSONReadCapability(w, r, auth.CapabilitySystemUpdate); !ok {
+		return
+	}
+	if _, ok := s.strictAPIQuery(w, r, nil); !ok {
+		return
+	}
+	if !s.updateAvailable(w, r) {
+		return
+	}
+	value, err := s.updates.History()
+	if err != nil {
+		s.updateError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, value)
+}
+
+func (s *Server) adminUpdateRetention(w http.ResponseWriter, r *http.Request) {
+	if !s.updateWrite(w, r) {
+		return
+	}
+	var input struct {
+		Revision string `json:"revision"`
+		Backups  int    `json:"backups"`
+		Releases int    `json:"releases"`
+	}
+	if _, ok := s.decodeStrictAPIJSONLimit(w, r, &input, 1024, "1 KiB"); !ok {
+		return
+	}
+	value, err := s.updates.ConfigureRetention(input.Revision, update.Retention{Backups: input.Backups, Releases: input.Releases})
+	if err != nil {
+		s.updateError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, value)
+}
+
+func (s *Server) adminUpdateCleanup(w http.ResponseWriter, r *http.Request) {
+	if !s.updateWrite(w, r) {
+		return
+	}
+	var input struct {
+		ID string `json:"id"`
+	}
+	if _, ok := s.decodeStrictAPIJSONLimit(w, r, &input, 1024, "1 KiB"); !ok {
+		return
+	}
+	s.versionMu.Lock()
+	defer s.versionMu.Unlock()
+	if s.extensions != nil && s.extensions.Busy() {
+		s.updateError(w, r, update.ErrBusy)
+		return
+	}
+	value, err := s.updates.Cleanup(input.ID)
+	if err != nil {
+		s.updateError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, value)
+}

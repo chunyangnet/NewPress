@@ -17,6 +17,7 @@ import (
 	"newpress.local/newpress/internal/packagefs"
 	"newpress.local/newpress/internal/plugin"
 	"newpress.local/newpress/internal/pluginjobs"
+	"newpress.local/newpress/internal/recovery"
 	"newpress.local/newpress/internal/theme"
 )
 
@@ -24,6 +25,11 @@ import (
 // application load have both passed. The target must be new and outside the
 // source roots. Publication uses an exclusive hard link on the same volume.
 func Create(ctx context.Context, cfg config.Config, archivePath string) (Report, error) {
+	if cfg.DatabaseURL != "" {
+		if err := recovery.Check(ctx, cfg.DatabaseURL); err != nil {
+			return Report{}, err
+		}
+	}
 	roots, err := sources(cfg)
 	if err != nil {
 		return Report{}, err
@@ -55,28 +61,48 @@ func Create(ctx context.Context, cfg config.Config, archivePath string) (Report,
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
-	ledgerPath := filepath.Join(cfg.DataDir, audit.FileName)
-	if _, err := packagefs.LstatNoSymlink(ledgerPath); err != nil {
-		return Report{}, errors.New("backup requires an initialized site with an existing audit ledger")
-	}
-	ledger, err := audit.Open(ledgerPath)
-	if err != nil {
-		return Report{}, err
-	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	software := currentSoftware()
-	checkpoint, err := ledger.CreateCheckpoint(factPaths(cfg.DataDir, ledger), audit.CheckpointOptions{
-		GeneratedAt: now, SoftwareVersion: software.Version, SoftwareCommit: software.Commit,
-	})
-	if err != nil {
-		return Report{}, fmt.Errorf("capture backup audit checkpoint: %w", err)
+	storage := "file"
+	var checkpoint audit.Checkpoint
+	var tables []recovery.Table
+	if cfg.DatabaseURL != "" {
+		storage = "postgresql"
+		dumpDir, err := os.MkdirTemp(filepath.Dir(archivePath), ".newpress-database-*")
+		if err != nil {
+			return Report{}, err
+		}
+		if err := os.Chmod(dumpDir, 0700); err != nil {
+			return Report{}, err
+		}
+		defer os.RemoveAll(dumpDir)
+		tables, err = recovery.Dump(ctx, cfg.DatabaseURL, filepath.Join(dumpDir, "database.dump"))
+		if err != nil {
+			return Report{}, err
+		}
+		roots = append(roots, source{name: "database", path: dumpDir})
+	} else {
+		ledgerPath := filepath.Join(cfg.DataDir, audit.FileName)
+		if _, err := packagefs.LstatNoSymlink(ledgerPath); err != nil {
+			return Report{}, errors.New("backup requires an initialized site with an existing audit ledger")
+		}
+		ledger, err := audit.Open(ledgerPath)
+		if err != nil {
+			return Report{}, err
+		}
+		checkpoint, err = ledger.CreateCheckpoint(factPaths(cfg.DataDir, ledger), audit.CheckpointOptions{
+			GeneratedAt: now, SoftwareVersion: software.Version, SoftwareCommit: software.Commit,
+		})
+		if err != nil {
+			return Report{}, fmt.Errorf("capture backup audit checkpoint: %w", err)
+		}
 	}
 	directories, files, total, err := scan(ctx, roots)
 	if err != nil {
 		return Report{}, err
 	}
 	manifest := Manifest{
-		Schema: 1, Kind: "newpress.local_backup", Storage: "file", CreatedAt: now, Software: software,
+		Schema: 1, Kind: "newpress.local_backup", Storage: storage, Database: tables, CreatedAt: now, Software: software,
 		Runtime: runtimeFromConfig(cfg), Audit: checkpoint, Directories: directories, Files: files, TotalBytes: total,
 	}
 	manifest.ManifestSHA256 = manifestDigest(manifest)
@@ -114,7 +140,7 @@ func Create(ctx context.Context, cfg config.Config, archivePath string) (Report,
 	if err != nil {
 		return Report{}, err
 	}
-	if err := validateApplication(ctx, staging, manifest); err != nil {
+	if err := validateApplication(ctx, staging, manifest, cfg.DatabaseURL); err != nil {
 		return Report{}, fmt.Errorf("validate backup recovery: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -153,6 +179,16 @@ func Inspect(ctx context.Context, archivePath string) (Report, error) {
 // Restore never merges into an existing site. It validates and loads a private
 // sibling directory before renaming it to a missing or still-empty destination.
 func Restore(ctx context.Context, archivePath, destination string) (Report, error) {
+	return restore(ctx, archivePath, destination, false)
+}
+
+// Extract verifies every file but does not connect to or change a database.
+// A PostgreSQL archive includes database/database.dump for pg_restore.
+func Extract(ctx context.Context, archivePath, destination string) (Report, error) {
+	return restore(ctx, archivePath, destination, true)
+}
+
+func restore(ctx context.Context, archivePath, destination string, extract bool) (Report, error) {
 	if strings.TrimSpace(destination) == "" {
 		return Report{}, errors.New("restore destination is required")
 	}
@@ -183,8 +219,10 @@ func Restore(ctx context.Context, archivePath, destination string) (Report, erro
 	if err != nil {
 		return Report{}, err
 	}
-	if err := validateApplication(ctx, staging, archived.manifest); err != nil {
-		return Report{}, fmt.Errorf("validate restored application: %w", err)
+	if !extract {
+		if err := validateApplication(ctx, staging, archived.manifest); err != nil {
+			return Report{}, fmt.Errorf("validate restored application: %w", err)
+		}
 	}
 	// Only after verifying the exact archived inventory, fence recovered work.
 	// Restore intentionally changes task receipts, never the source archive.
@@ -228,7 +266,7 @@ func Restore(ctx context.Context, archivePath, destination string) (Report, erro
 		return Report{}, fmt.Errorf("publish restored site: %w", err)
 	}
 	_ = syncDirectory(parent)
-	report := makeReport(archived.manifest, digest, true)
+	report := makeReport(archived.manifest, digest, !extract)
 	report.Destination = destination
 	report.Environment = map[string]string{
 		"NEWPRESS_DATA_DIR": filepath.Join(destination, "data"), "NEWPRESS_THEMES_DIR": filepath.Join(destination, "themes"),
@@ -236,6 +274,10 @@ func Restore(ctx context.Context, archivePath, destination string) (Report, erro
 		"NEWPRESS_SITE_TITLE": archived.manifest.Runtime.SiteTitle, "NEWPRESS_SITE_TAGLINE": archived.manifest.Runtime.SiteTagline,
 		"NEWPRESS_PUBLIC_URL": archived.manifest.Runtime.PublicURL, "NEWPRESS_SEED_DEMO": "false",
 		"NEWPRESS_DATABASE_URL": "", "NEWPRESS_DATABASE_URL_FILE": "",
+	}
+	if archived.manifest.Storage == "postgresql" {
+		report.Kind = "newpress.postgresql_backup_extraction"
+		report.Environment = nil
 	}
 	return report, nil
 }
@@ -269,7 +311,7 @@ func factPaths(dataDir string, ledgers ...*audit.Ledger) map[string]string {
 	return paths
 }
 
-func validateApplication(ctx context.Context, directory string, manifest Manifest) error {
+func validateApplication(ctx context.Context, directory string, manifest Manifest, databaseURL ...string) error {
 	if manifest.Software.Version != currentSoftware().Version {
 		return fmt.Errorf("restore requires NewPress %s; run the matching release before upgrading", manifest.Software.Version)
 	}
@@ -278,6 +320,21 @@ func validateApplication(ctx context.Context, directory string, manifest Manifes
 		PluginsDir: filepath.Join(directory, "plugins"), ActiveTheme: manifest.Runtime.ActiveTheme,
 		SiteTitle: manifest.Runtime.SiteTitle, SiteTagline: manifest.Runtime.SiteTagline, PublicURL: manifest.Runtime.PublicURL,
 		AdminUsername: "admin", AdminEmail: "admin@localhost.invalid", AdminDisplayName: "Administrator", AdminLocale: "zh-CN",
+	}
+	if manifest.Storage == "postgresql" {
+		if len(databaseURL) == 0 || databaseURL[0] == "" {
+			return errors.New("PostgreSQL archive: use backup extract to recover files, then pg_restore database/database.dump into a new database")
+		}
+		return recovery.Verify(ctx, databaseURL[0], filepath.Join(directory, "database", "database.dump"), manifest.Database, func(isolated string) error {
+			cfg.DatabaseURL = isolated
+			cfg.DBMinConns, cfg.DBMaxConns = 1, 2
+			application, err := app.New(ctx, cfg)
+			if err != nil {
+				return errors.New("恢复后的站点未通过应用启动检查")
+			}
+			application.Close()
+			return nil
+		})
 	}
 	application, err := app.New(ctx, cfg)
 	if err != nil {

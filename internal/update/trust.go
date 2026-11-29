@@ -19,7 +19,7 @@ import (
 
 // The key is a deployment trust anchor. It must never come from the release repository.
 const manifestSchema = 2
-const LauncherGeneration = "2"
+const LauncherGeneration = "3"
 const CoreProduct = "newpress-core"
 
 // Official updates trust the key shipped with the installed application. Never

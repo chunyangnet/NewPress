@@ -223,25 +223,3 @@ func TestCorePackagePreservesThemeOwnership(t *testing.T) {
 		}
 	}
 }
-func TestDatabaseBackupReceipt(t *testing.T) {
-	name := filepath.Join(t.TempDir(), "backup.json")
-	t.Setenv("NEWPRESS_UPDATE_BACKUP_RECEIPT_FILE", name)
-	now := time.Now().UTC()
-	r := backupReceipt{1, "https://example.test", "1.0.0", "1.1.0", now.Add(-time.Hour), now.Add(-time.Minute), "pg-id", "files-id"}
-	if err := writeJSON(name, r); err != nil {
-		t.Fatal(err)
-	}
-	if err := verifyBackupReceipt(r.Site, r.From, r.To); err != nil {
-		t.Fatal(err)
-	}
-	if err := verifyBackupReceipt(r.Site, r.From, "1.2.0"); err == nil {
-		t.Fatal("wrong target accepted")
-	}
-	r.Captured = now.Add(-25 * time.Hour)
-	if err := writeJSON(name, r); err != nil {
-		t.Fatal(err)
-	}
-	if err := verifyBackupReceipt(r.Site, r.From, r.To); err == nil {
-		t.Fatal("expired backup accepted")
-	}
-}

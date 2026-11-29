@@ -309,22 +309,26 @@ sudo bash scripts/deploy.sh deploy --compose-file deploy/compose.mail.yaml
 
 后台下载核心包也会测速 GitHub 加速站并在失败时切换；Gitee 大文件需要登录，因此不能用作免登录包下载源。校验清单仍只从官方仓库获取，所有下载必须匹配官方签名、长度和 SHA-256。
 
-安装前阅读发布说明并确认可恢复的备份。源码更新仍按前述步骤重新部署；初始托管程序、容器基础镜像或部署协议升级也通过源码 / 镜像重新部署完成。不要用首次安装器覆盖已有目录。
+安装前阅读发布说明并确认允许自动备份及短暂停机。托管程序停止旧进程后，会自动备份、验证恢复，再安装新版本；失败会启动原版本。源码更新仍按前述步骤重新部署；初始托管程序、容器基础镜像或部署协议升级也通过源码 / 镜像重新部署完成。不要用首次安装器覆盖已有目录。
 
 <details>
-<summary>PostgreSQL 在线升级：恢复回执配置</summary>
+<summary>自动备份、恢复验证与历史清理</summary>
 
-使用 PostgreSQL 的站点（包括默认 Docker Compose 部署），在线安装前还需提供与本次升级匹配、24 小时内完成备份和恢复演练的 JSON 回执。回执由运维根据实际结果填写，不会自动执行或代替数据库恢复。
+文件存储和 PostgreSQL 都会自动生成 `backup-<任务编号>.zip`。PostgreSQL 包含同一数据库快照的 `pg_dump` 备份，以及 `data`、当前主题和插件文件；程序自动建立临时数据库、实际恢复、核对各表记录数量并加载恢复后的应用，验证完成后删除临时数据库。只有全部验证通过才发布备份包并继续升级，无需人工编写或挂载回执。备份期间站点暂停服务，耗时随数据量增长；单次创建限时 25 分钟，现有归档大小限制仍适用。对象存储中的远程文件和部署密钥不包含在本地备份内。
 
-回执字段：`schema` 为 `1`；`site` 与站点 `NEWPRESS_PUBLIC_URL` 完全一致；`from`、`to` 分别为当前和目标核心版本；`captured_at`、`restore_verified_at` 为带时区的实际备份及恢复验证时间，验证时间不得早于备份或晚于当前时间；`database_snapshot`、`site_files_snapshot` 为可追溯的数据库及站点文件备份标识。不得在回执中填写数据库凭据。
+新版 Docker 镜像自带 PostgreSQL 18 客户端；数据库账号需要 `CREATEDB` 权限，用来建立并删除隔离验证库。默认 Compose 数据库账号已有此权限。原生 PostgreSQL 部署需在服务的 PATH 中安装不低于数据库主版本的 `pg_dump` 和 `pg_restore`。缺少工具、权限或空间时会停止更新并说明原因。连接密码不会写入回执或命令行参数。
 
-Docker 在 `.secrets/update-recovery/backup.json` 保存回执（自定义 `NEWPRESS_SECRETS_DIR` 时使用对应目录），确保容器服务用户可读、只有运维可写，然后启用只读挂载：
+从旧版升级到此自动备份流程，需要先按正常部署流程替换托管程序或重建镜像一次（托管协议从 2 升至 3），后续在线升级使用新流程。如更新卷仍指向旧协议程序，新托管程序会自动准备已部署的新程序、保留当前主题、验证备份后完成切换，并保留旧版本回退点。安装版本必须不低于当前运行版本。旧的 `NEWPRESS_UPDATE_BACKUP_RECEIPT_FILE` 不再读取；`deploy/compose.update-recovery.yaml` 保留为空兼容文件，原有部署可继续引用。
+
+后台“系统更新 → 历史占用与保留”可查看每项大小、删除可清理项或按保留规则清理。默认保留最近 3 份备份和 3 个历史版本，可分别调整为 1 至 20；当前运行版本另计，上一可回退版本、更新事务引用和最近一次备份始终保留，因此受保护项可能超出设定数量。托管进程每分钟在空闲时清理超额历史与残余下载缓存；更新和重启保护期间禁止清理。只管理更新目录中程序生成的文件，不扫描站点数据或运维自行命名的备份。
+
+PostgreSQL 备份可先离线解包到新的空目录，再用 `pg_restore` 将 `database/database.dump` 恢复到新数据库，配置恢复出的站点文件目录和数据库后启动匹配版本。解包命令只校验并提取文件，不连接或改写数据库：
 
 ```bash
-sudo bash scripts/deploy.sh deploy --compose-file deploy/compose.update-recovery.yaml
+newpress backup extract backup-<任务编号>.zip --destination /srv/newpress-recovered
 ```
 
-若已启用邮件等附加配置，以上命令还需重复传入对应的 `--compose-file`，以保留完整列表。此配置无需 Gitee 令牌。旧的 `deploy/compose.updates-secret.yaml` 仍供私有源使用。原生 PostgreSQL 部署则在服务环境中将 `NEWPRESS_UPDATE_BACKUP_RECEIPT_FILE` 指向受限回执文件的绝对路径。每次升级重新备份、验证并更新回执；不满足条件时改用停机备份与源码重新部署流程。
+文件存储仍使用 `newpress backup restore archive.zip --destination <空目录>` 恢复并验证应用。私有发布源的令牌可继续使用 `deploy/compose.updates-secret.yaml` 配置。
 
 </details>
 

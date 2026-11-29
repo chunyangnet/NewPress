@@ -105,13 +105,12 @@ def exercise(root, seed, public, host, platform, env, on_download, db=None, pg=N
     password = secrets.token_hex(22)
     hashed = run([str(seed), 'admin', 'hash-password'], env=env, input=password+'\n', capture_output=True, text=True).stdout.strip()
     app_root = Path('/qa/site') if image else site
-    receipt_name = (Path('/qa/proof') if image else proof) / 'backup.json'
     values = dict(NEWPRESS_ADDR=f'127.0.0.1:{number}', NEWPRESS_PUBLIC_URL=base,
                   NEWPRESS_UPDATE_DIR=str(app_root/'updates'), NEWPRESS_DATA_DIR=str(app_root/'data'),
                   NEWPRESS_THEMES_DIR=str(app_root/'themes'), NEWPRESS_PLUGINS_DIR=str(app_root/'plugins'),
                   NEWPRESS_ACTIVE_THEME='starter', NEWPRESS_UPDATE_PUBLIC_KEY=public,
                   NEWPRESS_ADMIN_PASSWORD_HASH=hashed, NEWPRESS_UPDATE_OBSERVE_FOR='3m',
-                  NEWPRESS_UPDATE_BACKUP_RECEIPT_FILE=str(receipt_name), NEWPRESS_UPDATE_CHECK_INTERVAL='0',
+                  NEWPRESS_UPDATE_CHECK_INTERVAL='0',
                   NEWPRESS_TEST_CORE_RELEASE_FIXTURE=host)
     if db:
         values['NEWPRESS_DATABASE_URL'] = db
@@ -221,43 +220,7 @@ def exercise(root, seed, public, host, platform, env, on_download, db=None, pg=N
             assert snap['trusted_publisher'] and snap['available']['version'] == TARGET
             attempt = {'revision':snap['revision'], 'version':TARGET, 'backup_confirmed':True}
             if pg:
-                try:
-                    write('start', attempt)
-                except urllib.error.HTTPError as e:
-                    assert e.code == 422
-                else:
-                    raise RuntimeError('PostgreSQL update accepted without a recovery record')
-                # Stop writes during the backup. Verify real restores into isolated destinations.
-                stop(proc); captured = iso(); dump = root/'database.dump'
-                pg('pg_dump', '--format=custom', '-f', dump, 'ota')
-                pg('pg_restore', '--exit-on-error', '-d', 'recovery', dump)
-                count = pg('psql', '-d','recovery','-Atc','select count(*) from np_users', capture_output=True, text=True).stdout.strip()
-                assert int(count) > 0
-                filezip = root/'files.zip'
-                with zipfile.ZipFile(filezip,'x',zipfile.ZIP_DEFLATED) as z:
-                    for tree in ('data','plugins','themes'):
-                        for f in (site/tree).rglob('*'):
-                            if f.is_file() and f.name != '.newpress.lock':
-                                z.write(f, f.relative_to(site))
-                restored = root/'restore-files'
-                with zipfile.ZipFile(filezip) as z:
-                    assert z.testzip() is None; z.extractall(restored)
-                assert (restored/'themes/starter/site-only.txt').read_bytes() == b'local edit'
-                (proof/'backup.json').write_text(json.dumps(dict(schema=1,site=base,**{'from':BASE},to=TARGET,captured_at=captured,restore_verified_at=iso(),database_snapshot=hashlib.sha256(dump.read_bytes()).hexdigest(),site_files_snapshot=hashlib.sha256(filezip.read_bytes()).hexdigest())),encoding='utf-8')
-                proc = start(); wait(lambda: request('/health/ready')); csrf = login()
-                # The API accepts this receipt, but the supervisor must see it again before stopping the old process.
-                receipt = proof / 'backup.json'
-                verified = receipt.read_bytes()
-                serving = instance()
-                assert serving
-                on_download.put(receipt.unlink)
-                failure = wait_failed(write('start', attempt)['ticket'])
-                assert '备份回执' in failure['logs'][-1]['message'] and instance() == serving
-                assert not (site/'updates/transaction.json').exists()
-                print(f'PASS {platform} PostgreSQL receipt revoked after admission, original process kept serving', flush=True)
-                receipt.write_bytes(verified)
-                write('check')
-                attempt['revision'] = wait(finish_check)['revision']
+                assert not (proof / 'backup.json').exists(), 'automatic update must not depend on operator receipts'
             ticket = write('start', attempt)['ticket']
             def completed():
                 state=json.loads(request('/api/v1/admin/updates/progress',headers={'X-Update-Ticket':ticket}))
@@ -277,10 +240,17 @@ def exercise(root, seed, public, host, platform, env, on_download, db=None, pg=N
             selected=site/'updates/releases'/active['id']/'themes/starter'
             assert (selected/'site-only.txt').read_bytes()==b'local edit' and json.loads((selected/'theme.json').read_bytes())['version']=='2.1.0'
             assert json.loads((site/'updates/previous.json').read_bytes())['version']==BASE
-            if not pg:
-                backup=next((site/'updates').glob('backup-*.zip'))
-                report=json.loads(run([str(seed),'backup','inspect',str(backup)],env=env,cwd=root,capture_output=True,text=True,encoding='utf-8').stdout)
-                assert report['verified']
+            backup=next((site/'updates').glob('backup-*.zip'))
+            report=json.loads(run([str(seed),'backup','inspect',str(backup)],env=env,cwd=root,capture_output=True,text=True,encoding='utf-8').stdout)
+            assert report['verified']
+            if pg:
+                assert report['kind'] == 'newpress.postgresql_backup_verification'
+                with zipfile.ZipFile(backup) as archive:
+                    assert 'database/database.dump' in archive.namelist()
+                    assert archive.read('themes/starter/site-only.txt') == b'local edit'
+                count = pg('psql', '-d', 'ota', '-Atc', "select count(*) from pg_database where datname like 'newpress_verify_%'", capture_output=True, text=True).stdout.strip()
+                assert int(count) == 0, 'automatic restore leaked a temporary database'
+                print(f'PASS {platform} PostgreSQL automatic dump, real restore, application validation and cleanup without operator receipt', flush=True)
             stop(proc)
             proc = start(committed=True)
             wait(lambda: request('/health/ready'))
@@ -347,6 +317,8 @@ def main():
         args.evidence_dir = args.evidence_dir.resolve()
         args.evidence_dir.mkdir(parents=True, exist_ok=False)
     env={k:v for k,v in os.environ.items() if not k.upper().startswith('NEWPRESS_')}
+    if args.pg_bin:
+        env['PATH'] = str(args.pg_bin.resolve()) + os.pathsep + env.get('PATH', '')
     platform='/'.join(run(['go','env','GOOS','GOARCH'],cwd=ROOT,capture_output=True,text=True).stdout.split())
     with tempfile.TemporaryDirectory(prefix='newpress-ota-smoke-') as tmp:
         root=Path(tmp); key=root/'ephemeral-key'; package=root/'release'; seed=root/('seed.exe' if os.name=='nt' else 'seed')

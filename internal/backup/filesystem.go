@@ -26,9 +26,6 @@ type source struct {
 }
 
 func sources(cfg config.Config) ([]source, error) {
-	if cfg.DatabaseURL != "" {
-		return nil, errors.New("local backup requires file storage; use PostgreSQL backup tools together with media and deployment backups for database mode")
-	}
 	result := []source{{name: "data", path: cfg.DataDir}, {name: "themes", path: cfg.ThemesDir}, {name: "plugins", path: cfg.PluginsDir}}
 	for index := range result {
 		if strings.TrimSpace(result[index].path) == "" {

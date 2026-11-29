@@ -28,6 +28,7 @@ function fixture(ticket = '', readOnly = false) {
   const window = { events: {}, addEventListener(name, fn) { this.events[name] = fn; },
     ChunnelAdminUI: { savebar: () => null, paintSavebar: (node, state) => { node.state = state; } } };
   const root = { dataset: { readonly: String(readOnly), csrf: 'test-csrf' }, querySelectorAll: () => [], querySelector(selector) {
+    if(selector==='[data-update-history]')return null;
     const name = /^\[data-update-([\w-]+)\]$/.exec(selector)?.[1]; return name ? get(name) : null;
   } };
   vm.runInNewContext(source, { window, document: {querySelector:()=>root,createElement:node,addEventListener(name,fn){documentEvents[name]=fn;}},AbortSignal,AbortController,HTMLInputElement:Input,HTMLSelectElement:class{},HTMLTextAreaElement:class{},

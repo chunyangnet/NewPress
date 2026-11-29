@@ -2,6 +2,7 @@ import {required,input} from './ledger-admin-dom';
 import {PluginRequests} from '../shared/plugin-requests';
 import {PluginRequestError,pluginError} from '../shared/plugin-data-common';
 import {apiError} from '../shared/plugin-runtime-data';
+import {updateHistoryPanel} from './update-history';
 import {phases,busyPhases,terminal,updatePolicy,updateSnapshot,updateState,updateAcknowledgment,updateTicket} from '../shared/update-data';
 import type {UpdatePolicy,UpdateSnapshot,UpdateState,UpdateExtensionSummary} from '../shared/update-data';
 type PolicyDraft=Pick<UpdatePolicy,'auto_check'|'check_interval_minutes'|'observation_seconds'>;
@@ -23,6 +24,7 @@ type PolicyDraft=Pick<UpdatePolicy,'auto_check'|'check_interval_minutes'|'observ
   let policyBase:UpdatePolicy|null = null, latestPolicy:UpdatePolicy|null = null, policyEpoch = 0, policySaving = false, policyConflict = false;
   let policyMessage = '', policyError = false;
   let extensionSignature = '';
+  const history=updateHistoryPanel(root,api,action,()=>readOnly||sending||loginRequired||disposed||!requests.active||!!unconfirmedStart||busyPhases.has(state.phase)||protectedRelease());
   function policyDraft():PolicyDraft {
     return { auto_check: policyInputs.auto_check.checked,
       check_interval_minutes: policyInputs.check_interval_minutes.valueAsNumber,
@@ -65,6 +67,7 @@ type PolicyDraft=Pick<UpdatePolicy,'auto_check'|'check_interval_minutes'|'observ
   function feedback(message:string, error = false) { $('feedback').textContent = message; $('feedback').hidden = !message; $('feedback').className = `np-update-feedback ${error ? 'is-error' : 'is-success'}`; }
   function requireLogin() {
     loginRequired = true;
+    history.retire();
     $('extensions').hidden = true;
     $('extension-list').replaceChildren();
     extensionSignature = '';
@@ -87,6 +90,7 @@ type PolicyDraft=Pick<UpdatePolicy,'auto_check'|'check_interval_minutes'|'observ
   }
   function protectedRelease() { return state.phase === 'completed' && Date.parse(state.protected_until || '') > Date.now(); }
   function controls() {
+    history.controls();
     const busy = busyPhases.has(state.phase) || protectedRelease() || sending || loginRequired || !!unconfirmedStart || disposed || !requests.active;
     $<HTMLFieldSetElement>('fields').disabled = readOnly || busy;
     settingsController?.refresh(true);
@@ -304,7 +308,7 @@ type PolicyDraft=Pick<UpdatePolicy,'auto_check'|'check_interval_minutes'|'observ
   });
   function schedule(){clearTimeout(pollTimer);if(!disposed&&requests.active&&!sending&&(!loginRequired||ticket))pollTimer=setTimeout(poll,busyPhases.has(state.phase)||reconnects||unconfirmedStart?1000:5000);}
   async function poll(){if(disposed||!requests.active||sending||polling||loginRequired&&!ticket)return;polling=true;const at=lifecycle;try{await refresh();}finally{if(at===lifecycle){polling=false;schedule();}}}
-  const retire=()=>{lifecycle++;readEpoch++;clearTimeout(pollTimer);requests.suspend();polling=false;sending=false;policySaving=false;};
+  const retire=()=>{lifecycle++;readEpoch++;clearTimeout(pollTimer);requests.suspend();polling=false;sending=false;policySaving=false;history.retire();};
   window.addEventListener('pagehide',retire,{signal:eventScope.signal});
   window.addEventListener('pageshow',event=>{if(event.persisted&&!disposed){requests.resume();settingsController?.fail('页面已恢复，请核对上次操作。');controls();void poll();}},{signal:eventScope.signal});
   const session=()=>{retire();requests.resume();input($<HTMLFormElement>('source'),'token').value='';requireLogin();void poll();};

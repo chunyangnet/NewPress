@@ -18,8 +18,8 @@
         <div class="np-update-notes" hidden data-update-notes-wrap><span>本次更新</span><p data-update-notes></p></div>
         <div class="np-update-release-actions"><button class="np-update-button" type="button" data-update-check {{if .Admin.ReadOnly}}disabled{{end}}>{{template "icon" "refresh-cw"}}检查核心更新</button><span data-update-source-label>{{if .Updates.Source.Official}}GitHub / Gitee 公开双源{{else}}Gitee 私有发布源{{end}}</span></div>
         <div class="np-update-install" data-update-install hidden>
-          <label><input type="checkbox" data-update-backup>我已确认站点与数据库备份可恢复，允许短暂重启。</label>
-          <p>文件模式会自动生成恢复包。PostgreSQL 需要数据库和站点文件恢复回执。观察期内检查失败将恢复原版本。</p>
+          <label><input type="checkbox" data-update-backup>自动备份并验证恢复，允许短暂停机完成更新。</label>
+          <p>数据库与站点文件会自动备份，恢复验证通过后继续安装。备份或健康检查失败时恢复原版本；备份耗时取决于站点大小。</p>
           <button class="np-update-button is-primary" type="button" data-update-start disabled>{{template "icon" "arrow-down-to-line"}}安装更新</button>
         </div>
       </section>
@@ -61,6 +61,21 @@
           </fieldset>
         </form>
       </section>
+      <details class="np-update-history np-update-policy" data-update-history>
+        <summary><strong>历史占用与保留</strong><span data-history-summary>展开查看历史占用</span></summary>
+        <p>自动轮替保留最近的备份和历史版本。当前版本、上一可回退版本及最近一次备份始终保留。</p>
+        <form data-history-form>
+          <fieldset data-history-fields {{if .Admin.ReadOnly}}disabled{{end}}>
+            <div class="np-policy-durations">
+              <div><label for="history-backups">保留备份</label><div class="np-policy-number"><input id="history-backups" data-history-backups type="number" min="1" max="20" step="1" value="3" required><span>份</span></div></div>
+              <div><label for="history-releases">保留历史版本</label><div class="np-policy-number"><input id="history-releases" data-history-releases type="number" min="1" max="20" step="1" value="3" required><span>个</span></div></div>
+            </div>
+            <div class="np-history-actions"><button type="submit" class="np-update-button" data-history-save>保存保留规则</button><button type="button" class="np-update-text-button" data-history-refresh>刷新占用</button><button type="button" class="np-update-text-button" data-history-cleanup>按规则清理</button></div>
+          </fieldset>
+        </form>
+        <p role="status" data-history-message></p>
+        <ul class="np-history-list" data-history-list></ul>
+      </details>
       <section class="np-update-progress-panel" aria-label="更新进度">
         <div class="np-update-section-label"><span>02 / 更新进度</span><span class="np-update-connection" data-update-connection><i></i>实时同步</span></div>
         <div class="np-update-progress-title"><div><h2 data-update-phase>准备就绪</h2><p data-update-detail>配置更新源，然后检查可用版本。</p></div><div class="np-update-percent"><b data-update-percent>0</b><span>%</span></div></div>
