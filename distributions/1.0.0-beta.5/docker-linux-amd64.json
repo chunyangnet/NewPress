@@ -1,0 +1,57 @@
+{
+  "images": {
+    "app": {
+      "tag": "newpress:1.0.0-beta.5-amd64",
+      "id": "sha256:44a6d0363ae9c241096e2e0fac49cbf53377415e2b6e57ed35959305e0237d25"
+    },
+    "postgres": {
+      "tag": "newpress-postgres:1.0.0-beta.5-amd64",
+      "id": "sha256:dfcfc472c53d65cd11cabb4fb148c3ba7403093aab47399938abeb9f2f5da7e4"
+    },
+    "proxy": {
+      "tag": "newpress-nginx:1.0.0-beta.5-amd64",
+      "id": "sha256:8fcd40d22f83d8e47a2623b951a2d63de30273103f3a1ae0c1aa83dd0ce358a2"
+    },
+    "redis": {
+      "tag": "newpress-redis:1.0.0-beta.5-amd64",
+      "id": "sha256:eaeb8b26a8d869b144135bef80d96e6d68c81b1152b2e71003c754f81af61029"
+    }
+  },
+  "sha256": "47bf90b9fdf2783e4254361671c8afb54bb31a1f0d509a1f9d5986cd91dc5665",
+  "size": 272640062,
+  "parts": [
+    {
+      "name": "newpress-1.0.0-beta.5-linux-amd64-docker.tar.gz.part000",
+      "size": 50331648,
+      "sha256": "348f3b851496f3d32290820c0cdf6606eebb13662448cea31cabbf88589098dd"
+    },
+    {
+      "name": "newpress-1.0.0-beta.5-linux-amd64-docker.tar.gz.part001",
+      "size": 50331648,
+      "sha256": "4ddad54f7441001f5a3ba16d2d88dfb513b251129d7b597c5db34fcce7bedca3"
+    },
+    {
+      "name": "newpress-1.0.0-beta.5-linux-amd64-docker.tar.gz.part002",
+      "size": 50331648,
+      "sha256": "674e8e7044b10742e242df940114d0f871b798bc1c343b697994d7e8e9de3681"
+    },
+    {
+      "name": "newpress-1.0.0-beta.5-linux-amd64-docker.tar.gz.part003",
+      "size": 50331648,
+      "sha256": "206d71ea0eb7f11f969b9f8fee44b7e4548fc195c6729dc70055345ce9db1a62"
+    },
+    {
+      "name": "newpress-1.0.0-beta.5-linux-amd64-docker.tar.gz.part004",
+      "size": 50331648,
+      "sha256": "201de4d5c2b2f0b9690094f5c7cb91338b5f5ec24ef35bef3215a482b231c95e"
+    },
+    {
+      "name": "newpress-1.0.0-beta.5-linux-amd64-docker.tar.gz.part005",
+      "size": 20981822,
+      "sha256": "e6a7bc3c6d00739dfa51675ffa2bca7cbb6be2234a49c43208d18c0fcefb13ed"
+    }
+  ],
+  "mirrors": {
+    "github": "https://github.com/chunyangnet/NewPress/releases/download/v1.0.0-beta.5"
+  }
+}
