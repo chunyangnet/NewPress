@@ -32,9 +32,13 @@ const (
 )
 
 func newGitee() *giteeClient {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.ResponseHeaderTimeout = giteeResponseHeaderTimeout
-	transport.MaxResponseHeaderBytes = giteeMaxResponseHeaderBytes
+	transport := http.DefaultTransport
+	if standard, ok := transport.(*http.Transport); ok {
+		bounded := standard.Clone()
+		bounded.ResponseHeaderTimeout = giteeResponseHeaderTimeout
+		bounded.MaxResponseHeaderBytes = giteeMaxResponseHeaderBytes
+		transport = bounded
+	}
 	return &giteeClient{base: "https://gitee.com/api/v5", client: &http.Client{Transport: transport, Timeout: giteeRequestTimeout, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}, public: safehttp.ClientWithHeaderTimeout(giteeRequestTimeout, giteeResponseHeaderTimeout), repositories: officialRepositories()}
 }
 

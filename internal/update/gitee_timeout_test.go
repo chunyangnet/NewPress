@@ -23,6 +23,30 @@ func TestGiteeClientBoundsResponseHeadersWithoutShorteningDownloads(t *testing.T
 	}
 }
 
+type giteeWrappedTransport struct{ http.RoundTripper }
+
+func TestGiteeClientPreservesWrappedDefaultTransport(t *testing.T) {
+	original := http.DefaultTransport
+	wrapped := &giteeWrappedTransport{original}
+	http.DefaultTransport = wrapped
+	t.Cleanup(func() { http.DefaultTransport = original })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	client := newGitee()
+	if client.client.Transport != wrapped {
+		t.Fatal("custom default transport was not retained")
+	}
+	client.base = server.URL
+	response, err := client.get(t.Context(), testSource(), "/commits/main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+}
+
 func TestGiteeHeaderTimeoutRejectsStalledSource(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
