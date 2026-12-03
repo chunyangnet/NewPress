@@ -101,6 +101,20 @@ func TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections(t *testing.T
 	if err != nil || len(counted.queries) != 1 || counted.queries[0].Limit != pageSize || len(view.Featured) != 0 {
 		t.Fatalf("hidden modules still read recommendations: %v %+v", err, counted.queries)
 	}
+	// The renewed search banner includes editorial picks even on a search-only layout.
+	values["home_search_banner_visibility"] = "both"
+	for _, style := range []string{"classic", "liquid-glass", "renewed"} {
+		values["visual_style"] = style
+		counted.queries = nil
+		view, err = s.homePage(httptest.NewRequest(http.MethodGet, "https://example.test/", nil), values)
+		if err != nil || len(counted.queries) != 1 {
+			t.Fatalf("%s search banner: %v %+v", style, err, counted.queries)
+		}
+		if got := len(view.Featured) > 0; got != (style == "renewed") {
+			t.Errorf("%s search banner has featured posts = %t", style, got)
+		}
+	}
+
 }
 
 func TestHomeLayoutSnapshotRespectsPlacementAndFreshSettings(t *testing.T) {

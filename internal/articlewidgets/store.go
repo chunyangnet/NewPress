@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
 
 	"newpress.local/newpress/internal/dirlock"
 	"newpress.local/newpress/internal/packagefs"
@@ -47,7 +46,7 @@ type State struct {
 	PendingSelf  bool    `json:"pending_self"`
 }
 type Store struct {
-	mu     sync.Mutex
+	mu     storeMutex
 	path   string
 	memory map[string]Record
 }
@@ -77,14 +76,19 @@ func scopedKey(ctx context.Context, post, author int64, c Config) string {
 // all processes, including SQL deployments that share the configured data dir.
 // Files are sharded per component so reads/writes never scan all site votes.
 func (s *Store) transact(ctx context.Context, post, author int64, c Config, fn func(*Record, func() error) error) error {
+	return s.withRecord(ctx, post, author, c, false, fn)
+}
+
+// A read-only callback may inspect the record only while its exclusive lock is
+// held. Mutations retain their private copy and the existing commit boundary.
+func (s *Store) withRecord(ctx context.Context, post, author int64, c Config, readOnly bool, fn func(*Record, func() error) error) error {
 	if post < 1 || author < 1 || c.Validate() != nil {
 		return ErrInvalid
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.LockContext(ctx); err != nil {
 		return err
 	}
+	defer s.mu.Unlock()
 	k := scopedKey(ctx, post, author, c)
 	d := Record{Version: 1, Fingerprint: c.InteractionFingerprint(), Author: author, Votes: map[string]int{}, Claims: map[string]Claim{}}
 	path := ""
@@ -121,13 +125,20 @@ func (s *Store) transact(ctx context.Context, post, author int64, c Config, fn f
 			return err
 		}
 	} else if prior, ok := s.memory[k]; ok {
-		raw, _ := json.Marshal(prior)
-		_ = json.Unmarshal(raw, &d)
+		if readOnly {
+			d = prior
+		} else {
+			raw, _ := json.Marshal(prior)
+			_ = json.Unmarshal(raw, &d)
+		}
 	}
 	if d.Version != 1 || d.Fingerprint != c.InteractionFingerprint() || d.Author != author || d.Votes == nil || d.Claims == nil || len(d.Votes) > 50000 || len(d.Claims) > 10000 {
 		return ErrInvalid
 	}
 	persist := func() error {
+		if readOnly {
+			return ErrInvalid
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -164,48 +175,25 @@ func (s *Store) transact(ctx context.Context, post, author int64, c Config, fn f
 		}
 		return nil
 	}
+	if err := checkWriteAuthorization(ctx); err != nil {
+		return err
+	}
 	return fn(&d, persist)
 }
 
 func snapshot(d *Record, c Config, actor string) State {
-	n := len(c.Items)
-	if c.Kind == "rating" {
-		n = int(c.Max) + 1
-	}
-	st := State{Counts: make([]int, n), Active: d.Active, Choice: -1}
-	var sum int
-	for who, v := range d.Votes {
-		if v >= 0 && v < n {
-			st.Counts[v]++
-			st.Total++
-			sum += v
-		}
-		if who == actor {
-			st.Participated = true
-			st.Choice = v
-		}
-	}
-	if st.Total > 0 {
-		st.Average = float64(sum) / float64(st.Total)
-	}
-	for who, cl := range d.Claims {
-		if cl.Done {
-			st.Claimed++
-		} else {
-			st.Pending++
-		}
-		if who == actor && cl.Done {
-			st.Participated = true
-		}
-		if who == actor && !cl.Done {
-			st.PendingSelf = true
-		}
-	}
+	// Writes have already crossed their commit boundary. Preserve their receipt
+	// snapshot even when the caller becomes cancelled immediately afterwards.
+	st, _ := snapshotContext(context.Background(), d, c, actor)
 	return st
 }
 func (s *Store) State(ctx context.Context, post, author int64, c Config, actor string) (State, error) {
 	var st State
-	err := s.transact(ctx, post, author, c, func(d *Record, _ func() error) error { st = snapshot(d, c, actor); return nil })
+	err := s.withRecord(ctx, post, author, c, true, func(d *Record, _ func() error) error {
+		var err error
+		st, err = snapshotContext(ctx, d, c, actor)
+		return err
+	})
 	return st, err
 }
 func (s *Store) Vote(ctx context.Context, post, author int64, c Config, actor string, value int) (State, error) {
@@ -221,6 +209,9 @@ func (s *Store) Vote(ctx context.Context, post, author int64, c Config, actor st
 			return ErrCapacity
 		}
 		d.Votes[actor] = value
+		if err := checkWriteAuthorization(ctx); err != nil {
+			return err
+		}
 		if err := persist(); err != nil {
 			return err
 		}
@@ -264,6 +255,9 @@ func (s *Store) Activate(ctx context.Context, post, author int64, c Config, ledg
 			d.Amount, d.Precision, d.SettingsVersion = amount, cfg.Precision, cfg.Version
 		}
 		d.Active = active
+		if err := checkWriteAuthorization(ctx); err != nil {
+			return err
+		}
 		return persist()
 	})
 }
@@ -280,11 +274,35 @@ func (s *Store) Claim(ctx context.Context, post, author, user int64, c Config, l
 			st = snapshot(d, c, actor)
 			return nil
 		}
-		if !d.Active || d.Amount < 1 || !exists && len(d.Claims) >= c.Count {
+		complete := func() error {
+			cl.Done = true
+			d.Claims[actor] = cl
+			if err := persist(); err != nil {
+				return err
+			}
+			st = snapshot(d, c, actor)
+			return nil
+		}
+		if !d.Active {
+			if !exists || d.Amount < 1 {
+				return ErrClosed
+			}
+			// Pausing forbids a new debit, but an earlier ambiguous transfer
+			// may already be committed. Recover only its verified receipt.
+			found, err := confirmedClaimReceipt(ctx, ledger, virtualcurrency.TransferInput{UserID: author, RecipientID: user, Amount: d.Amount, RequestID: cl.RequestID}, claimRequestID(ctx, post, author, c, actor))
+			if err != nil {
+				return err
+			}
+			if !found {
+				return ErrClosed
+			}
+			return complete()
+		}
+		if d.Amount < 1 || !exists && len(d.Claims) >= c.Count {
 			return ErrClosed
 		}
 		if !exists {
-			cl = Claim{RequestID: "npw_" + digest(scopedKey(ctx, post, author, c)+":"+actor)}
+			cl = Claim{RequestID: claimRequestID(ctx, post, author, c, actor)}
 			d.Claims[actor] = cl
 			if err := persist(); err != nil {
 				return err
@@ -292,6 +310,17 @@ func (s *Store) Claim(ctx context.Context, post, author, user int64, c Config, l
 		}
 		// The durable intent reserves a slot BEFORE the atomic ledger transfer.
 		// The same request ID replays its receipt after a timeout or crash.
+		if err := checkWriteAuthorization(ctx); err != nil {
+			// No transfer was attempted. Release only this call's new intent;
+			// an older pending intent may represent an ambiguous ledger result.
+			if !exists {
+				delete(d.Claims, actor)
+				if cleanupErr := persist(); cleanupErr != nil {
+					return errors.Join(err, cleanupErr)
+				}
+			}
+			return err
+		}
 		result, err := ledger.Transfer(ctx, virtualcurrency.TransferInput{UserID: author, RecipientID: user, Amount: d.Amount, ExpectedVersion: d.SettingsVersion, RequestID: cl.RequestID})
 		if err != nil {
 			if errors.Is(err, virtualcurrency.ErrConflict) || errors.Is(err, virtualcurrency.ErrInsufficient) || errors.Is(err, virtualcurrency.ErrDisabled) || errors.Is(err, virtualcurrency.ErrTransferDisabled) || errors.Is(err, virtualcurrency.ErrBalanceLimit) || errors.Is(err, virtualcurrency.ErrRateLimit) || errors.Is(err, virtualcurrency.ErrInvalid) {
@@ -305,13 +334,7 @@ func (s *Store) Claim(ctx context.Context, post, author, user int64, c Config, l
 		if result.Sent.UserID != author || result.Received.UserID != user || result.Sent.Delta != -d.Amount || result.Received.Delta != d.Amount {
 			return ErrInvalid
 		}
-		cl.Done = true
-		d.Claims[actor] = cl
-		if err := persist(); err != nil {
-			return err
-		}
-		st = snapshot(d, c, actor)
-		return nil
+		return complete()
 	})
 	return st, err
 }

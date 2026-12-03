@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"log/slog"
@@ -44,19 +45,36 @@ func (s *Server) adminAppearanceSubmit(writer http.ResponseWriter, request *http
 			s.renderAppearance(writer, request, http.StatusBadRequest, principal, false, nil, adminNotice{"导入文件格式不正确", "error"})
 			return
 		}
+		defer request.MultipartForm.RemoveAll()
 	} else if err := request.ParseForm(); err != nil {
 		s.renderAppearance(writer, request, http.StatusBadRequest, principal, false, nil, adminNotice{"设置请求格式不正确", "error"})
+		return
+	}
+	if request.Context().Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
+	request, ok = s.freshSessionRequest(writer, request)
+	if !ok {
+		return
+	}
+	principal, _, ok = s.requireAdminPageCapability(writer, request, auth.CapabilityAppearanceManage)
+	if !ok {
 		return
 	}
 	if !s.auth.CheckCSRF(principal, request.FormValue("csrf_token")) {
 		writeJSON(writer, http.StatusForbidden, map[string]string{"error": "csrf_validation_failed"})
 		return
 	}
+	request = request.WithContext(s.settingsWriteContext(request, auth.CapabilityAppearanceManage, request.FormValue("csrf_token")))
 
 	action := request.FormValue("action")
 	switch action {
 	case "reset":
-		if _, err := s.themes.ResetSettingsRevision(request.FormValue("revision")); errors.Is(err, theme.ErrSettingsRevisionConflict) {
+		_, err := s.themes.ResetSettingsRevisionContext(request.Context(), request.FormValue("revision"))
+		if s.settingsWriteAccessError(writer, request, err) {
+			return
+		}
+		if errors.Is(err, theme.ErrSettingsRevisionConflict) {
 			s.renderAppearance(writer, request, http.StatusConflict, principal, false, nil, adminNotice{"主题已变化，请刷新后核对再恢复默认。", "error"})
 			return
 		} else if err != nil {
@@ -64,7 +82,7 @@ func (s *Server) adminAppearanceSubmit(writer http.ResponseWriter, request *http
 			s.renderAppearance(writer, request, http.StatusInternalServerError, principal, false, nil, adminNotice{"恢复默认设置失败", "error"})
 			return
 		}
-		http.Redirect(writer, request, "/admin/appearance/?notice=reset", http.StatusSeeOther)
+		s.redirectSettingsWrite(writer, request, "/admin/appearance/?notice=reset")
 	case "import":
 		file, _, err := request.FormFile("settings_file")
 		if err != nil {
@@ -72,18 +90,37 @@ func (s *Server) adminAppearanceSubmit(writer http.ResponseWriter, request *http
 			return
 		}
 		defer file.Close()
-		if _, fieldErrors, err := s.themes.ImportSettingsRevision(file, request.FormValue("revision")); err != nil {
+		_, fieldErrors, err := s.themes.ImportSettingsRevisionContext(request.Context(), file, request.FormValue("revision"))
+		if s.settingsWriteAccessError(writer, request, err) {
+			return
+		}
+		if errors.Is(err, theme.ErrSettingsRevisionConflict) {
+			s.renderAppearance(writer, request, http.StatusConflict, principal, false, nil, adminNotice{"主题已在其他窗口更新，请刷新后核对再导入。", "error"})
+			return
+		}
+		if err != nil {
 			s.renderAppearance(writer, request, http.StatusUnprocessableEntity, principal, false, fieldErrors, adminNotice{"导入失败：" + err.Error(), "error"})
 			return
 		}
-		http.Redirect(writer, request, "/admin/appearance/?notice=imported", http.StatusSeeOther)
+		if len(fieldErrors) > 0 {
+			s.renderAppearance(writer, request, http.StatusUnprocessableEntity, principal, false, fieldErrors, adminNotice{"导入设置引用的资源不可用，请检查标记字段。", "error"})
+			return
+		}
+		s.redirectSettingsWrite(writer, request, "/admin/appearance/?notice=imported")
 	case "save":
-		values, fieldErrors := s.themes.ParseSettingsForm(request.Form)
+		values, fieldErrors, err := s.themes.ParseSettingsFormContext(request.Context(), request.Form)
+		if err != nil && s.settingsWriteAccessError(writer, request, err) {
+			return
+		}
 		if len(fieldErrors) > 0 {
 			s.renderAppearance(writer, request, http.StatusUnprocessableEntity, principal, false, fieldErrors, adminNotice{"有些设置未通过校验，请检查标记字段", "error"})
 			return
 		}
-		if _, fieldErrors, err := s.saveAppearanceSettings(request.FormValue("revision"), values); errors.Is(err, theme.ErrSettingsRevisionConflict) {
+		_, fieldErrors, err = s.saveAppearanceSettings(request.Context(), request.FormValue("revision"), values)
+		if s.settingsWriteAccessError(writer, request, err) {
+			return
+		}
+		if errors.Is(err, theme.ErrSettingsRevisionConflict) {
 			s.renderAppearance(writer, request, http.StatusConflict, principal, false, nil, adminNotice{"主题已在其他窗口更新，请刷新后核对再保存。", "error"})
 			return
 		} else if err != nil {
@@ -94,7 +131,7 @@ func (s *Server) adminAppearanceSubmit(writer http.ResponseWriter, request *http
 			s.renderAppearance(writer, request, http.StatusUnprocessableEntity, principal, false, fieldErrors, adminNotice{"有些设置未通过校验", "error"})
 			return
 		}
-		http.Redirect(writer, request, "/admin/appearance/?notice=saved", http.StatusSeeOther)
+		s.redirectSettingsWrite(writer, request, "/admin/appearance/?notice=saved")
 	default:
 		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "unknown_settings_action"})
 	}
@@ -107,12 +144,21 @@ func (s *Server) adminAppearanceExport(writer http.ResponseWriter, request *http
 	if _, ok := s.strictAPIQuery(writer, request, nil); !ok {
 		return
 	}
-	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-	writer.Header().Set("Content-Disposition", `attachment; filename="`+s.themes.Active().Slug+`-settings.json"`)
-	writer.Header().Set("Cache-Control", "no-store")
-	if err := s.themes.ExportSettings(writer); err != nil {
-		slog.Error("export theme settings", "error", err)
+	access := func() error { return s.adminReadAccess(request, auth.CapabilityAppearanceManage) }
+	snapshot, err := s.themes.SettingsSnapshotContext(request.Context())
+	if err != nil {
+		s.diagnosticReadError(writer, request, err)
+		return
 	}
+	var encoded bytes.Buffer
+	if err := snapshot.Export(&encoded); err != nil {
+		slog.Error("export theme settings", "error", err)
+		if s.recheckDiagnosticPage(writer, request, access) {
+			s.renderError(writer, http.StatusInternalServerError, "主题设置暂时无法导出，请稍后重试")
+		}
+		return
+	}
+	s.writeSettingsExport(writer, request, snapshot.Theme+"-settings.json", encoded.Bytes(), access)
 }
 
 type adminNotice struct {
@@ -121,13 +167,17 @@ type adminNotice struct {
 }
 
 func (s *Server) renderAppearance(writer http.ResponseWriter, request *http.Request, status int, principal auth.Principal, readOnly bool, fieldErrors map[string]string, notice adminNotice) {
+	access := func() error { return s.diagnosticPageAccess(request, principal, auth.CapabilityAppearanceManage) }
+	check := func() bool { return s.recheckDiagnosticPage(writer, request, access) }
+	if !check() {
+		return
+	}
 	data := s.baseViewFor(writer, "外观与主题设置", "使用结构化设置定制当前主题", "/admin/appearance/")
 	data.BodyClass = "is-admin is-admin-appearance"
 	data.ActiveNav = "account"
 	data.IsAdmin = true
-	data.Admin = s.adminView("appearance", principal, readOnly)
-	data.Admin.Settings = s.themes.SettingsSnapshot()
-	data.HomeEditor = s.homeLayoutEditor(data.Admin.Settings.Values)
+	data.Admin = s.adminViewContext(request.Context(), "appearance", principal, readOnly)
+	data.HomeEditor = s.homeLayoutEditor(request.Context(), data.Admin.Settings.Values)
 	data.HomeCustomBlocks = layout.EditorCustomJSON(data.Admin.Settings.Values)
 	visible := map[string]bool{}
 	for _, group := range data.Admin.Settings.Groups {
@@ -151,7 +201,7 @@ func (s *Server) renderAppearance(writer http.ResponseWriter, request *http.Requ
 	data.Admin.FieldErrors = fieldErrors
 	data.Admin.Notice = notice.Message
 	data.Admin.NoticeTone = notice.Tone
-	s.render(writer, status, "admin-appearance", data)
+	s.renderChecked(writer, status, "admin-appearance", data, request, check, access)
 }
 
 func (s *Server) themeSettingsCSS(writer http.ResponseWriter, request *http.Request) {

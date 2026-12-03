@@ -65,5 +65,6 @@ func (m *Manager) LoadSource(source string) error {
 	m.templates, m.settingsSchema, m.translations = prepared.templates, prepared.schema, prepared.translations
 	m.assetRevision, m.assetHashes, m.assetOwners = prepared.assets.revision, prepared.assets.files, prepared.owners
 	m.settings, m.settingsUpdatedAt, m.settingsStoreVersion = settings, at, version
+	m.generation[m.active]++
 	return nil
 }

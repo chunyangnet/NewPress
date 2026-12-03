@@ -218,14 +218,14 @@ func (s *Server) renderAdminDashboard(writer http.ResponseWriter, request *http.
 	themes := []theme.Manifest(nil)
 	if readOnly || principal.Can(auth.CapabilityPluginsManage) || principal.Can(auth.CapabilitySystemRead) {
 		var pluginErr error
-		plugins, pluginErr = s.plugins.List()
+		plugins, pluginErr = s.plugins.ListContext(request.Context())
 		if pluginErr != nil {
 			slog.Error("list plugins for dashboard", "error", pluginErr)
 		}
 	}
 	if readOnly || principal.Can(auth.CapabilityAppearanceManage) || principal.Can(auth.CapabilitySystemRead) {
 		var themeErr error
-		themes, themeErr = s.themes.List()
+		themes, themeErr = s.themes.ListContext(request.Context())
 		if themeErr != nil {
 			slog.Error("list themes for dashboard", "error", themeErr)
 		}
@@ -285,7 +285,7 @@ func (s *Server) renderAdminDashboard(writer http.ResponseWriter, request *http.
 	data.BodyClass = "is-admin"
 	data.ActiveNav = "account"
 	data.IsAdmin = true
-	data.Admin = s.adminView("dashboard", principal, readOnly)
+	data.Admin = s.adminViewWithSnapshotsContext(request.Context(), "dashboard", principal, readOnly, nil, &plugins)
 	data.Admin.PluginCount = len(plugins)
 	data.Admin.ThemeCount = len(themes)
 	data.Admin.Notice = notice.Message

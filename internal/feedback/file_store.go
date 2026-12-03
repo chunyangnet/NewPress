@@ -1,7 +1,6 @@
 package feedback
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -10,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"sync"
 	"time"
 
 	"newpress.local/newpress/internal/packagefs"
@@ -21,7 +19,7 @@ type fileState struct {
 	Boards []Board `json:"boards"`
 }
 type FileStore struct {
-	mu     sync.RWMutex
+	mu     storeRWMutex
 	path   string
 	boards map[string]Board
 	digest [32]byte
@@ -29,21 +27,21 @@ type FileStore struct {
 }
 
 func (s *FileStore) Ready(ctx context.Context) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return err
 	}
+	defer s.mu.RUnlock()
 	return s.unchanged()
 }
 
-func decode(b []byte, target any) error {
-	// Validate the original bytes before decoding can replace damaged Unicode
-	// or let differently cased keys overwrite the same persisted field.
-	if err := packagefs.DecodeJSONInto(bytes.NewReader(b), MaxDocumentBytes, "feedback state", target); err != nil {
-		return ErrInvalid
+func decode[T any](data []byte, limit int64) (T, error) {
+	// Validate the bytes already owned by the caller before decoding can
+	// replace damaged Unicode or accept differently cased duplicate fields.
+	value, err := packagefs.DecodeJSONBytesWithNumbers[T](data, limit, "feedback state")
+	if err != nil {
+		return value, ErrInvalid
 	}
-	return nil
+	return value, nil
 }
 func NewFileStore(path string) (*FileStore, error) {
 	s := &FileStore{path: path, boards: map[string]Board{}}
@@ -57,8 +55,8 @@ func NewFileStore(path string) (*FileStore, error) {
 	if !exists {
 		return s, nil
 	}
-	var state fileState
-	if err = decode(b, &state); err != nil {
+	state, err := decode[fileState](b, MaxDocumentBytes)
+	if err != nil {
 		return nil, err
 	}
 	if state.Schema != 1 || len(state.Boards) > MaxBoards {
@@ -112,11 +110,10 @@ func (s *FileStore) unchanged() error {
 	return nil
 }
 func (s *FileStore) List(ctx context.Context) ([]Board, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return nil, err
 	}
+	defer s.mu.RUnlock()
 	result := make([]Board, 0, len(s.boards))
 	for _, c := range s.boards {
 		result = append(result, Header(c))
@@ -125,11 +122,10 @@ func (s *FileStore) List(ctx context.Context) ([]Board, error) {
 	return result, nil
 }
 func (s *FileStore) Get(ctx context.Context, slug string) (Board, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return Board{}, err
 	}
+	defer s.mu.RUnlock()
 	c, ok := s.boards[slug]
 	if !ok {
 		return Board{}, ErrNotFound
@@ -137,9 +133,12 @@ func (s *FileStore) Get(ctx context.Context, slug string) (Board, error) {
 	return Clone(c), nil
 }
 func (s *FileStore) Apply(ctx context.Context, slug string, a Actor, cmd Command, now time.Time) (Result, error) {
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return Result{}, err
+	}
 	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	a, err := ResolveWriteActor(ctx, a)
+	if err != nil {
 		return Result{}, err
 	}
 	if err := s.unchanged(); err != nil {
@@ -156,6 +155,15 @@ func (s *FileStore) Apply(ctx context.Context, slug string, a Actor, cmd Command
 		return Result{}, err
 	}
 	if result.Replay {
+		if err := RecheckWriteActor(ctx, old, slug, a, cmd, now, next, result); err != nil {
+			return Result{}, err
+		}
+		if err := s.unchanged(); err != nil {
+			return Result{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
 		return result, nil
 	}
 	state := fileState{Schema: 1, Boards: make([]Board, 0, len(s.boards)+1)}
@@ -196,16 +204,23 @@ func (s *FileStore) Apply(ctx context.Context, slug string, a Actor, cmd Command
 		if closeErr != nil {
 			return Result{}, closeErr
 		}
-		if err = ctx.Err(); err != nil {
+		if err = RecheckWriteActor(ctx, old, slug, a, cmd, now, next, result); err != nil {
 			return Result{}, err
 		}
+		// Session resolution can wait while another instance replaces this
+		// file. Preserve the final optimistic conflict check after that wait.
 		if err = s.unchanged(); err != nil {
+			return Result{}, err
+		}
+		if err = ctx.Err(); err != nil {
 			return Result{}, err
 		}
 		if err = packagefs.ReplaceRegularFileNoSymlink(f.Name(), s.path); err != nil {
 			return Result{}, err
 		}
 		s.digest, s.exists = sha256.Sum256(b), true
+	} else if err = RecheckWriteActor(ctx, old, slug, a, cmd, now, next, result); err != nil {
+		return Result{}, err
 	}
 	s.boards[slug] = next
 	return result, nil

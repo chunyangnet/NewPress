@@ -75,7 +75,9 @@ func (s *FileStore) CountApprovedByPost(ctx context.Context, postIDs []int64) (m
 	if len(counts) == 0 {
 		return counts, nil
 	}
-	s.mu.RLock()
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer s.mu.RUnlock()
 	scanned := 0
 	for _, c := range s.items {

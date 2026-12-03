@@ -1,6 +1,9 @@
 package presentation
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Fixtures are deterministic, non-sensitive examples for independent theme
 // checks. They are data, not live account credentials or repository objects.
@@ -43,6 +46,7 @@ func Fixtures() map[string]Page {
 	notice := AnnouncementItem{ID: 1, Title: "学习指南公告", URL: "/announcements/1/", Pinned: true, Date: article.Post.PublishedAt}
 	rich.AnnouncementPage = AnnouncementPage{Items: []AnnouncementItem{notice}, Current: notice, Total: 1, Results: 1, Page: 1, Pages: 1, Paragraphs: []AnnouncementParagraph{{Text: "新增内容", Heading: true}, {Text: "欢迎阅读更新后的文档。"}}}
 	rich.Comments.AllowReplies, rich.Comments.MaxDepth = true, 5
+	rich.Comments.Items = slices.Clone(article.Comments.Items)
 	rich.Comments.Items[0].Children = []Comment{{ID: 2, ParentID: 1, AuthorName: "回复者", ContentHTML: "<p>示例回复</p>"}}
 	loginRequired := article
 	loginRequired.Comments.LoginRequired, loginRequired.Comments.RequireLogin = true, true

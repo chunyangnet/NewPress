@@ -12,10 +12,11 @@ import (
 	"time"
 
 	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/settingswrite"
 )
 
 type FileStore struct {
-	mu           sync.Mutex
+	mu           settingswrite.RWMutex
 	path         string
 	state        State
 	digest       [32]byte
@@ -99,11 +100,10 @@ func (s *FileStore) unchanged() error {
 }
 func (s *FileStore) Snapshot(ctx context.Context, now time.Time) (State, error) {
 	location := operationLocation(ctx, s.zone)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return State{}, err
 	}
+	defer s.mu.RUnlock()
 	if err := s.unchanged(); err != nil {
 		return State{}, err
 	}
@@ -113,11 +113,10 @@ func (s *FileStore) Snapshot(ctx context.Context, now time.Time) (State, error) 
 }
 func (s *FileStore) Apply(ctx context.Context, b Batch, now time.Time) error {
 	location := operationLocation(ctx, s.zone)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.LockContext(ctx); err != nil {
 		return err
 	}
+	defer s.mu.Unlock()
 	if err := s.unchanged(); err != nil {
 		return err
 	}

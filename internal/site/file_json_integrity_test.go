@@ -220,7 +220,7 @@ func TestSiteSettingsJSONUnicodeAndCaseCompatibility(t *testing.T) {
 				if err := manager.Export(&exported); err != nil {
 					t.Fatal(err)
 				}
-				decoded, _, err := decodeStoredDocument(exported.Bytes())
+				decoded, _, err := DecodeStoredDocument(exported.Bytes())
 				if err != nil || !reflect.DeepEqual(decoded, expected.Settings) {
 					t.Fatalf("valid settings changed after export/reopen: %v", err)
 				}

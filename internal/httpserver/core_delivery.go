@@ -22,7 +22,7 @@ func (s *Server) prepareCoreDelivery(w http.ResponseWriter, data *pageView) {
 		return
 	}
 	switch data.Kind {
-	case "account", "account-access", "billing", "shop", "notification-unsubscribe", "maintenance":
+	case "account", "account-access", "billing", "redeem", "shop", "notification-unsubscribe", "maintenance":
 		return
 	}
 	base, _ := s.cdn.CoreDelivery()

@@ -102,7 +102,7 @@ try {
     await page.reload(); await ready();
     await page.route('**/api/v1/admin/analytics?*', route => route.fulfill({ status, contentType: 'application/json', body: '{"error":{}}' }));
     await page.getByRole('button', { name: '刷新报告', exact: true }).click();
-    await page.getByRole('alert').waitFor();
+    await page.locator('.analytics-react-status[role=alert]').waitFor();
     assert.equal(await page.locator('[data-metric]').count(), 0);
     assert.equal(await page.locator('[data-analytics-report]').count(), 0);
     assert.equal(await page.locator('[data-analytics-fallback] table').count(), 0);

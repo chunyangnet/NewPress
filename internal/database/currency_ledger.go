@@ -113,7 +113,7 @@ func (s *CurrencyRepository) Credit(ctx context.Context, in virtualcurrency.Cred
 }
 
 func (s *CurrencyRepository) applyCurrencySingle(ctx context.Context, actor, user, delta, version int64, requestID, reason, kind, fp string, requireEnabled bool) (virtualcurrency.Entry, error) {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := beginRedemptionLedger(ctx, s.pool, pgx.TxOptions{})
 	if err != nil {
 		return virtualcurrency.Entry{}, err
 	}
@@ -126,7 +126,7 @@ func (s *CurrencyRepository) applyCurrencySingle(ctx context.Context, actor, use
 		if len(prior) != 1 {
 			return virtualcurrency.Entry{}, virtualcurrency.ErrStoreUnavailable
 		}
-		return prior[0], tx.Commit(ctx)
+		return prior[0], commitCurrencyWrite(ctx, s.pool, tx)
 	}
 	cfg, err := scanCurrencySettings(tx.QueryRow(ctx, `SELECT `+currencySettingsColumns+` FROM np_currency_settings WHERE id=1 AND currency_key=$1 FOR SHARE`, s.currencyKey()))
 	if err != nil {
@@ -159,7 +159,7 @@ func (s *CurrencyRepository) applyCurrencySingle(ctx context.Context, actor, use
 	if err = saveCurrencyBalance(ctx, tx, s.currencyKey(), user, entry.Balance); err != nil {
 		return virtualcurrency.Entry{}, err
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err = commitCurrencyWrite(ctx, s.pool, tx); err != nil {
 		return virtualcurrency.Entry{}, err
 	}
 	return entry, nil
@@ -182,7 +182,7 @@ func (s *CurrencyRepository) Transfer(ctx context.Context, in virtualcurrency.Tr
 		if len(prior) != 2 || prior[0].Kind != "transfer_out" || prior[1].Kind != "transfer_in" {
 			return virtualcurrency.TransferResult{}, virtualcurrency.ErrStoreUnavailable
 		}
-		return virtualcurrency.TransferResult{Sent: prior[0], Received: prior[1], Replayed: true}, tx.Commit(ctx)
+		return virtualcurrency.TransferResult{Sent: prior[0], Received: prior[1], Replayed: true}, commitCurrencyWrite(ctx, s.pool, tx)
 	}
 	cfg, err := scanCurrencySettings(tx.QueryRow(ctx, `SELECT `+currencySettingsColumns+` FROM np_currency_settings WHERE id=1 AND currency_key=$1 FOR SHARE`, s.currencyKey()))
 	if err != nil {
@@ -247,7 +247,7 @@ func (s *CurrencyRepository) Transfer(ctx context.Context, in virtualcurrency.Tr
 	if err = saveCurrencyBalance(ctx, tx, s.currencyKey(), in.RecipientID, received.Balance); err != nil {
 		return virtualcurrency.TransferResult{}, err
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err = commitCurrencyWrite(ctx, s.pool, tx); err != nil {
 		return virtualcurrency.TransferResult{}, err
 	}
 	return virtualcurrency.TransferResult{Sent: sent, Received: received}, nil
@@ -271,7 +271,7 @@ func (s *CurrencyRepository) Reward(ctx context.Context, in virtualcurrency.Rewa
 		if len(prior) != 1 {
 			return virtualcurrency.RewardResult{}, virtualcurrency.ErrStoreUnavailable
 		}
-		return virtualcurrency.RewardResult{Entry: prior[0], Replayed: true}, tx.Commit(ctx)
+		return virtualcurrency.RewardResult{Entry: prior[0], Replayed: true}, commitCurrencyWrite(ctx, s.pool, tx)
 	}
 	// Rewards serialize on the settings row so the site-wide issuance budget
 	// remains exact across accounts, processes, and reward sources.
@@ -299,6 +299,9 @@ func (s *CurrencyRepository) Reward(ctx context.Context, in virtualcurrency.Rewa
 		if err == nil && now.Before(cfg.CheckInRule().Next(last.CreatedAt)) {
 			// Roll back the unused request reservation; a different request during
 			// the same interval returns the existing receipt, never another credit.
+			if err = checkCurrencyWrite(ctx, s.pool, tx); err != nil {
+				return virtualcurrency.RewardResult{}, err
+			}
 			return virtualcurrency.RewardResult{Entry: last, Replayed: true}, nil
 		}
 	}
@@ -325,7 +328,7 @@ func (s *CurrencyRepository) Reward(ctx context.Context, in virtualcurrency.Rewa
 	if err = saveCurrencyBalance(ctx, tx, s.currencyKey(), in.UserID, entry.Balance); err != nil {
 		return virtualcurrency.RewardResult{}, err
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err = commitCurrencyWrite(ctx, s.pool, tx); err != nil {
 		return virtualcurrency.RewardResult{}, err
 	}
 	return virtualcurrency.RewardResult{Entry: entry}, nil

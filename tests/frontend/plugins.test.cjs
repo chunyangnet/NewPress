@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const {compile}=require('./helpers/typescript.cjs');
 const source=process.env.CHUNNEL_PLUGINS_SOURCE?fs.readFileSync(process.env.CHUNNEL_PLUGINS_SOURCE,'utf8'):compile('frontend/core/plugins.ts');
-const savedReceipt=(f,version,key_saved)=>{const settings={...JSON.parse(f.calls.at(-1).options.body).settings,version};delete settings.key;return{settings,key_saved};};
+const diagnostic=(extra={})=>({method:'可信代理转发',detail:'已取得访客公网地址',address:'8.8.8.8',trust:'本地代理 2 段',reliable:true,...extra});
+const savedReceipt=(f,version,key_saved)=>{const settings={...JSON.parse(f.calls.at(-1).options.body).settings,version};delete settings.key;return{settings,key_saved,client_source:diagnostic()};};
 const location=(extra={})=>({country:'',region:'',city:'',precision:'',provider:'',...extra});
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -16,7 +17,8 @@ function fixture() {
   const get = selector => nodes.get(selector) || null;
   const put = selector => { const n = node(); nodes.set(selector, n); return n; };
   for (const selector of ['[data-plugin-status]', '[data-settings-state]', '[data-provider-help]', '[data-provider-key]', '[data-provider-clear]', '[data-provider-custom]', '[data-preview-role]', '[data-preview-device-select]', '[data-preview-location]', '[data-preview-device]', '[data-preview-hidden]', '[data-preview-device-label]', '[data-retry-result]', '[data-test-result]', '[data-record-result]', '[data-preview-country]', '[data-preview-flag]', '[data-preview-globe]', '[data-preview-location-label]', '[data-flag-options]', '[data-flag-hint]']) put(selector);
-  const values = { provider: 'ipwhois', key: '', endpoint: '', country_path: 'country', country_code_path: 'country_code', flag_mode: 'foreign', region_path: 'region', city_path: 'city', success_path: 'success', success_value: 'true', retention_days: '30', cache_days: '7', daily_limit: '900' };
+  for(const selector of ['[data-origin-proxy-detect]','[data-proxy-result]','[data-source-check]','[data-source-method]','[data-source-detail]','[data-source-address]','[data-source-trust]'])put(selector);
+  const values = { trusted_proxies: '', provider: 'ipwhois', key: '', endpoint: '', country_path: 'country', country_code_path: 'country_code', flag_mode: 'foreign', region_path: 'region', city_path: 'city', success_path: 'success', success_value: 'true', retention_days: '30', cache_days: '7', daily_limit: '900' };
   for (const [name, value] of Object.entries(values)) fields[name] = Object.assign(node(value), {name, type: 'text'});
   const flagInputs = ['off', 'all', 'foreign'].map(value => Object.assign(node(value), { name: 'flag_mode', type: 'radio', checked: value === 'foreign' }));
   fields.flag_mode = { get value() { return flagInputs.find(input => input.checked)?.value || ''; }, set value(value) { flagInputs.forEach(input => { input.checked = input.value === value; }); } };
@@ -158,4 +160,43 @@ test('a mismatched full settings receipt keeps secret and original version',asyn
 test('a private record from a different comment cannot be shown',async()=>{
  const f=fixture();f.fire(f.record,'submit');f.respond({id:2,status:'resolved',source_label:'TCP',location:location({country:'wrong-comment'}),ip:'8.8.8.8'});await tick();
  assert.doesNotMatch(f.get('[data-record-result]').textContent,/8.8.8.8|wrong-comment/);assert.match(f.get('[data-record-result]').textContent,/编号不匹配/);
+});
+
+test('proxy detection fills a draft, and saving refreshes the actual visitor source',async()=>{
+ const f=fixture();f.fields.trusted_proxies.type='textarea';
+ f.fire(f.get('[data-origin-proxy-detect]'),'click');
+ assert.equal(f.calls.at(-1).path,'/api/v1/admin/plugins/comment-origin/proxy-check');
+ assert.equal(JSON.parse(f.calls.at(-1).options.body).trusted_proxies,'');
+ f.respond({input_proxies:'',suggested_proxy:'172.30.30.128',diagnostic:diagnostic()});await tick();
+ assert.equal(f.fields.trusted_proxies.value,'172.30.30.128');assert.equal(f.dirty(),true);
+ assert.match(f.get('[data-proxy-result]').textContent,/保存后生效/);assert.equal(f.calls.length,1);
+ f.fire(f.form,'submit');assert.equal(JSON.parse(f.calls.at(-1).options.body).settings.trusted_proxies,'172.30.30.128');
+ f.respond(savedReceipt(f,2,false));await tick();
+ assert.equal(f.form.dataset.version,'2');assert.equal(f.dirty(),false);
+ assert.equal(f.get('[data-source-address]').textContent,'8.8.8.8');assert.equal(f.get('[data-source-check]').dataset.reliable,'true');
+ assert.equal(f.get('[data-proxy-result]').hidden,true);
+});
+
+test('proxy detection and save never overwrite newer proxy input',async()=>{
+ const f=fixture();f.fire(f.get('[data-origin-proxy-detect]'),'click');
+ f.fields.trusted_proxies.value='10.0.0.5';f.fire(f.form,'input');
+ f.respond({input_proxies:'',suggested_proxy:'172.30.30.128',diagnostic:diagnostic()});await tick();
+ assert.equal(f.fields.trusted_proxies.value,'10.0.0.5');assert.match(f.get('[data-proxy-result]').textContent,/已保留新输入/);
+ f.fire(f.form,'submit');f.fields.trusted_proxies.value='10.0.0.6';f.fire(f.form,'input');
+ f.respond(savedReceipt(f,2,false));await tick();assert.equal(f.fields.trusted_proxies.value,'10.0.0.6');assert.equal(f.dirty(),true);
+});
+
+test('lost forwarding chain stays a warning and detector does not claim it repaired the site',async()=>{
+ const f=fixture();f.fire(f.get('[data-origin-proxy-detect]'),'click');
+ f.respond({input_proxies:'',suggested_proxy:'172.30.30.128',diagnostic:diagnostic({reliable:false,address:'',method:'代理来源未确认',detail:'转发链中没有访客地址，当前无法自动恢复。'})});await tick();
+ assert.equal(f.get('[data-proxy-result]').dataset.tone,'pending');assert.match(f.get('[data-proxy-result]').textContent,/无法自动恢复/);
+ assert.equal(f.dirty(),true);assert.equal(f.form.dataset.version,'1');
+});
+
+test('mismatched proxy receipts and malformed detection results cannot change trust',async()=>{
+ const f=fixture();f.fields.trusted_proxies.value='10.0.0.5';f.fire(f.form,'input');f.fire(f.form,'submit');
+ const receipt=savedReceipt(f,2,false);receipt.settings.trusted_proxies='10.0.0.6';f.respond(receipt);await tick();
+ assert.equal(f.form.dataset.version,'1');assert.equal(f.dirty(),true);assert.match(f.get('[data-plugin-status]').textContent,/不一致/);
+ f.fire(f.get('[data-origin-proxy-detect]'),'click');f.respond({input_proxies:'wrong',suggested_proxy:'172.30.30.128',diagnostic:diagnostic()});await tick();
+ assert.equal(f.fields.trusted_proxies.value,'10.0.0.5');assert.match(f.get('[data-proxy-result]').textContent,/不一致/);
 });

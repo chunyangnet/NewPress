@@ -3,6 +3,8 @@ package httpserver
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -17,8 +19,13 @@ type responseRecorder struct {
 func (writer *responseRecorder) Unwrap() http.ResponseWriter { return writer.ResponseWriter }
 
 func (writer *responseRecorder) WriteHeader(status int) {
-	writer.status = status
+	if writer.status != 0 {
+		return
+	}
 	writer.ResponseWriter.WriteHeader(status)
+	if status >= 200 || status == http.StatusSwitchingProtocols {
+		writer.status = status
+	}
 }
 
 func (writer *responseRecorder) Write(body []byte) (int, error) {
@@ -28,11 +35,38 @@ func (writer *responseRecorder) Write(body []byte) (int, error) {
 	return writer.ResponseWriter.Write(body)
 }
 
+// Keep net/http's optimized file transfer available through the logging layer.
+// Recording the implicit status after a successful read preserves the behavior
+// of a source that fails before any response bytes have been written.
+func (writer *responseRecorder) ReadFrom(reader io.Reader) (int64, error) {
+	if direct, ok := writer.ResponseWriter.(io.ReaderFrom); ok {
+		n, err := direct.ReadFrom(reader)
+		if n > 0 && writer.status == 0 {
+			writer.status = http.StatusOK
+		}
+		return n, err
+	}
+	return io.Copy(struct{ io.Writer }{writer}, reader)
+}
+
+func (writer *responseRecorder) FlushError() error {
+	err := http.NewResponseController(writer.ResponseWriter).Flush()
+	// A supported flush commits headers before attempting network I/O, even
+	// when that I/O fails. Unsupported writers do not commit a response.
+	if !errors.Is(err, http.ErrNotSupported) && writer.status == 0 {
+		writer.status = http.StatusOK
+	}
+	return err
+}
+
 func accessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		started := time.Now()
 		recorder := &responseRecorder{ResponseWriter: writer}
 		next.ServeHTTP(recorder, request)
+		if recorder.status == 0 {
+			recorder.status = http.StatusOK
+		}
 		slog.Info("http request",
 			"method", request.Method,
 			"path", request.URL.Path,

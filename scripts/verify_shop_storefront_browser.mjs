@@ -191,6 +191,7 @@ for (const name of names) {
     await reset(); mode = 'bad-quote'; await ready('digital'); await page.locator('[data-shop-buy]').click(); await text('[data-shop-detail-message]', '报价未匹配'); assert.equal(await page.locator('[data-shop-checkout]').isVisible(), false); check('Mismatched quote never reaches confirmation.');
     await reset(); await quoteProduct('digital'); mode = 'bad-create'; await submit(); await text('[data-shop-checkout-message]', '订单回执未匹配');
     const pending = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), key); assert.ok(pending.draft.request_id); const original = structuredClone(pending.draft);
+    await page.screenshot({path:resolve(directory, `${name}-checkout-receipt-error.png`)});
     await page.locator('[data-shop-checkout-close]').click(); mode = 'valid'; await page.locator('[data-shop-buy]').click(); await text('[data-shop-order-message]', '已恢复上次下单结果');
     assert.deepEqual(writes.filter(v => v.path === '/api/v1/shop/orders').at(-1).body, original); assert.equal(await page.evaluate(key => sessionStorage.getItem(key), key), null); check('Malformed create preserves recovery; the next action replays exactly the original request before clearing it.');
     await reset(); await quoteProduct('digital'); mode = 'hold-create'; await submit(); await until(() => held); const duplicate = counts('/api/v1/shop/orders');

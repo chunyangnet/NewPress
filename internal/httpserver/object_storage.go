@@ -263,6 +263,16 @@ func (s *Server) objectStorageError(w http.ResponseWriter, r *http.Request, err 
 	if errors.Is(err, objectstorage.ErrConflict) {
 		status, code, message = http.StatusConflict, "storage.conflict", objectstorage.ErrConflict.Error()
 	}
+	if errors.Is(err, objectstorage.ErrTargetExists) {
+		status, code = http.StatusConflict, "storage.target_exists"
+	}
+	var incomplete *objectstorage.MoveIncompleteError
+	if errors.As(err, &incomplete) {
+		status, code = http.StatusBadGateway, "storage.move_incomplete"
+		if errors.Is(err, objectstorage.ErrSourceChanged) {
+			status = http.StatusConflict
+		}
+	}
 	if errors.Is(err, plugin.ErrInactive) {
 		status, code, message = http.StatusNotFound, "storage.inactive", "对象存储插件尚未安装或状态已变化"
 	}

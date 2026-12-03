@@ -37,6 +37,7 @@ func TestCommentOriginProxySubmission(t *testing.T) {
 			}
 			for _, test := range []struct {
 				name, peer, ip, source, issue, fallback string
+				status                                  string
 				headers                                 map[string]string
 			}{
 				{
@@ -82,6 +83,18 @@ func TestCommentOriginProxySubmission(t *testing.T) {
 				{
 					name: "untrusted hop before CDN", peer: "172.30.0.2:443", ip: "9.9.9.9", source: "xff",
 					headers: map[string]string{"X-Forwarded-For": "173.245.48.1, 9.9.9.9:443", "CF-Connecting-IP": "8.8.8.8"},
+				},
+				{
+					name: "panel proxy did not restore visitor", peer: "172.30.0.2:443", ip: "172.30.30.128", source: "xff", status: "local",
+					headers: map[string]string{"X-Forwarded-For": "172.30.30.128", "X-Real-IP": "8.8.8.8"},
+				},
+				{
+					name: "private hop cannot be skipped for public prefix", peer: "172.30.0.2:443", ip: "172.30.30.128", source: "xff", status: "local",
+					headers: map[string]string{"X-Forwarded-For": "8.8.8.8, 172.30.30.128:443", "CF-Connecting-IP": "1.1.1.1"},
+				},
+				{
+					name: "panel proxy restores visitor", peer: "172.30.0.2:443", ip: "8.8.8.8", source: "xff",
+					headers: map[string]string{"X-Forwarded-For": "8.8.8.8"},
 				},
 				{
 					name: "CDN header with port rejected", peer: "172.30.0.2:443", source: "cloudflare", issue: "invalid_cdn_header", fallback: "173.245.48.1",
@@ -140,6 +153,9 @@ func TestCommentOriginProxySubmission(t *testing.T) {
 					wantStatus := "pending"
 					if test.issue != "" {
 						wantStatus = "unavailable"
+					}
+					if test.status != "" {
+						wantStatus = test.status
 					}
 					if record.Status != wantStatus {
 						t.Fatalf("source status = %s, want %s", record.Status, wantStatus)

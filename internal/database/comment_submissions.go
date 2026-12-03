@@ -54,6 +54,9 @@ func (repository *CommentRepository) CreateOnce(ctx context.Context, request com
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('newpress-comment-submissions', 0))`); err != nil {
 		return comment.SubmissionResult{}, err
 	}
+	if err := checkCommentWrite(ctx, repository.pool, tx); err != nil {
+		return comment.SubmissionResult{}, err
+	}
 	result, err := scanCommentSubmission(tx.QueryRow(ctx, commentSubmissionQuery, request.Key), request.Fingerprint)
 	if !errors.Is(err, comment.ErrNotFound) {
 		return result, err
@@ -77,7 +80,7 @@ func (repository *CommentRepository) CreateOnce(ctx context.Context, request com
 	if _, err := tx.Exec(ctx, `INSERT INTO np_comment_submissions(key_hash,fingerprint,comment_id,post_id,created_at) VALUES($1,$2,$3,$4,$5)`, receipt.Key, receipt.Fingerprint, receipt.CommentID, receipt.PostID, receipt.CreatedAt); err != nil {
 		return comment.SubmissionResult{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := commitCommentWrite(ctx, repository.pool, tx); err != nil {
 		return comment.SubmissionResult{}, fmt.Errorf("commit comment submission: %w", err)
 	}
 	return comment.SubmissionResult{Receipt: receipt}, nil

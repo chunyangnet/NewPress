@@ -34,7 +34,7 @@
         <button class="ui-button ui-button-primary register-link" type="button" data-account-register>加入社区</button>
         <details class="account-menu" data-account-menu hidden>
           <summary aria-label="账号菜单"><span class="account-avatar" data-account-avatar></span><b data-account-name></b>{{template "icon" "chevron-down"}}</summary>
-          <div><a href="/account/">{{template "icon" "users"}}个人中心</a>{{if $.ModuleEnabled "messaging"}}<button type="button" data-drawer-open="message-drawer">{{template "icon" "message-square"}}我的私信</button>{{end}}<button type="button" data-drawer-open="notification-drawer">{{template "icon" "bell-ring"}}通知中心</button><button type="button" data-saved-open>{{template "icon" "bookmark"}}我的收藏</button><a href="/admin/content/new/" data-account-publish hidden>{{template "icon" "pen-line"}}撰写文章</a><a href="/admin/" data-account-admin hidden>{{template "icon" "layout-grid"}}管理后台</a><button type="button" data-account-logout>{{template "icon" "log-out"}}退出登录</button></div>
+          <div><a href="/account/">{{template "icon" "users"}}个人中心</a>{{if $.ModuleEnabled "messaging"}}<button type="button" data-drawer-open="message-drawer">{{template "icon" "message-square"}}我的私信</button>{{end}}<button type="button" data-drawer-open="notification-drawer">{{template "icon" "bell-ring"}}通知中心</button><a href="/account/?view=bookmark">{{template "icon" "bookmark"}}我的收藏</a><a href="/admin/content/new/" data-account-publish hidden>{{template "icon" "pen-line"}}撰写文章</a><a href="/admin/" data-account-admin hidden>{{template "icon" "layout-grid"}}管理后台</a><button type="button" data-account-logout>{{template "icon" "log-out"}}退出登录</button></div>
         </details>
         </div>
       </div>

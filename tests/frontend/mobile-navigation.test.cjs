@@ -10,7 +10,7 @@ const source = entry === 'TypeScript' ? compile('frontend/shared/mobile-nav.ts')
 
 // Run the actual pointer controller with deterministic geometry and event propagation.
 // Browser checks separately exercise native scrolling, click synthesis and CSS materials.
-function fixture({ glass = true, reduced = false, minimal = false, gestureDisabled = false, plus = false, address = 'https://example.test/page-0' } = {}) {
+function fixture({ glass = true, reduced = false, minimal = false, gestureDisabled = false, plus = false, initialResize = true, address = 'https://example.test/page-0' } = {}) {
   const callbacks = new Map(); let nextFrame = 0, resize, reads = 0, widthWrites = 0;
   const location = new URL(address);
   class Element {
@@ -60,6 +60,7 @@ function fixture({ glass = true, reduced = false, minimal = false, gestureDisabl
     requestAnimationFrame: fn => { callbacks.set(++nextFrame, fn); return nextFrame; }, cancelAnimationFrame: id => callbacks.delete(id),
     ResizeObserver: class { constructor(fn) { resize = fn; } observe() {} },
   });
+  if (initialResize) resize?.();
   const tick = () => { const queued = [...callbacks.values()]; callbacks.clear(); queued.forEach(fn => fn()); };
   return { bar, items, document, window, media, lens: bar.children[0], dispatch, tick, resize: () => resize(), reads: () => reads, widthWrites: () => widthWrites, queued: () => callbacks.size };
 }
@@ -70,6 +71,30 @@ test('classic navigation is not enhanced', () => {
 
 test('disabled gesture module leaves all native links usable', () => {
  const f=fixture({gestureDisabled:true}); assert.equal(f.bar.listeners.size,0);
+});
+
+test('initialization leaves geometry to the first ResizeObserver delivery', () => {
+  const f = fixture({ initialResize: false });
+  assert.equal(f.reads(), 0, 'script evaluation must not synchronously lay out the page');
+  assert.equal(f.widthWrites(), 0);
+  assert.ok(!f.bar.classes.has('has-lens'));
+  f.resize();
+  assert.ok(f.reads() > 0);
+  assert.ok(f.bar.classes.has('has-lens'));
+  assert.match(f.lens.style.transform, /translate3d\(7px,0px,0\)/);
+});
+
+test('a press before the first observer notification measures once and survives delivery', () => {
+  const f = fixture({ initialResize: false });
+  f.dispatch('pointerdown');
+  assert.ok(f.bar.classes.has('is-pressing'));
+  f.dispatch('pointermove', { clientX: 194 }); f.tick();
+  const writes = f.widthWrites();
+  f.resize();
+  assert.ok(f.bar.classes.has('is-dragging'));
+  assert.equal(f.widthWrites(), writes);
+  f.dispatch('pointerup', { clientX: 194 });
+  assert.equal(f.items[2].clicks, 1);
 });
 
 test('central plus is independent and releasing a navigation drag above it does not activate', () => {
@@ -83,7 +108,7 @@ test('central plus is independent and releasing a navigation drag above it does 
 test('an active custom central link stays outside the navigation lens', () => {
  const f=fixture({plus:true});
  f.items[0].attributes.delete('aria-current'); f.items[2].setAttribute('aria-current','page');
- f.resize(); assert.equal(f.lens.style.opacity,'0');
+ f.bar.chunnelSelect(); assert.equal(f.lens.style.opacity,'0');
  f.dispatch('pointerdown',{target:f.items[2],clientX:194});
  assert.ok(!f.bar.classes.has('is-pressing'));
  assert.equal(f.dispatch('click',{target:f.items[2]}).defaultPrevented,undefined);
@@ -122,7 +147,7 @@ test('release keeps the lens on the destination until navigation instead of spri
   assert.match(f.lens.style.transform, /translate3d\(147px,0px,0\)/);
   assert.ok(f.items[2].classes.has('is-target'));
   assert.equal(f.items[0].attributes.get('aria-current'), 'page');
-  f.window.emit('pageshow', {});
+  f.window.emit('pageshow', { persisted: true });
   assert.match(f.lens.style.transform, /translate3d\(7px,0px,0\)/);
   assert.ok(!f.lens.classes.has('is-ready'));
 });
@@ -134,6 +159,27 @@ test('an in-page account view refresh realigns the lens and cancels a pending dr
   assert.equal(f.queued(),0);assert.ok(!f.bar.classes.has('is-pressing'));
   assert.match(f.lens.style.transform,/translate3d\(217px,0px,0\)/);f.dispatch('pointerup',{clientX:194});assert.equal(f.items[2].clicks,0);
   assert.ok(f.dispatch('click').defaultPrevented);
+});
+
+test('the first pageshow does not cancel a pointer already dragging on a slow page', () => {
+  const f = fixture();
+  f.dispatch('pointerdown'); f.dispatch('pointermove', { clientX: 194 }); f.tick();
+  f.window.emit('pageshow', { persisted: false });
+  assert.ok(f.bar.classes.has('is-dragging'));
+  f.dispatch('pointerup', { clientX: 194 });
+  assert.equal(f.items[2].clicks, 1);
+  assert.ok(f.dispatch('click', { target: f.bar }).defaultPrevented);
+});
+
+test('initial ResizeObserver delivery preserves the first active drag at unchanged geometry', () => {
+  const f = fixture();
+  f.dispatch('pointerdown'); f.dispatch('pointermove', {clientX: 194}); f.tick();
+  const widthWrites = f.widthWrites();
+  f.resize();
+  assert.ok(f.bar.classes.has('is-dragging'));
+  assert.equal(f.widthWrites(), widthWrites);
+  f.dispatch('pointerup', {clientX: 194});
+  assert.equal(f.items[2].clicks, 1);
 });
 
 test('viewport changes refresh geometry before the next press', () => {
@@ -238,7 +284,7 @@ test('the drag can leave the bar and return before a valid release', () => {
 for (const reason of ['pointercancel', 'lostpointercapture', 'contextmenu', 'resize', 'blur', 'visibilitychange', 'Escape', 'second touch']) {
   test(`${reason} clears an in-progress drag without activating a destination`, () => {
     const f = fixture(); f.dispatch('pointerdown'); f.dispatch('pointermove', { clientX: 194 });
-    if (reason === 'resize') f.resize();
+    if (reason === 'resize') { f.bar.rect = {...f.bar.rect, right: 398, width: 386}; f.resize(); }
     else if (reason === 'blur') f.window.emit('blur', {});
     else if (reason === 'Escape') f.dispatch('keydown', { key: 'Escape' });
     else if (reason === 'second touch') f.dispatch('pointerdown', { pointerId: 2, isPrimary: false, target: f.document });

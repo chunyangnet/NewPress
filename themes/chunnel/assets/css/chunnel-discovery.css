@@ -41,7 +41,7 @@
 }
 @media (max-width: 700px) {
   /* Keep the last suggestion above the mobile dock, including its safe area. */
-  .search-preview { width: 100%; max-height: calc(100dvh - 220px - env(safe-area-inset-bottom)); }
+  .search-preview { width: 100%; max-height: calc(100dvh - 220px - env(safe-area-inset-bottom) - var(--cookie-consent-height, 0px)); }
   .header-search input { font-size: 16px; }
   .search-preview-heading { padding-inline: 14px; }
   .search-preview-heading b { font-size: 16px; }

@@ -3,10 +3,11 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"time"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"newpress.local/newpress/internal/activity"
-	"time"
 )
 
 type ActivitySource struct {
@@ -18,16 +19,22 @@ func NewActivitySource(pool *pgxpool.Pool, topic string) *ActivitySource {
 	return &ActivitySource{pool, topic}
 }
 
+const insertActivitySQL = `INSERT INTO np_outbox(topic,payload,available_at,event_key) VALUES($1,$2,$3,$4) ON CONFLICT(event_key) DO NOTHING`
+
+func marshalActivityEvent(event activity.Event) ([]byte, error) {
+	if err := event.Validate(); err != nil {
+		return nil, err
+	}
+	return json.Marshal(event)
+}
+
 func insertActivity(ctx context.Context, tx pgx.Tx, topic string, events []activity.Event) error {
 	for _, e := range events {
-		if err := e.Validate(); err != nil {
-			return err
-		}
-		payload, err := json.Marshal(e)
+		payload, err := marshalActivityEvent(e)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO np_outbox(topic,payload,available_at,event_key) VALUES($1,$2,$3,$4) ON CONFLICT(event_key) DO NOTHING`, topic, payload, e.Due, e.Key); err != nil {
+		if _, err := tx.Exec(ctx, insertActivitySQL, topic, payload, e.Due, e.Key); err != nil {
 			return err
 		}
 	}

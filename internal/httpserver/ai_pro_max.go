@@ -52,15 +52,31 @@ func (a aiProMaxAccess) forRequest(parent context.Context, timeout time.Duration
 }
 
 func (s *Server) aiProMaxLease() (aiProMaxAccess, error) {
-	module, ok := s.siteSettings.ModuleContext("ai")
-	if s.plugins == nil || !ok {
+	return s.aiProMaxLeaseContext(context.Background())
+}
+
+func (s *Server) aiProMaxLeaseContext(ctx context.Context) (aiProMaxAccess, error) {
+	if s == nil || s.plugins == nil || s.siteSettings == nil {
+		return aiProMaxAccess{}, plugin.ErrInactive
+	}
+	module, ok, err := s.siteSettings.ModuleContextFor(ctx, "ai")
+	if err != nil {
+		return aiProMaxAccess{}, err
+	}
+	if !ok {
 		return aiProMaxAccess{}, plugin.ErrInactive
 	}
 	var generation uint64
-	if err := s.plugins.WithData(plugin.AIProMax, true, 0, func(_ string, g uint64) error { generation = g; return nil }); err != nil {
+	if err := s.plugins.WithDataContext(ctx, plugin.AIProMax, true, 0, func(_ string, g uint64) error { generation = g; return nil }); err != nil {
 		return aiProMaxAccess{}, err
 	}
-	installation, err := s.plugins.ActiveContext(plugin.AIProMax, generation)
+	installation, err := s.plugins.ActiveContextFor(ctx, plugin.AIProMax, generation)
+	if err != nil {
+		return aiProMaxAccess{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return aiProMaxAccess{}, err
+	}
 	return aiProMaxAccess{installation, module}, err
 }
 
@@ -73,7 +89,7 @@ func (s *Server) adminAIProMaxPage(w http.ResponseWriter, r *http.Request) {
 		s.renderFeatureRecovery(w, r, "ai-queue", "", s.adminRecoveryIdentity("plugins", principal, readOnly), http.StatusServiceUnavailable, "")
 		return
 	}
-	items, err := s.plugins.List()
+	items, err := s.plugins.ListContext(r.Context())
 	if err != nil {
 		s.renderFeatureRecovery(w, r, "ai-queue", "", s.adminRecoveryIdentity("plugins", principal, readOnly), http.StatusInternalServerError, "")
 		return
@@ -116,18 +132,18 @@ func (s *Server) adminAIProMaxPage(w http.ResponseWriter, r *http.Request) {
 			view.Notice = fmt.Sprintf("已检查 %d 项需要补全的内容，可在下方查看任务。", n)
 		}
 	}
-	settings := s.aiSettings.Snapshot()
+	settings := s.aiSettingsSnapshotContext(r.Context())
 	view.Queue = s.writingQueueView(r, principal, readOnly, enabled, settings)
 	for _, provider := range settings.Providers {
 		item := aiProMaxProvider{Name: provider.Name, Model: provider.DefaultModel, Status: "配置待检查"}
 		if aieditorIsImageProtocol(provider.Protocol) {
-			if _, err := s.aiSettings.ResolveImage(aieditor.Connection{ProviderID: provider.ID}); err == nil {
+			if _, err := s.aiSettings.ResolveImageContext(r.Context(), aieditor.Connection{ProviderID: provider.ID}); err == nil {
 				item.Status = "已配置"
 			}
 			view.ImageProviders = append(view.ImageProviders, item)
 			view.ImageModels += len(provider.Models)
 		} else {
-			if _, err := s.aiSettings.Resolve(aieditor.Connection{ProviderID: provider.ID}, true); err == nil {
+			if _, err := s.aiSettings.ResolveContext(r.Context(), aieditor.Connection{ProviderID: provider.ID}, true); err == nil {
 				item.Status = "已配置"
 			}
 			view.TextProviders = append(view.TextProviders, item)
@@ -139,7 +155,11 @@ func (s *Server) adminAIProMaxPage(w http.ResponseWriter, r *http.Request) {
 	start := end.AddDate(0, 0, -6)
 	view.PeriodStart, view.PeriodEnd = start.Format("2006-01-02"), end.Format("2006-01-02")
 	if s.aiTelemetry != nil {
-		usage := s.aiTelemetry.Report(aieditor.UsageFilter{Start: view.PeriodStart, End: view.PeriodEnd, Limit: 1})
+		usage, err := s.aiTelemetry.ReportContext(r.Context(), aieditor.UsageFilter{Start: view.PeriodStart, End: view.PeriodEnd, Limit: 1})
+		if err != nil {
+			s.aiEditorError(w, r, err)
+			return
+		}
 		view.Requests = usage.Totals.Requests
 		view.Successful = usage.Totals.Success
 		view.Failed = usage.Totals.Errors + usage.Totals.Cancelled
@@ -148,7 +168,7 @@ func (s *Server) adminAIProMaxPage(w http.ResponseWriter, r *http.Request) {
 
 	data := s.baseViewFor(w, "AI Pro Max", "统一进入 AI 写作、生图、运营工作台与用量统计。", "/admin/plugins/ai-pro-max/")
 	data.IsAdmin, data.BodyClass = true, "is-admin is-admin-ai-pro-max"
-	data.Admin = s.adminView("plugins", principal, readOnly)
+	data.Admin = s.adminViewWithSnapshotsContext(r.Context(), "plugins", principal, readOnly, nil, &items)
 	data.Admin.DetailTitle, data.Admin.PluginSlug = "AI Pro Max", plugin.AIProMax
 	data.AIProMax = view
 	s.render(w, http.StatusOK, "admin-ai-pro-max", data)

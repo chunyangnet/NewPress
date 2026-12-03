@@ -47,8 +47,19 @@
           <label>每日最多查询<input name="daily_limit" type="number" min="1" max="900" value="{{.PluginAdmin.Origin.Settings.DailyLimit}}" required><small>按站点时区 {{.Site.Timezone}} 的自然日计数，包含测试与备用查询。</small></label><label>相同 IP 缓存天数<input name="cache_days" type="number" min="1" max="30" value="{{.PluginAdmin.Origin.Settings.CacheDays}}" required><small>1–30 天；减少重复查询。</small></label>
         </div>
       </section>
-      <section class="plugin-section" id="origin-retention" data-settings-section><header><span>04</span><div><h2>记录与保留</h2><p>本插件的真实 IP 与完整 UA 记录保存在私有目录。</p></div></header><label class="plugin-retention">原始 IP／UA 保留天数<input name="retention_days" type="number" min="1" max="365" value="{{.PluginAdmin.Origin.Settings.RetentionDays}}" required><small>到期清除原始数据，保留已查询的归属地与设备标签。卸载会删除全部插件数据。</small></label>
-        <div class="plugin-source-check" data-reliable="{{.PluginAdmin.ClientSource.Reliable}}"><h3>当前访问来源 <span>{{.PluginAdmin.ClientSource.Method}}</span></h3>{{if .PluginAdmin.ClientSource.Address}}<p class="plugin-source-address">{{.PluginAdmin.ClientSource.Address}}</p>{{end}}<p>{{.PluginAdmin.ClientSource.Detail}}</p><small>{{.PluginAdmin.ClientSource.Trust}}</small><p class="plugin-help">从启用 CDN 的正式域名访问这里核对。配置异常时不查询代理节点属地；修复配置只影响后续评论，历史来源不会补造。</p></div>
+      <section class="plugin-section" id="origin-proxy" data-settings-section>
+        <header><span>04</span><div><h2>真实 IP 与代理</h2><p>使用 1Panel、宝塔或多层反代时，补充实际代理地址以识别访客来源。</p></div></header>
+        <label class="origin-proxy-field">可信代理地址<textarea name="trusted_proxies" rows="3" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="每行一个代理 IP，例如 172.30.30.128" aria-describedby="origin-proxy-help">{{.PluginAdmin.Origin.Settings.TrustedProxies}}</textarea><small id="origin-proxy-help">仅填写你管理的代理，每行一个 IP，最多 64 个。留空沿用部署配置；保存后立即用于新评论的来源识别。</small></label>
+        {{if .Admin.Can "comments:moderate"}}<div class="origin-proxy-actions"><button type="button" class="admin-button admin-button-secondary" data-origin-proxy-detect {{if .Admin.ReadOnly}}disabled{{end}}>{{template "icon" "scan-search"}}检测并填入</button><span class="plugin-help">检测当前访问路径，填入后保存生效。</span></div><p class="plugin-result" data-proxy-result role="status" aria-live="polite" hidden></p>{{end}}
+        <div class="plugin-source-check" data-reliable="{{.PluginAdmin.ClientSource.Reliable}}" data-source-check>
+          <h3>当前访问来源 <span data-source-method>{{.PluginAdmin.ClientSource.Method}}</span></h3>
+          <p class="plugin-source-address" data-source-address {{if not .PluginAdmin.ClientSource.Address}}hidden{{end}}>{{.PluginAdmin.ClientSource.Address}}</p>
+          <p data-source-detail>{{.PluginAdmin.ClientSource.Detail}}</p><small data-source-trust>{{.PluginAdmin.ClientSource.Trust}}</small>
+          <p class="plugin-help">按已保存配置核对。从访客使用的正式域名访问，经过完整代理链路；若上游已丢失访客 IP，检测会提示需要更新的代理配置。</p>
+        </div>
+      </section>
+      <section class="plugin-section" id="origin-retention" data-settings-section><header><span>05</span><div><h2>记录与保留</h2><p>本插件的真实 IP 与完整 UA 记录保存在私有目录。</p></div></header><label class="plugin-retention">原始 IP／UA 保留天数<input name="retention_days" type="number" min="1" max="365" value="{{.PluginAdmin.Origin.Settings.RetentionDays}}" required><small>到期清除原始数据，保留已查询的归属地与设备标签。卸载会删除全部插件数据。</small></label>
+        <p class="plugin-help">非公网地址不查询归属地；修复代理配置只影响后续评论，历史来源不会补造。</p>
       </section>
       </fieldset>
 {{template "admin-savebar" (dict "FormID" "plugin-origin-form" "ReadOnly" .Admin.ReadOnly)}}

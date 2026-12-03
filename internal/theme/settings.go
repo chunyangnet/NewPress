@@ -2,6 +2,7 @@ package theme
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"net/url"
 	"regexp"
 	"time"
+
+	"newpress.local/newpress/internal/settingswrite"
 )
 
 const (
@@ -156,12 +159,19 @@ type fieldUI struct {
 }
 
 func (m *Manager) SettingsSnapshot() SettingsSnapshot {
-	m.mu.RLock()
+	result, _ := m.SettingsSnapshotContext(context.Background())
+	return result
+}
+
+func (m *Manager) SettingsSnapshotContext(ctx context.Context) (SettingsSnapshot, error) {
+	if err := m.mu.RLockContext(ctx); err != nil {
+		return SettingsSnapshot{}, err
+	}
 	defer m.mu.RUnlock()
 	values := cloneSettings(m.settings)
 	snapshot := m.settingsSnapshot(values)
 	snapshot.UpdatedAt = m.settingsUpdatedAt
-	return snapshot
+	return snapshot, nil
 }
 
 // settingsSnapshot projects the already-published schema; caller holds mu.
@@ -179,32 +189,58 @@ func (m *Manager) settingsSnapshot(values map[string]any) SettingsSnapshot {
 }
 
 func (m *Manager) ParseSettingsForm(form url.Values) (map[string]any, map[string]string) {
-	m.mu.RLock()
+	values, fields, _ := m.ParseSettingsFormContext(context.Background(), form)
+	return values, fields
+}
+
+func (m *Manager) ParseSettingsFormContext(ctx context.Context, form url.Values) (map[string]any, map[string]string, error) {
+	if err := m.mu.RLockContext(ctx); err != nil {
+		return nil, nil, err
+	}
 	schema := m.settingsSchema
 	m.mu.RUnlock()
 	if schema == nil {
-		return map[string]any{}, nil
+		return map[string]any{}, nil, nil
 	}
-	return parseSettingsForm(schema, form)
+	values, fields := parseSettingsForm(schema, form)
+	return values, fields, ctx.Err()
 }
 
 var ErrSettingsRevisionConflict = errors.New("theme settings revision conflict")
 
 func (m *Manager) SaveSettings(values map[string]any) (SettingsSnapshot, map[string]string, error) {
-	return m.saveSettings("", values)
+	return m.saveSettings(context.Background(), "", values)
 }
 
 func (m *Manager) SaveSettingsRevision(revision string, values map[string]any) (SettingsSnapshot, map[string]string, error) {
-	if revision == "" {
-		return m.SettingsSnapshot(), nil, ErrSettingsRevisionConflict
-	}
-	return m.saveSettings(revision, values)
+	return m.SaveSettingsRevisionContext(context.Background(), revision, values)
 }
 
-func (m *Manager) saveSettings(revision string, values map[string]any) (SettingsSnapshot, map[string]string, error) {
-	m.opMu.Lock()
+func (m *Manager) SaveSettingsRevisionContext(ctx context.Context, revision string, values map[string]any) (SettingsSnapshot, map[string]string, error) {
+	if err := settingswrite.Check(ctx); err != nil {
+		return SettingsSnapshot{}, nil, err
+	}
+	if revision == "" {
+		current, err := m.SettingsSnapshotContext(ctx)
+		if err != nil {
+			return SettingsSnapshot{}, nil, err
+		}
+		return current, nil, ErrSettingsRevisionConflict
+	}
+	return m.saveSettings(ctx, revision, values)
+}
+
+func (m *Manager) saveSettings(ctx context.Context, revision string, values map[string]any) (SettingsSnapshot, map[string]string, error) {
+	if err := m.opMu.LockContext(ctx); err != nil {
+		return SettingsSnapshot{}, nil, err
+	}
 	defer m.opMu.Unlock()
-	m.mu.RLock()
+	if err := settingswrite.Check(ctx); err != nil {
+		return SettingsSnapshot{}, nil, err
+	}
+	if err := m.mu.RLockContext(ctx); err != nil {
+		return SettingsSnapshot{}, nil, err
+	}
 	schema := m.settingsSchema
 	manifest := m.info
 	directory := m.settingsDir
@@ -212,9 +248,14 @@ func (m *Manager) saveSettings(revision string, values map[string]any) (Settings
 	storeVersion := m.settingsStoreVersion
 	guard := m.saveGuard
 	currentRevision := settingsRevision(m.info, m.settings)
+	var current SettingsSnapshot
+	if revision != "" && revision != currentRevision {
+		current = m.settingsSnapshot(cloneSettings(m.settings))
+		current.UpdatedAt = m.settingsUpdatedAt
+	}
 	m.mu.RUnlock()
 	if revision != "" && revision != currentRevision {
-		return m.SettingsSnapshot(), nil, ErrSettingsRevisionConflict
+		return current, nil, ErrSettingsRevisionConflict
 	}
 	if schema == nil {
 		return SettingsSnapshot{}, nil, errors.New("active theme has no settings schema")
@@ -227,9 +268,12 @@ func (m *Manager) saveSettings(revision string, values map[string]any) (Settings
 		return SettingsSnapshot{}, errorsByField, nil
 	}
 	if guard != nil {
-		release, fields, err := guard(normalized)
+		release, fields, err := guard(ctx, normalized)
 		if release != nil {
 			defer release()
+		}
+		if accessErr := settingswrite.Check(ctx); accessErr != nil {
+			return SettingsSnapshot{}, nil, accessErr
 		}
 		if err != nil || len(fields) > 0 {
 			return SettingsSnapshot{}, fields, err
@@ -241,11 +285,15 @@ func (m *Manager) saveSettings(revision string, values map[string]any) (Settings
 		UpdatedAt: now, Values: normalized,
 	}
 	if repository != nil {
-		if err := m.persistSettings(document, storeVersion, manifest, schema); err != nil {
-			return m.SettingsSnapshot(), nil, err
+		if err := m.persistSettings(ctx, document, storeVersion, manifest, schema); err != nil {
+			latest, readErr := m.SettingsSnapshotContext(ctx)
+			if readErr != nil {
+				return SettingsSnapshot{}, nil, readErr
+			}
+			return latest, nil, err
 		}
 	} else {
-		if err := writeSettingsDocument(directory, document); err != nil {
+		if err := writeSettingsDocumentContext(ctx, directory, document); err != nil {
 			return SettingsSnapshot{}, nil, err
 		}
 	}
@@ -262,6 +310,16 @@ func (m *Manager) saveSettings(revision string, values map[string]any) (Settings
 // SetSaveGuard installs a resource lease that spans each settings mutation.
 // It is configured during assembly; import and reset also pass through it.
 func (m *Manager) SetSaveGuard(guard func(map[string]any) (func(), map[string]string, error)) {
+	if guard == nil {
+		m.SetSaveGuardContext(nil)
+		return
+	}
+	m.SetSaveGuardContext(func(_ context.Context, values map[string]any) (func(), map[string]string, error) {
+		return guard(values)
+	})
+}
+
+func (m *Manager) SetSaveGuardContext(guard func(context.Context, map[string]any) (func(), map[string]string, error)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.saveGuard = guard
@@ -272,7 +330,16 @@ func (m *Manager) ResetSettings() (SettingsSnapshot, error) {
 }
 
 func (m *Manager) ResetSettingsRevision(revision string) (SettingsSnapshot, error) {
-	m.mu.RLock()
+	return m.ResetSettingsRevisionContext(context.Background(), revision)
+}
+
+func (m *Manager) ResetSettingsRevisionContext(ctx context.Context, revision string) (SettingsSnapshot, error) {
+	if err := settingswrite.Check(ctx); err != nil {
+		return SettingsSnapshot{}, err
+	}
+	if err := m.mu.RLockContext(ctx); err != nil {
+		return SettingsSnapshot{}, err
+	}
 	schema := m.settingsSchema
 	currentRevision := settingsRevision(m.info, m.settings)
 	m.mu.RUnlock()
@@ -282,7 +349,7 @@ func (m *Manager) ResetSettingsRevision(revision string) (SettingsSnapshot, erro
 	if schema == nil {
 		return SettingsSnapshot{}, errors.New("active theme has no settings schema")
 	}
-	snapshot, fields, err := m.SaveSettingsRevision(revision, schema.defaults())
+	snapshot, fields, err := m.SaveSettingsRevisionContext(ctx, revision, schema.defaults())
 	if err == nil && len(fields) > 0 {
 		err = errors.New("default theme settings reference unavailable resources")
 	}
@@ -294,11 +361,24 @@ func (m *Manager) ImportSettings(reader io.Reader) (SettingsSnapshot, map[string
 }
 
 func (m *Manager) ImportSettingsRevision(reader io.Reader, revision string) (SettingsSnapshot, map[string]string, error) {
+	return m.ImportSettingsRevisionContext(context.Background(), reader, revision)
+}
+
+func (m *Manager) ImportSettingsRevisionContext(ctx context.Context, reader io.Reader, revision string) (SettingsSnapshot, map[string]string, error) {
+	if err := settingswrite.Check(ctx); err != nil {
+		return SettingsSnapshot{}, nil, err
+	}
 	var document settingsDocument
-	if err := decodeJSONDocument(reader, maxSettingsDocumentBytes, &document, true); err != nil {
+	err := decodeJSONDocument(reader, maxSettingsDocumentBytes, &document, true)
+	if accessErr := settingswrite.Check(ctx); accessErr != nil {
+		return SettingsSnapshot{}, nil, accessErr
+	}
+	if err != nil {
 		return SettingsSnapshot{}, nil, fmt.Errorf("decode imported theme settings: %w", err)
 	}
-	m.mu.RLock()
+	if err := m.mu.RLockContext(ctx); err != nil {
+		return SettingsSnapshot{}, nil, err
+	}
 	active := m.info.Slug
 	currentRevision := settingsRevision(m.info, m.settings)
 	m.mu.RUnlock()
@@ -308,11 +388,16 @@ func (m *Manager) ImportSettingsRevision(reader io.Reader, revision string) (Set
 	if document.Schema != settingsDocumentSchema || document.Theme != active {
 		return SettingsSnapshot{}, nil, errors.New("settings file does not belong to the active theme")
 	}
-	return m.SaveSettingsRevision(revision, document.Values)
+	return m.SaveSettingsRevisionContext(ctx, revision, document.Values)
 }
 
 func (m *Manager) ExportSettings(writer io.Writer) error {
-	snapshot := m.SettingsSnapshot()
+	return m.SettingsSnapshot().Export(writer)
+}
+
+// Export encodes exactly this snapshot. HTTP callers can select the filename
+// from Theme without rereading an active theme that may have changed.
+func (snapshot SettingsSnapshot) Export(writer io.Writer) error {
 	document := settingsDocument{
 		Schema: settingsDocumentSchema, Theme: snapshot.Theme, ThemeVersion: snapshot.ThemeVersion,
 		UpdatedAt: snapshot.UpdatedAt, Values: snapshot.Values,

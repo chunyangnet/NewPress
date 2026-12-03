@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -129,7 +130,41 @@ func (ledger *Ledger) Apply(factKey string, event Event, payload []byte, write f
 // this avoids reporting a clean abort when an atomic replacement actually
 // completed before a final chmod/close error.
 func (ledger *Ledger) ApplyFile(factKey string, event Event, payload []byte, path string, write func() error) (bool, error) {
+	return ledger.ApplyFileContext(context.Background(), factKey, event, payload, path, write)
+}
+
+// ApplyFileContext allows cancellation until admission to the durable protocol.
+// Afterwards it finishes the write and commit regardless of request cancellation.
+func (ledger *Ledger) ApplyFileContext(ctx context.Context, factKey string, event Event, payload []byte, path string, write func() error) (bool, error) {
+	return ledger.ApplyFileCheckedContext(ctx, factKey, event, payload, path, nil, write)
+}
+
+// ApplyFileChecked checks admission before writing a prepare record. The check
+// runs without audit locks because it may read a store whose writer needs this
+// ledger. It may be repeated and must be read-only. Lock contention or a changed
+// audit sequence invalidates the check; admission is retried after any wait.
+// A rejection leaves fact and audit unchanged without faulting the ledger.
+// Once admitted, the two-file protocol runs to completion.
+func (ledger *Ledger) ApplyFileChecked(factKey string, event Event, payload []byte, path string, check func() error, write func() error) (bool, error) {
+	return ledger.ApplyFileCheckedContext(context.Background(), factKey, event, payload, path, check, write)
+}
+
+// ApplyFileCheckedContext adds a cancellable protocol wait to ApplyFileChecked.
+// Cancellation and admission rejection return without an ApplyError because no
+// protocol work began; callers must not mark their store faulted for that case.
+func (ledger *Ledger) ApplyFileCheckedContext(ctx context.Context, factKey string, event Event, payload []byte, path string, check func() error, write func() error) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if ledger == nil {
+		if check != nil {
+			if err := check(); err != nil {
+				return false, err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		if write == nil {
 			return false, errors.New("audit fact writer is nil")
 		}
@@ -138,8 +173,42 @@ func (ledger *Ledger) ApplyFile(factKey string, event Event, payload []byte, pat
 		}
 		return true, nil
 	}
-	ledger.applyMu.Lock()
+	for check != nil {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		ledger.mu.Lock()
+		sequence := ledger.sequence
+		ledger.mu.Unlock()
+		if err := check(); err != nil {
+			return false, err
+		}
+		if !ledger.applyMu.TryLock() {
+			// Wait without retaining a successful admission result. Even a
+			// read-only audit operation may delay us while authority changes.
+			if err := ledger.applyMu.LockContext(ctx); err != nil {
+				return false, err
+			}
+			ledger.applyMu.Unlock()
+			continue
+		}
+		ledger.mu.Lock()
+		unchanged := ledger.sequence == sequence
+		ledger.mu.Unlock()
+		if unchanged {
+			break
+		}
+		ledger.applyMu.Unlock()
+	}
+	if check == nil {
+		if err := ledger.applyMu.LockContext(ctx); err != nil {
+			return false, err
+		}
+	}
 	defer ledger.applyMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	transaction, err := ledger.Prepare(factKey, event, Digest(payload))
 	if err != nil {
 		return false, &ApplyError{Phase: "prepare", Err: err}

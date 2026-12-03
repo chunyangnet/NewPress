@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net/netip"
 	"os"
 	"strings"
@@ -58,20 +57,11 @@ func loadCDNProxies() ([]CDNProxy, error) {
 func boundedCDNEnvOrFile(key string, maximum int64) (string, error) {
 	value, exists := os.LookupEnv(key)
 	if !exists && strings.TrimSpace(os.Getenv(key+"_FILE")) != "" {
-		file, err := os.Open(strings.TrimSpace(os.Getenv(key + "_FILE")))
+		var err error
+		value, err = readConfigFile(key+"_FILE", strings.TrimSpace(os.Getenv(key+"_FILE")), maximum)
 		if err != nil {
-			return "", fmt.Errorf("%s_FILE: cannot open file", key)
+			return "", err
 		}
-		defer file.Close()
-		info, err := file.Stat()
-		if err != nil || !info.Mode().IsRegular() {
-			return "", fmt.Errorf("%s_FILE: must be a regular file", key)
-		}
-		data, err := io.ReadAll(io.LimitReader(file, maximum+1))
-		if err != nil {
-			return "", fmt.Errorf("%s_FILE: cannot read file", key)
-		}
-		value = string(data)
 		if strings.TrimSpace(value) == "" {
 			return "", fmt.Errorf("%s_FILE: file is empty", key)
 		}

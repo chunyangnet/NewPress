@@ -25,21 +25,11 @@ func parseMarkdown(file File) (Item, error) {
 	item.Entry.Input.Status = content.StatusDraft
 	item.Entry.Input.CommentStatus = content.CommentClosed
 	if strings.HasPrefix(body, "---\n") || strings.HasPrefix(body, "---\r\n") {
-		lines := strings.Split(body, "\n")
-		end := -1
-		for i := 1; i < len(lines); i++ {
-			if strings.TrimSuffix(lines[i], "\r") == "---" {
-				end = i
-				break
-			}
+		meta, markdown, err := splitFrontMatter(body)
+		if err != nil {
+			return item, err
 		}
-		if end < 0 {
-			return item, invalid("Markdown 元信息缺少结束分隔符")
-		}
-		meta := strings.Join(lines[1:end], "\n")
-		if len(meta) > 64<<10 {
-			return item, invalid("Markdown 元信息不能超过 64 KiB")
-		}
+		body = markdown
 		var root yaml.Node
 		decoder := yaml.NewDecoder(strings.NewReader(meta))
 		if err := decoder.Decode(&root); err != nil {
@@ -131,7 +121,6 @@ func parseMarkdown(file File) (Item, error) {
 		if seen["date"] && seen["published_at"] || seen["excerpt"] && seen["description"] || seen["cover"] && seen["image"] || seen["draft"] && seen["status"] {
 			return item, invalid("同一含义的元信息字段只能填写一次")
 		}
-		body = strings.Join(lines[end+1:], "\n")
 	}
 	if len(body) > content.MaxContentBytes {
 		return item, invalid("单篇 Markdown 正文不能超过 2 MiB")
@@ -148,4 +137,25 @@ func parseMarkdown(file File) (Item, error) {
 		item.Warnings = append(item.Warnings, "Markdown 内嵌 HTML 按解析器安全规则处理，请检查预览")
 	}
 	return item, nil
+}
+
+// splitFrontMatter is called after recognizing the opening marker. Slice the
+// original string so the number of lines in the article does not affect memory.
+func splitFrontMatter(source string) (string, string, error) {
+	_, header, _ := strings.Cut(source, "\n")
+	rest := header
+	for {
+		line, after, more := strings.Cut(rest, "\n")
+		consumed := len(header) - len(rest)
+		if strings.TrimSuffix(line, "\r") == "---" {
+			return strings.TrimSuffix(header[:consumed], "\n"), after, nil
+		}
+		if consumed+len(line) > 64<<10 {
+			return "", "", invalid("Markdown 元信息不能超过 64 KiB")
+		}
+		if !more {
+			return "", "", invalid("Markdown 元信息缺少结束分隔符")
+		}
+		rest = after
+	}
 }

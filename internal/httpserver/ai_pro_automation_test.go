@@ -16,6 +16,19 @@ import (
 	"time"
 )
 
+type cancelAfterCreateRepository struct {
+	content.Repository
+	cancel context.CancelFunc
+}
+
+func (r *cancelAfterCreateRepository) Create(ctx context.Context, in content.PostInput) (content.Post, error) {
+	post, err := r.Repository.Create(ctx, in)
+	if err == nil {
+		r.cancel()
+	}
+	return post, err
+}
+
 func waitForProJob(t *testing.T, s *Server, kind, status string) aijobs.Job {
 	t.Helper()
 	end := time.Now().Add(8 * time.Second)
@@ -94,6 +107,38 @@ func startProWorker(t *testing.T, s *Server) {
 	go func() { defer close(done); s.RunAIWritingQueue(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
 }
+
+func TestPublishedAutomationSurvivesDisconnectAfterCommit(t *testing.T) {
+	s, _, _, _, actor := newCommentHTTPTestServer(t)
+	enableWritingFixture(t, s)
+	state, err := s.aiJobs.SnapshotContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := s.defaultProRules(state.Rules, s.aiSettings.Snapshot())
+	rules.Author, rules.UserID, rules.AutoPost = actor.Username, actor.UserID, true
+	if err := s.aiJobs.SaveRules(state.Epoch, rules); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	events := s.repository.(*aiContentEvents)
+	events.Repository = &cancelAfterCreateRepository{Repository: events.Repository, cancel: cancel}
+	post, err := s.repository.Create(ctx, content.PostInput{Type: content.TypePost, Status: content.StatusPublish, Title: "已提交的文章", Slug: "committed-automation", ContentSource: "<p>正文</p>"})
+	if err != nil || post.ID == 0 {
+		t.Fatalf("committed content write failed: post=%+v err=%v", post, err)
+	}
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatalf("fixture did not cancel after the durable write: %v", ctx.Err())
+	}
+	state, err = s.aiJobs.SnapshotContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Jobs) != 1 || state.Jobs[0].Work.PostID != post.ID || state.Jobs[0].Work.Kind != "enrich" {
+		t.Fatalf("post-commit automation was lost after disconnect: %+v", state.Jobs)
+	}
+}
+
 func TestProPublicationMetadataTopicsAndIsolation(t *testing.T) {
 	s, h, _, cookie, actor := newCommentHTTPTestServer(t)
 	enableWritingFixture(t, s)

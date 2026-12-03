@@ -146,7 +146,10 @@ func Normalize(c Config) (Config, error) {
 		return c, ErrInvalid
 	}
 	// Own every slice before normalizing, including caller-owned answers and fields.
-	_ = json.Unmarshal(raw, &c)
+	c = Config{}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return c, ErrInvalid
+	}
 	ids := map[string]bool{}
 	for ri := range c.Items {
 		r := &c.Items[ri]

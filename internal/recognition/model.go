@@ -102,11 +102,12 @@ type Tip struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 type State struct {
-	PrivacyUnified bool                `json:"privacy_unified,omitempty"`
-	Schema         int                 `json:"schema"`
-	Settings       Settings            `json:"settings"`
-	Identities     map[string]Identity `json:"identities"`
-	Tips           map[string]Tip      `json:"tips"`
+	Redemptions    map[string]BadgeReceipt `json:"redemptions,omitempty"`
+	PrivacyUnified bool                    `json:"privacy_unified,omitempty"`
+	Schema         int                     `json:"schema"`
+	Settings       Settings                `json:"settings"`
+	Identities     map[string]Identity     `json:"identities"`
+	Tips           map[string]Tip          `json:"tips"`
 }
 type Backend interface {
 	Read(context.Context) (State, error)
@@ -194,6 +195,11 @@ func ValidateSettings(s Settings) error {
 func ValidateState(s State) error {
 	if s.Schema != 1 || ValidateSettings(s.Settings) != nil || s.Identities == nil || s.Tips == nil {
 		return ErrInvalid
+	}
+	for id, receipt := range s.Redemptions {
+		if !virtualcurrency.ValidRequestID(id) || receipt.UserID < 1 || receipt.ActorID < 1 || (receipt.Kind != "title" && receipt.Kind != "medal") || !virtualcurrency.ValidCurrencyKey(receipt.Key) {
+			return ErrInvalid
+		}
 	}
 	for id, a := range s.Identities {
 		n, e := strconv.ParseInt(id, 10, 64)

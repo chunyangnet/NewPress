@@ -24,10 +24,17 @@ func resolvedContentPath(p content.Post, paths ...contentPathBuilder) string {
 }
 
 func (s *Server) permalinkBuilder() contentPathBuilder {
+	return s.permalinkBuilderContext(context.Background())
+}
+
+func (s *Server) permalinkBuilderContext(ctx context.Context) contentPathBuilder {
 	if s.siteSettings == nil {
 		return content.PublicPath
 	}
-	settings := s.siteSettings.Snapshot().Settings
+	return permalinkBuilderFor(s.siteSnapshot(ctx).Settings)
+}
+
+func permalinkBuilderFor(settings site.Settings) contentPathBuilder {
 	location := site.TimeLocation(settings)
 	return func(p content.Post) string {
 		if p.Type == content.TypeFlash {
@@ -57,7 +64,7 @@ func (s *Server) canonicalContentRedirect(w http.ResponseWriter, r *http.Request
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
-	target := s.contentPath(p)
+	target := s.permalinkBuilderContext(r.Context())(p)
 	if r.URL.Path == target {
 		return false
 	}

@@ -1,6 +1,7 @@
 package aieditor
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -12,10 +13,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/settingswrite"
 )
 
 // AI credentials live in a private document, outside the exportable site settings.
@@ -44,7 +45,7 @@ type Settings struct {
 }
 
 type SettingsStore struct {
-	mu       sync.RWMutex
+	mu       settingswrite.RWMutex
 	path     string
 	settings Settings
 }
@@ -111,9 +112,20 @@ func cloneSettings(value Settings, redact bool) Settings {
 }
 
 func (s *SettingsStore) Snapshot() Settings {
-	s.mu.RLock()
+	value, _ := s.SnapshotContext(context.Background())
+	return value
+}
+
+func (s *SettingsStore) SnapshotContext(ctx context.Context) (Settings, error) {
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return Settings{}, err
+	}
 	defer s.mu.RUnlock()
-	return cloneSettings(s.settings, true)
+	value := cloneSettings(s.settings, true)
+	if err := ctx.Err(); err != nil {
+		return Settings{}, err
+	}
+	return value, nil
 }
 
 func normalizeSettings(input, previous Settings) (Settings, error) {
@@ -221,16 +233,35 @@ func (s *SettingsStore) Save(input Settings) (Settings, error) {
 	return s.SaveChecked(input, nil)
 }
 
+func (s *SettingsStore) SaveContext(ctx context.Context, input Settings) (Settings, error) {
+	return s.SaveCheckedContext(ctx, input, nil)
+}
+
 // SaveChecked refreshes external authority after waiting for the store lock and
 // immediately before persistence. The callback must not call this store. A
 // committed filesystem write is not rolled back by subsequent revocation.
 func (s *SettingsStore) SaveChecked(input Settings, check func() error) (Settings, error) {
-	s.mu.Lock()
+	return s.SaveCheckedContext(context.Background(), input, check)
+}
+
+func (s *SettingsStore) SaveCheckedContext(ctx context.Context, input Settings, check func() error) (Settings, error) {
+	if err := s.mu.LockContext(ctx); err != nil {
+		return Settings{}, err
+	}
 	defer s.mu.Unlock()
-	if check != nil {
-		if err := check(); err != nil {
-			return Settings{}, err
+	checkAccess := func() error {
+		if err := settingswrite.Check(ctx); err != nil {
+			return err
 		}
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
+		}
+		return ctx.Err()
+	}
+	if err := checkAccess(); err != nil {
+		return Settings{}, err
 	}
 	if input.Revision == "" || input.Revision != s.settings.Revision {
 		return Settings{}, failure("settings_conflict", "AI 设置已被其他页面更新，请重新加载后再保存", http.StatusConflict)
@@ -240,13 +271,18 @@ func (s *SettingsStore) SaveChecked(input Settings, check func() error) (Setting
 		return Settings{}, err
 	}
 	next.Revision = newRevision()
-	if check != nil {
-		if err := check(); err != nil {
-			return Settings{}, err
-		}
+	if err := checkAccess(); err != nil {
+		return Settings{}, err
 	}
 	if s.path != "" {
-		if err := writeSettings(s.path, next); err != nil {
+		var accessErr error
+		if err := writeSettings(s.path, next, func() error { accessErr = checkAccess(); return accessErr }); err != nil {
+			if accessErr != nil {
+				return Settings{}, accessErr
+			}
+			if ctx.Err() != nil {
+				return Settings{}, ctx.Err()
+			}
 			return Settings{}, failure("settings_write", "AI 设置未能保存到磁盘，请检查数据目录权限后重试", http.StatusInternalServerError)
 		}
 	}
@@ -254,7 +290,7 @@ func (s *SettingsStore) SaveChecked(input Settings, check func() error) (Setting
 	return cloneSettings(next, true), nil
 }
 
-func writeSettings(path string, settings Settings) error {
+func writeSettings(path string, settings Settings, check func() error) error {
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err
@@ -283,11 +319,21 @@ func writeSettings(path string, settings Settings) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
+	if err := check(); err != nil {
+		return err
+	}
 	return packagefs.ReplaceRegularFileNoSymlink(file.Name(), path)
 }
 
 func (s *SettingsStore) Resolve(input Connection, requireModel bool) (Connection, error) {
-	connection, err := s.resolve(input, requireModel)
+	return s.ResolveContext(context.Background(), input, requireModel)
+}
+
+func (s *SettingsStore) ResolveContext(ctx context.Context, input Connection, requireModel bool) (Connection, error) {
+	connection, err := s.resolveContext(ctx, input, requireModel)
+	if ctx.Err() != nil {
+		return Connection{}, ctx.Err()
+	}
 	if err == nil && requireModel && !isTextProtocol(connection.Protocol) {
 		return Connection{}, failure("wrong_protocol", "该接口用于生图，请选择写作接口", http.StatusBadRequest)
 	}
@@ -295,21 +341,33 @@ func (s *SettingsStore) Resolve(input Connection, requireModel bool) (Connection
 }
 
 func (s *SettingsStore) ResolveImage(input Connection) (Connection, error) {
-	connection, err := s.resolve(input, true)
+	return s.ResolveImageContext(context.Background(), input)
+}
+
+func (s *SettingsStore) ResolveImageContext(ctx context.Context, input Connection) (Connection, error) {
+	connection, err := s.resolveContext(ctx, input, true)
+	if ctx.Err() != nil {
+		return Connection{}, ctx.Err()
+	}
 	if err == nil && !isImageProtocol(connection.Protocol) {
 		return Connection{}, failure("wrong_protocol", "请在 AI 设置中添加生图接口后选择", http.StatusBadRequest)
 	}
 	return connection, err
 }
 
-func (s *SettingsStore) resolve(input Connection, requireModel bool) (Connection, error) {
+func (s *SettingsStore) resolveContext(ctx context.Context, input Connection, requireModel bool) (Connection, error) {
+	if err := ctx.Err(); err != nil {
+		return Connection{}, err
+	}
 	if input.ProviderID == "" {
 		return input.Validate(requireModel)
 	}
 	if input.APIKey != "" || input.BaseURL != "" || input.Protocol != "" || input.APIVersion != "" {
 		return Connection{}, failure("ambiguous_connection", "已保存接口不能同时传入临时地址或 Key", http.StatusBadRequest)
 	}
-	s.mu.RLock()
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return Connection{}, err
+	}
 	defer s.mu.RUnlock()
 	for _, p := range s.settings.Providers {
 		if p.ID != input.ProviderID {

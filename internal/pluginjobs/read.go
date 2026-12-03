@@ -27,11 +27,10 @@ func (q *Queue) readState(ctx context.Context, read func(State) error) error {
 }
 
 func (b *FileBackend) readState(ctx context.Context, read func(State) error) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := b.mu.LockContext(ctx); err != nil {
 		return err
 	}
+	defer b.mu.Unlock()
 	if err := b.unchanged(ctx); err != nil {
 		return err
 	}

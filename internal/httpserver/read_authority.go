@@ -84,6 +84,9 @@ func (s *Server) circleExportAccess(r *http.Request, slug string) error {
 	if p.UserID <= 0 {
 		return auth.ErrSessionNotFound
 	}
+	if !s.config.CommunityEnabled || !s.moduleEnabled("community") {
+		return errCircleWriteDisabled
+	}
 	for _, c := range headers {
 		if c.Slug == slug {
 			if community.Owns(c, community.Actor{ID: p.UserID, Admin: p.Can(auth.CapabilitySettingsManage)}) {
@@ -106,6 +109,9 @@ func (s *Server) feedbackExportAccess(r *http.Request, slug string) error {
 	}
 	if p.UserID <= 0 {
 		return auth.ErrSessionNotFound
+	}
+	if !s.moduleEnabled("feedback") {
+		return errFeedbackExportDisabled
 	}
 	for _, b := range headers {
 		if b.Slug == slug {

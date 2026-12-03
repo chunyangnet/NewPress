@@ -104,6 +104,8 @@ import "embed"
 //go:embed assets/css/newpress-plugin-webhooks.css
 //go:embed assets/css/newpress-questions.css
 //go:embed assets/css/newpress-recognition.css
+//go:embed assets/css/newpress-redemption-admin.css
+//go:embed assets/css/newpress-redemption.css
 //go:embed assets/css/newpress-resource-editor.css
 //go:embed assets/css/newpress-resources.css
 //go:embed assets/css/newpress-shop-admin.css
@@ -111,6 +113,7 @@ import "embed"
 //go:embed assets/css/newpress-shop.css
 //go:embed assets/css/newpress-snippets.css
 //go:embed assets/css/newpress-themes.css
+//go:embed assets/css/newpress-waf.css
 //go:embed assets/css/referrals.css
 //go:embed assets/css/registration-check.css
 //go:embed assets/js/chunnel-access-settings.js
@@ -229,6 +232,8 @@ import "embed"
 //go:embed assets/js/newpress-questions.js
 //go:embed assets/js/newpress-recognition-admin.js
 //go:embed assets/js/newpress-recognition.js
+//go:embed assets/js/newpress-redemption-admin.js
+//go:embed assets/js/newpress-redemption.js
 //go:embed assets/js/newpress-resource-editor.js
 //go:embed assets/js/newpress-resource-loader.js
 //go:embed assets/js/newpress-resources.js
@@ -240,4 +245,5 @@ import "embed"
 //go:embed assets/js/newpress-snippets.js
 //go:embed assets/js/newpress-themes.js
 //go:embed assets/js/newpress-users-workspace.js
+//go:embed assets/js/newpress-waf.js
 var files embed.FS

@@ -3,11 +3,16 @@ package content
 import (
 	"context"
 	"fmt"
-	"sort"
+	"maps"
+	"math"
+	"slices"
 	"strings"
 )
 
-func (repository *MemoryRepository) ListPublishedByTerm(_ context.Context, taxonomy, slug string, limit, offset int) (Term, []Post, int, error) {
+func (repository *MemoryRepository) ListPublishedByTerm(ctx context.Context, taxonomy, slug string, limit, offset int) (Term, []Post, int, error) {
+	if err := ctx.Err(); err != nil {
+		return Term{}, nil, 0, err
+	}
 	taxonomy = strings.ToLower(strings.TrimSpace(taxonomy))
 	slug = NormalizeTermSlug(slug)
 	if !ValidTaxonomy(taxonomy) || !ValidTermSlug(slug) {
@@ -19,91 +24,118 @@ func (repository *MemoryRepository) ListPublishedByTerm(_ context.Context, taxon
 	if offset < 0 {
 		offset = 0
 	}
-	repository.mu.RLock()
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return Term{}, nil, 0, err
+	}
 	defer repository.mu.RUnlock()
+	if err := ctx.Err(); err != nil {
+		return Term{}, nil, 0, err
+	}
 	term, ok := repository.termBySlugLocked(taxonomy, slug)
+	if err := ctx.Err(); err != nil {
+		return Term{}, nil, 0, err
+	}
 	if !ok {
 		return Term{}, nil, 0, ErrTermNotFound
 	}
 	now := repository.now()
-	items := make([]Post, 0)
-	for _, post := range repository.posts {
+	// Retain indices into this locked snapshot, never complete post clones for
+	// matches outside the requested page. Clamp before adding a large offset.
+	prefix := 0
+	if offset < len(repository.posts) {
+		prefix = offset + min(limit, len(repository.posts)-offset)
+	}
+	window := publishedWindow{limit: prefix}
+	window.before = func(a, b publishedCandidate) bool {
+		left, right := &repository.posts[a.index], &repository.posts[b.index]
+		if left.IsPinned() != right.IsPinned() {
+			return left.IsPinned()
+		}
+		if !left.PublishedAt.Equal(right.PublishedAt) {
+			return left.PublishedAt.After(right.PublishedAt)
+		}
+		if left.ID != right.ID {
+			return left.ID > right.ID
+		}
+		return a.index < b.index
+	}
+	total := 0
+	for index, post := range repository.posts {
+		if err := ctx.Err(); err != nil {
+			return Term{}, nil, 0, err
+		}
 		if post.Type != TypePost || !PublicAt(post, now) || !postHasTerm(post, term.ID) {
 			continue
 		}
-		items = append(items, clonePost(post))
+		total++
+		window.add(publishedCandidate{index: index})
 	}
-	sort.SliceStable(items, func(left, right int) bool {
-		if items[left].IsPinned() != items[right].IsPinned() {
-			return items[left].IsPinned()
-		}
-		if items[left].PublishedAt.Equal(items[right].PublishedAt) {
-			return items[left].ID > items[right].ID
-		}
-		return items[left].PublishedAt.After(items[right].PublishedAt)
-	})
-	total := len(items)
+	if err := ctx.Err(); err != nil {
+		return Term{}, nil, 0, err
+	}
+	window.order()
 	start := min(offset, total)
-	end := min(start+limit, total)
-	term = repository.decorateTermLocked(term)
+	end := start + min(limit, total-start)
+	var items []Post // The legacy term endpoint returns nil for an empty page.
+	if end > start {
+		items = make([]Post, end-start)
+		for i := range items {
+			if err := ctx.Err(); err != nil {
+				return Term{}, nil, 0, err
+			}
+			items[i] = clonePost(repository.posts[window.items[start+i].index])
+		}
+	}
+	term = repository.decorateTermHierarchyLocked(term)
 	term.Count = total
-	return term, append([]Post(nil), items[start:end]...), total, nil
+	if err := ctx.Err(); err != nil {
+		return Term{}, nil, 0, err
+	}
+	return term, items, total, nil
 }
 
-func (repository *MemoryRepository) ListTerms(_ context.Context, query TermQuery) (TermList, error) {
+func (repository *MemoryRepository) ListTerms(ctx context.Context, query TermQuery) (TermList, error) {
+	if err := ctx.Err(); err != nil {
+		return TermList{}, err
+	}
 	query, err := NormalizeTermQuery(query)
 	if err != nil {
 		return TermList{}, err
 	}
-	repository.mu.RLock()
-	defer repository.mu.RUnlock()
-	needle := strings.ToLower(query.Search)
-	items := make([]Term, 0, len(repository.terms))
-	counts := map[string]int{TaxonomyCategory: 0, TaxonomyTag: 0}
-	for _, source := range repository.terms {
-		counts[source.Taxonomy]++
-		if query.Taxonomy != "" && source.Taxonomy != query.Taxonomy {
-			continue
-		}
-		if needle != "" && !strings.Contains(strings.ToLower(source.Name+"\n"+source.Slug+"\n"+source.Description), needle) {
-			continue
-		}
-		items = append(items, repository.decorateTermLocked(source))
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return TermList{}, err
 	}
-	sort.SliceStable(items, func(left, right int) bool {
-		if items[left].Taxonomy != items[right].Taxonomy {
-			return items[left].Taxonomy == TaxonomyCategory
-		}
-		leftPath := repository.termSortPathLocked(items[left])
-		rightPath := repository.termSortPathLocked(items[right])
-		if leftPath == rightPath {
-			return items[left].ID < items[right].ID
-		}
-		return leftPath < rightPath
-	})
-	total := len(items)
-	start := min(query.Offset, total)
-	end := min(start+query.Limit, total)
-	return TermList{Items: append([]Term(nil), items[start:end]...), Total: total, Counts: counts}, nil
+	defer repository.mu.RUnlock()
+	return listTermsLocked(ctx, repository.terms, repository.posts, repository.now, query)
 }
 
-func (repository *MemoryRepository) GetTermByID(_ context.Context, id int64) (Term, error) {
-	repository.mu.RLock()
+func (repository *MemoryRepository) GetTermByID(ctx context.Context, id int64) (Term, error) {
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return Term{}, err
+	}
 	defer repository.mu.RUnlock()
 	term, ok := repository.termByIDLocked(id)
 	if !ok {
 		return Term{}, ErrTermNotFound
 	}
-	return repository.decorateTermLocked(term), nil
+	return repository.taxonomyTermResult(ctx, term)
 }
 
-func (repository *MemoryRepository) CreateTerm(_ context.Context, input TermInput) (Term, error) {
+func (repository *MemoryRepository) CreateTerm(ctx context.Context, input TermInput) (Term, error) {
 	normalized, fields := NormalizeTermInput(input)
 	if len(fields) > 0 {
 		return Term{}, &ValidationError{Fields: fields}
 	}
-	repository.mu.Lock()
+	if err := repository.mu.LockContext(ctx); err != nil {
+		return Term{}, err
+	}
 	defer repository.mu.Unlock()
+	if err := CheckTaxonomyWrite(ctx); err != nil {
+		return Term{}, err
+	}
+	if repository.nextTermID < 1 || repository.nextTermID >= math.MaxInt64-1 {
+		return Term{}, &ValidationError{Fields: map[string]string{"name": "分类编号已达到上限"}}
+	}
 	if repository.termSlugExistsLocked(normalized.Taxonomy, normalized.Slug, 0) {
 		return Term{}, ErrTermSlugConflict
 	}
@@ -116,24 +148,33 @@ func (repository *MemoryRepository) CreateTerm(_ context.Context, input TermInpu
 		Slug: normalized.Slug, Name: normalized.Name, Description: normalized.Description,
 		Version: 1, CreatedAt: now, UpdatedAt: now,
 	}
+	result := repository.decorateTermHierarchyLocked(term) // A newly allocated term has no links.
+	if err := CheckTaxonomyWrite(ctx); err != nil {
+		return Term{}, err
+	}
 	repository.nextTermID++
 	repository.terms = append(repository.terms, term)
-	return repository.decorateTermLocked(term), nil
+	return result, nil
 }
 
-func (repository *MemoryRepository) UpdateTerm(_ context.Context, id int64, mutation TermMutation, input TermInput) (Term, error) {
+func (repository *MemoryRepository) UpdateTerm(ctx context.Context, id int64, mutation TermMutation, input TermInput) (Term, error) {
 	normalized, fields := NormalizeTermInput(input)
 	if len(fields) > 0 {
 		return Term{}, &ValidationError{Fields: fields}
 	}
-	repository.mu.Lock()
+	if err := repository.mu.LockContext(ctx); err != nil {
+		return Term{}, err
+	}
 	defer repository.mu.Unlock()
+	if err := CheckTaxonomyWrite(ctx); err != nil {
+		return Term{}, err
+	}
 	index := repository.termIndexLocked(id)
 	if index < 0 {
 		return Term{}, ErrTermNotFound
 	}
 	current := repository.terms[index]
-	if mutation.ExpectedVersion <= 0 || current.Version != mutation.ExpectedVersion {
+	if mutation.ExpectedVersion <= 0 || current.Version != mutation.ExpectedVersion || current.Version == math.MaxInt64 {
 		return Term{}, ErrTermVersionConflict
 	}
 	if normalized.Taxonomy != current.Taxonomy {
@@ -151,14 +192,32 @@ func (repository *MemoryRepository) UpdateTerm(_ context.Context, id int64, muta
 	current.Description = normalized.Description
 	current.Version++
 	current.UpdatedAt = repository.now()
+	updates, err := repository.prepareTaxonomyPosts(ctx, map[int64]Term{id: current}, nil, Term{})
+	if err != nil {
+		return Term{}, err
+	}
+	result, err := repository.taxonomyTermResult(ctx, current)
+	if err != nil {
+		return Term{}, err
+	}
+	if err := CheckTaxonomyWrite(ctx); err != nil {
+		return Term{}, err
+	}
 	repository.terms[index] = current
-	repository.refreshTermOnPostsLocked(current)
-	return repository.decorateTermLocked(current), nil
+	for _, update := range updates {
+		repository.posts[update.index] = update.post
+	}
+	return result, nil
 }
 
-func (repository *MemoryRepository) DeleteTerm(_ context.Context, id int64, mutation TermMutation) error {
-	repository.mu.Lock()
+func (repository *MemoryRepository) DeleteTerm(ctx context.Context, id int64, mutation TermMutation) error {
+	if err := repository.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer repository.mu.Unlock()
+	if err := CheckTaxonomyWrite(ctx); err != nil {
+		return err
+	}
 	index := repository.termIndexLocked(id)
 	if index < 0 {
 		return ErrTermNotFound
@@ -170,35 +229,123 @@ func (repository *MemoryRepository) DeleteTerm(_ context.Context, id int64, muta
 	if term.System {
 		return ErrTermProtected
 	}
-	for childIndex := range repository.terms {
-		if repository.terms[childIndex].ParentID == term.ID {
-			repository.terms[childIndex].ParentID = term.ParentID
-			repository.terms[childIndex].Version++
-			repository.terms[childIndex].UpdatedAt = repository.now()
+	now := repository.now()
+	terms := make([]Term, 0, len(repository.terms)-1)
+	replacements := make(map[int64]Term)
+	var defaultCategory Term
+	for _, child := range repository.terms {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if child.ID == term.ID {
+			continue
+		}
+		if child.ParentID == term.ID {
+			if child.Version == math.MaxInt64 {
+				return ErrTermVersionConflict
+			}
+			child.ParentID, child.UpdatedAt, child.Version = term.ParentID, now, child.Version+1
+			replacements[child.ID] = child
+		}
+		if child.System && child.Taxonomy == TaxonomyCategory {
+			defaultCategory = child
+		}
+		terms = append(terms, child)
+	}
+	if defaultCategory.ID == 0 {
+		return ErrTermProtected
+	}
+	updates, err := repository.prepareTaxonomyPosts(ctx, replacements, &term, defaultCategory)
+	if err != nil {
+		return err
+	}
+	if err := CheckTaxonomyWrite(ctx); err != nil {
+		return err
+	}
+	repository.terms = terms
+	for _, update := range updates {
+		repository.posts[update.index] = update.post
+	}
+	return nil
+}
+
+type taxonomyPostUpdate struct {
+	index int
+	post  Post
+}
+
+func (repository *MemoryRepository) taxonomyTermResult(ctx context.Context, term Term) (Term, error) {
+	now := repository.now()
+	term.Count = 0
+	for _, post := range repository.posts {
+		if err := ctx.Err(); err != nil {
+			return Term{}, err
+		}
+		if post.Type == TypePost && PublicAt(post, now) && postHasTerm(post, term.ID) {
+			term.Count++
 		}
 	}
-	repository.terms = append(repository.terms[:index], repository.terms[index+1:]...)
-	defaultCategory := repository.defaultCategoryLocked()
-	for postIndex := range repository.posts {
-		post := &repository.posts[postIndex]
-		if term.Taxonomy == TaxonomyCategory {
-			post.Categories = removeTerm(post.Categories, term.ID)
+	term = repository.decorateTermHierarchyLocked(term)
+	if err := ctx.Err(); err != nil {
+		return Term{}, err
+	}
+	return term, nil
+}
+
+// Only detach relations and the metadata map being changed. Bodies, revisions
+// and unrelated posts are immutable during this preparation. Publish all
+// prepared records only after cancellation and authority checks succeed.
+func (repository *MemoryRepository) prepareTaxonomyPosts(ctx context.Context, replacements map[int64]Term, removed *Term, fallback Term) ([]taxonomyPostUpdate, error) {
+	var updates []taxonomyPostUpdate
+	for index, post := range repository.posts {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		change := func(terms []Term) ([]Term, bool) {
+			changed := false
+			for _, term := range terms {
+				if _, ok := replacements[term.ID]; ok || removed != nil && term.ID == removed.ID {
+					changed = true
+					break
+				}
+			}
+			if !changed {
+				return terms, false
+			}
+			result := slices.Clone(terms)
+			if removed != nil {
+				result = removeTerm(result, removed.ID)
+			}
+			for i, term := range result {
+				if current, ok := replacements[term.ID]; ok {
+					result[i] = current
+				}
+			}
+			return result, true
+		}
+		categories, categoryChanged := change(post.Categories)
+		tags, tagChanged := change(post.Tags)
+		if !categoryChanged && !tagChanged {
+			continue
+		}
+		post.Categories, post.Tags = categories, tags
+		if categoryChanged {
 			if post.Type == TypePost && len(post.Categories) == 0 {
-				post.Categories = []Term{defaultCategory}
+				post.Categories = []Term{fallback}
 			}
 			post.Category = ""
 			if len(post.Categories) > 0 {
 				post.Category = post.Categories[0].Name
 			}
+			post.Meta = maps.Clone(post.Meta)
 			if post.Meta == nil {
 				post.Meta = make(map[string]any)
 			}
 			post.Meta["category"] = post.Category
-		} else {
-			post.Tags = removeTerm(post.Tags, term.ID)
 		}
+		updates = append(updates, taxonomyPostUpdate{index, post})
 	}
-	return nil
+	return updates, ctx.Err()
 }
 
 func (repository *MemoryRepository) attachLegacyTermsLocked(post *Post) {
@@ -313,6 +460,10 @@ func (repository *MemoryRepository) defaultCategoryLocked() Term {
 
 func (repository *MemoryRepository) decorateTermLocked(term Term) Term {
 	term.Count = repository.termCountLocked(term.ID)
+	return repository.decorateTermHierarchyLocked(term)
+}
+
+func (repository *MemoryRepository) decorateTermHierarchyLocked(term Term) Term {
 	term.Depth = repository.termDepthLocked(term)
 	if term.ParentID > 0 {
 		if parent, ok := repository.termByIDLocked(term.ParentID); ok {
@@ -335,24 +486,6 @@ func (repository *MemoryRepository) termDepthLocked(term Term) int {
 		depth++
 	}
 	return depth
-}
-
-func (repository *MemoryRepository) termSortPathLocked(term Term) string {
-	parts := []string{strings.ToLower(term.Name)}
-	seen := map[int64]bool{term.ID: true}
-	for term.ParentID > 0 && len(parts) < 20 {
-		parent, ok := repository.termByIDLocked(term.ParentID)
-		if !ok || seen[parent.ID] {
-			break
-		}
-		seen[parent.ID] = true
-		parts = append(parts, strings.ToLower(parent.Name))
-		term = parent
-	}
-	for left, right := 0, len(parts)-1; left < right; left, right = left+1, right-1 {
-		parts[left], parts[right] = parts[right], parts[left]
-	}
-	return strings.Join(parts, "\x00")
 }
 
 func (repository *MemoryRepository) validateParentLocked(taxonomy string, parentID, termID int64) error {

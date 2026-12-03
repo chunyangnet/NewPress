@@ -14,6 +14,18 @@ func (p RegistrationPolicy) Referrals() auth.ReferralPolicy {
 	r.Roles = append([]string(nil), r.Roles...)
 	return r
 }
+
+// TryReferralPolicy reads only the committed policy without waiting for a
+// settings writer. Callers holding a user lock or SQL connection must not wait:
+// a settings writer may need that same resource to finish persistence.
+func (manager *Manager) TryReferralPolicy() (auth.ReferralPolicy, bool) {
+	if !manager.mu.TryRLock() {
+		return auth.ReferralPolicy{}, false
+	}
+	defer manager.mu.RUnlock()
+	return manager.settings.RegistrationPolicy().Referrals(), true
+}
+
 func referralFields(r auth.ReferralPolicy) []SettingField {
 	f := []SettingField{
 		boolField("account_referral_enabled", "accounts", "用户邀请分享", "用户在个人中心生成专属邀请码和分享链接。选填邀请码用于邀请归因，必填或邀请注册用于限制准入。", r.Enabled, false),

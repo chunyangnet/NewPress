@@ -188,8 +188,8 @@ func TestLocalSourcesNeverQueryAndRetriesAreBounded(t *testing.T) {
 		t.Fatal("queried private source")
 		return Location{}, nil
 	}
-	for i, ip := range []string{"127.0.0.1", "10.0.0.1", "100.64.1.1", "::1", "2001:db8::1"} {
-		if err := s.Capture(int64(i+1), ip, "UA"); err != nil {
+	for i, ip := range []string{"127.0.0.1", "10.0.0.1", "172.30.30.128", "::ffff:172.30.30.128", "100.64.1.1", "::1", "fd00::128", "2001:db8::1"} {
+		if err := s.CaptureSource(int64(i+1), Source{IP: ip, Method: "xff"}, "UA"); err != nil {
 			t.Fatal(err)
 		}
 		s.process(t.Context(), <-s.queue)
@@ -197,6 +197,12 @@ func TestLocalSourcesNeverQueryAndRetriesAreBounded(t *testing.T) {
 		if r.Status != "local" {
 			t.Fatal(r.Status)
 		}
+	}
+	if err := s.Retry(); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.PrivateRecord(3); err != nil || r.Status != "local" {
+		t.Fatalf("retry queued a panel proxy address for lookup: %+v %v", r, err)
 	}
 }
 

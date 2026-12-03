@@ -56,14 +56,26 @@ for (const engine of selected) {
           el.append(content);
         });
         await page.evaluate(() => document.fonts.ready);
-        const close = dialog.locator('.np-dialog-close').first(), before = await close.boundingBox();
+        await dialog.evaluate(async el => {
+          await Promise.allSettled(el.getAnimations().map(animation => animation.finished));
+          // Native dialog layout and viewport locks can settle on a later
+          // rendering update, even when the runtime has already initialized.
+          for (let i=0;i<2;i++) await new Promise(resolve => requestAnimationFrame(resolve));
+        });
+        const inspect = () => dialog.evaluate(el => {
+          const s = getComputedStyle(el), h = el.querySelector('.np-dialog-header'), b = el.querySelector('.np-dialog-body');
+          return {rect:el.getBoundingClientRect().toJSON(),padding:s.padding,display:s.display,transform:s.transform,
+            header:h?.getBoundingClientRect().toJSON(),body:b?.getBoundingClientRect().toJSON(),
+            animations:el.getAnimations().map(a => ({state:a.playState,time:a.currentTime,timing:a.effect?.getComputedTiming()}))};
+        });
+        const close = dialog.locator('.np-dialog-close').first(), before = await close.boundingBox(), beforeState = await inspect();
         assert.ok(before && before.width >= 44 && before.height >= 44, `${selector}: accessible close target`);
         assert.ok(before.x >= 0 && before.y >= 0 && before.x + before.width <= width + 1 && before.y + before.height <= height + 1, `${selector}: close fits viewport`);
         const y = await page.evaluate(() => scrollY);
         await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
         assert.ok(await scroller.evaluate(el => el.scrollTop > 0), `${selector}: content really scrolls`);
         const after = await close.boundingBox();
-        assert.ok(after && Math.abs(after.y - before.y) < 1 && Math.abs(after.x - before.x) < 1, `${selector}: close stays stationary ${JSON.stringify({before,after})}`);
+        assert.ok(after && Math.abs(after.y - before.y) < 1 && Math.abs(after.x - before.x) < 1, `${selector}: close stays stationary ${JSON.stringify({before,after,beforeState,afterState:await inspect()})}`);
         assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), `${selector}: no horizontal overflow`);
         await page.mouse.move(2, 2); await page.mouse.wheel(0, 500);
         await page.waitForTimeout(60);
@@ -90,11 +102,14 @@ for (const engine of selected) {
         if (fixture.theme === 'docshub' && width <= 760) {
           await visible('[data-menu-toggle]').click();
           const close = page.locator('[data-sidebar-close]'), before = await close.boundingBox();
+          assert.ok(before && before.width >= 44 && before.height >= 44, 'navigation close target is ready on first open');
+          assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overflow), 'hidden', 'navigation locks the page without optional dialog CSS');
           await page.locator('.sidebar-content').evaluate(el => { el.scrollTop = el.scrollHeight; });
           assert.ok(await page.locator('.sidebar-content').evaluate(el => el.scrollTop > 0), 'navigation really scrolls');
           assert.equal((await close.boundingBox()).y, before.y, 'navigation close remains stationary');
           await close.click();
           assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute('data-menu-toggle')), true, 'navigation restores launcher focus');
+          assert.equal(await page.locator('script[src*="newpress-dialogs-runtime.js"], link[href*="newpress-dialogs.css"]').count(), 0, 'first navigation use must not depend on optional dialog presentation');
           check('mobile navigation scrolls independently, retains its close button and restores focus');
         }
         const login = '#account-login-modal';

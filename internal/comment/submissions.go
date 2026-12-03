@@ -45,7 +45,9 @@ func (store *FileStore) FindSubmission(ctx context.Context, key, fingerprint str
 	if err := ValidateSubmissionKey(key, fingerprint); err != nil {
 		return SubmissionResult{}, err
 	}
-	store.mu.RLock()
+	if err := store.mu.RLockContext(ctx); err != nil {
+		return SubmissionResult{}, err
+	}
 	defer store.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return SubmissionResult{}, err
@@ -71,9 +73,11 @@ func (store *FileStore) CreateOnce(ctx context.Context, request Submission) (Sub
 	if err := ValidateSubmissionKey(request.Key, request.Fingerprint); err != nil {
 		return SubmissionResult{}, err
 	}
-	store.mu.Lock()
+	if err := store.mu.LockContext(ctx); err != nil {
+		return SubmissionResult{}, err
+	}
 	defer store.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := CheckWriteAuthorization(ctx); err != nil {
 		return SubmissionResult{}, err
 	}
 	result, err := store.findSubmissionLocked(request.Key, request.Fingerprint)

@@ -23,6 +23,7 @@ func (s *Server) routes() http.Handler {
 	s.registerPluginRoutes(mux)
 	s.registerObjectStorageRoutes(mux)
 	s.registerCDNRoutes(mux)
+	s.registerWAFRoutes(mux)
 	s.registerExtensionUpdateRoutes(mux)
 	s.registerCircleRoutes(mux)
 	s.registerQuestionRoutes(mux)
@@ -32,6 +33,7 @@ func (s *Server) routes() http.Handler {
 	s.registerCurrencyRoutes(mux)
 	s.registerProgressionRoutes(mux)
 	s.registerRecognitionRoutes(mux)
+	s.registerRedemptionRoutes(mux)
 	s.registerCommerceRoutes(mux)
 	s.registerShopRoutes(mux)
 	s.registerSetupRoutes(mux)
@@ -378,5 +380,5 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /core-assets/", s.coreAssets)
 	mux.HandleFunc("GET /", s.home)
 
-	return recoverer(requestID(securityHeaders(s.verificationHeaders(accessLog(s.captureSiteTime(s.maintenanceMode(s.sessionState(s.observeAnalytics(mux)))))))))
+	return recoverer(requestID(securityHeaders(s.verificationHeaders(accessLog(s.captureSiteTime(s.sessionState(s.wafProtection(s.maintenanceMode(s.observeAnalytics(mux))))))))))
 }

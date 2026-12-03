@@ -2,7 +2,8 @@ import {array,boolean,choice,equal,hash,invalidTransfer,map,number,ok,optional,s
 
 const id=(value:unknown)=>{const result=string(40)(value);if(!/^[a-z0-9][a-z0-9-]{0,39}$/.test(result))throw invalidTransfer();return result;};
 const empty=(value:unknown)=>{if(value!==undefined&&value!=='')throw invalidTransfer();return '';};
-const profileFields={id,name:string(320),provider:choice('s3','r2','cos','oss','qiniu','s3-compatible','cloudreve','webdav'),endpoint:string(8192),region:string(40),bucket:string(63),prefix:string(200),public_url:string(8192),access_key:optional(string(8192),''),username:optional(string(8192),''),secret_key:empty,session_token:empty,password:empty,path_style:boolean,allow_private:boolean,allow_http:boolean,timeout_seconds:number(10,600)};
+const fileConditions=optional(choice('','create','create-delete'),'');
+const profileFields={id,name:string(320),provider:choice('s3','r2','cos','oss','qiniu','s3-compatible','cloudreve','webdav'),endpoint:string(8192),region:string(40),bucket:string(63),prefix:string(200),public_url:string(8192),access_key:optional(string(8192),''),username:optional(string(8192),''),secret_key:empty,session_token:empty,password:empty,path_style:boolean,allow_private:boolean,allow_http:boolean,file_conditions:fileConditions,timeout_seconds:number(10,600)};
 const profile=shape(profileFields),view=shape({...profileFields,secret_saved:boolean,token_saved:boolean,password_saved:boolean});
 const route=shape({target:string(40),mode:optional(choice('','mirror','redirect'),'')});
 const settings=shape({version:number(1),active_profile:string(40),mode:choice('mirror','redirect'),auto_sync:boolean,verify_download:boolean,paused:boolean,workers:number(1,4),scan_seconds:number(30,3600),max_attempts:number(1,10),signed_url_seconds:number(60,3600),profiles:array(profile,8),profile_views:array(view,8),upload_routes:optional(map(route,100),{})});

@@ -53,7 +53,7 @@ func TestHomeAndSecurityHeaders(t *testing.T) {
 func TestThemeStyleFollowsAdministratorSettings(t *testing.T) {
 	t.Parallel()
 	server, handler, _, _, ownerCookie, owner := newPersistentAdminTestServer(t)
-	for _, style := range []string{"classic", "liquid-glass"} {
+	for _, style := range []string{"classic", "liquid-glass", "renewed"} {
 		form := url.Values{"action": {"save"}, "csrf_token": {owner.CSRFToken}, "revision": {server.themes.SettingsSnapshot().Revision}}
 		for key, value := range server.themes.SettingsSnapshot().Values {
 			form.Set(key, fmt.Sprint(value))
@@ -81,12 +81,19 @@ func TestThemeStyleFollowsAdministratorSettings(t *testing.T) {
 					t.Fatalf("%s rendered %s without %q (HTTP %d)", target, style, marker, response.Code)
 				}
 			}
-			glassAsset := "chunnel-glass.css"
+			hasGlass := strings.Contains(body, "chunnel-glass.css")
 			if target == "/" {
-				glassAsset = "chunnel-home-glass.css"
+				// Homepage styles are split by reading modules and consent UI.
+				hasGlass = regexp.MustCompile(`/css/chunnel-home-glass(?:-reading)?(?:-consent)?\.css[?"']`).MatchString(body)
 			}
-			if got, want := strings.Contains(body, glassAsset), (style == "liquid-glass" && !strings.HasPrefix(target, "/admin/")) || target == "/admin/appearance/"; got != want {
+			if got, want := hasGlass, (style == "liquid-glass" && !strings.HasPrefix(target, "/admin/")) || target == "/admin/appearance/"; got != want {
 				t.Fatalf("%s glass stylesheet = %t, want %t for %s", target, got, want, style)
+			}
+			if got, want := strings.Contains(body, `data-home-renewed-styles`), style == "renewed" && target == "/"; got != want {
+				t.Fatalf("%s renewed stylesheet = %t, want %t for %s", target, got, want, style)
+			}
+			if got, want := strings.Contains(body, `data-home-renewed>`), style == "renewed" && target == "/"; got != want {
+				t.Fatalf("%s renewed layout = %t, want %t for %s", target, got, want, style)
 			}
 			for _, removed := range []string{"chunnel-style.js", "data-style-toggle", "data-style-default", "style-switch", "chunnel-visual-style"} {
 				if strings.Contains(body, removed) {
@@ -423,7 +430,7 @@ func TestAdminAuthenticationCookieCSRFAndProtectedAPI(t *testing.T) {
 	if sessionCookie.MaxAge <= 0 {
 		t.Fatal("session cookie expired")
 	}
-	if sessionCookie.Name != auth.CookieName || sessionCookie.Value == "" || sessionCookie.Path != "/" || !sessionCookie.HttpOnly || !sessionCookie.Secure || sessionCookie.SameSite != http.SameSiteStrictMode {
+	if sessionCookie.Name != auth.CookieName || sessionCookie.Value == "" || sessionCookie.Path != "/" || !sessionCookie.HttpOnly || !sessionCookie.Secure || sessionCookie.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("insecure admin cookie: %#v", sessionCookie)
 	}
 

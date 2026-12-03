@@ -62,7 +62,7 @@ func analyticsPath(path string) bool {
 func (s *Server) observeAnalytics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ua := strings.ToLower(r.UserAgent())
-		skip := !s.moduleEnabled("analytics") || !s.config.AnalyticsEnabled || r.Method != http.MethodGet || !analyticsPath(r.URL.Path) || ua == "" || r.Header.Get("DNT") == "1" || r.Header.Get("Sec-GPC") == "1"
+		skip := !s.config.AnalyticsEnabled || r.Method != http.MethodGet || !analyticsPath(r.URL.Path) || ua == "" || r.Header.Get("DNT") == "1" || r.Header.Get("Sec-GPC") == "1"
 		for _, marker := range []string{"bot", "crawler", "spider", "curl/", "wget/", "go-http-client", "python-requests", "headlesschrome"} {
 			if strings.Contains(ua, marker) {
 				skip = true
@@ -78,6 +78,13 @@ func (s *Server) observeAnalytics(next http.Handler) http.Handler {
 			if p, ok := s.currentAdmin(r); ok && p.Can(auth.CapabilityAdminAccess) {
 				skip = true
 			}
+		}
+		if !skip {
+			enabled, err := s.siteSettings.ModuleEnabledContext(r.Context(), "analytics")
+			if err != nil {
+				panic(http.ErrAbortHandler)
+			}
+			skip = !enabled
 		}
 		if skip {
 			next.ServeHTTP(w, r)

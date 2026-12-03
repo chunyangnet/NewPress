@@ -29,10 +29,16 @@ func (m *Manager) OpenForManagement(id int64) (Item, ReadSeekCloser, error) {
 }
 
 func (m *Manager) open(id int64, includeTrash bool) (Item, ReadSeekCloser, error) {
+	return m.openContext(context.Background(), id, includeTrash)
+}
+
+func (m *Manager) openContext(ctx context.Context, id int64, includeTrash bool) (Item, ReadSeekCloser, error) {
 	if m == nil || id <= 0 {
 		return Item{}, nil, ErrNotFound
 	}
-	m.mu.RLock()
+	if err := m.mu.RLockContext(ctx); err != nil {
+		return Item{}, nil, err
+	}
 	defer m.mu.RUnlock()
 	item, exists := m.items[id]
 	if !exists || (!includeTrash && item.Status() == StatusTrash) {
@@ -44,10 +50,11 @@ func (m *Manager) open(id int64, includeTrash bool) (Item, ReadSeekCloser, error
 func (m *Manager) openObjectLocked(item Item) (Item, ReadSeekCloser, error) {
 	if m.root == "" {
 		payload, ok := m.memoryObjects[item.ObjectKey]
-		payload = append([]byte(nil), payload...)
 		if !ok {
 			return item, nil, ErrObjectMissing
 		}
+		// Commits own immutable bytes. Each reader keeps that version alive
+		// even if the index entry is removed while the reader is open.
 		return item, &memoryObject{Reader: bytes.NewReader(payload)}, nil
 	}
 	target, err := m.objectPath(item.ObjectKey)

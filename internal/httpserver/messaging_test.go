@@ -159,7 +159,7 @@ func TestSocialLoginEstablishesRealSessionAndRevokesOnLogout(t *testing.T) {
 			cookie = c
 		}
 	}
-	if cookie == nil || !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode {
+	if cookie == nil || !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("cookie = %+v", cookie)
 	}
 	session := serveContentAPI(handler, cookie, "GET", "https://example.test/api/v1/social/session", "", nil)

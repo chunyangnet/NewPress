@@ -68,14 +68,19 @@ func (s *MessagingRepository) Messages(ctx context.Context, user, peer int64, qu
 	if !messaging.ValidQuery(user, peer, query) {
 		return result, messaging.ErrInvalid
 	}
-	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(max(id),0) FROM np_messages WHERE sender_id=$1 AND recipient_id=$2 AND read_at IS NOT NULL`, user, peer).Scan(&result.ReadThrough); err != nil {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback(ctx)
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(max(id),0) FROM np_messages WHERE sender_id=$1 AND recipient_id=$2 AND read_at IS NOT NULL`, user, peer).Scan(&result.ReadThrough); err != nil {
 		return result, err
 	}
 	order := "DESC"
 	if query.After > 0 {
 		order = "ASC"
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+messageColumns+` FROM np_messages
+	rows, err := tx.Query(ctx, `SELECT `+messageColumns+` FROM np_messages
 		WHERE ((sender_id=$1 AND recipient_id=$2) OR (sender_id=$2 AND recipient_id=$1)) AND ($3::bigint=0 OR id<$3) AND ($4::bigint=0 OR id>$4)
 		ORDER BY id `+order+` LIMIT 51`, user, peer, query.Before, query.After)
 	if err != nil {
@@ -93,7 +98,10 @@ func (s *MessagingRepository) Messages(ctx context.Context, user, peer int64, qu
 			result.Items = append(result.Items, m)
 		}
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return result, err
+	}
+	return result, tx.Commit(ctx)
 }
 func (s *MessagingRepository) Send(ctx context.Context, input messaging.Input) (messaging.Message, error) {
 	input, err := messaging.Normalize(input)

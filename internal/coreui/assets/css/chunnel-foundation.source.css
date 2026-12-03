@@ -129,7 +129,9 @@ body :is(button, a, summary, [role="tab"]):focus-visible { outline: 3px solid va
   .site-header .brand-type :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .site-header .header-search { min-width: 140px; }
 }
-/* Honor both OS preferences and the site's switches, including the root scroller. */
+/* Honor both OS preferences and the site's switches, including the root scroller.
+   Zero transition duration avoids creating transitions on otherwise static
+   descendants when inherited colors change. Animation completion remains intact. */
 html:has(.theme-motion-minimal, .theme-force-reduced-motion) { scroll-behavior: auto; }
 :is(.theme-motion-minimal, .theme-force-reduced-motion) *,
 :is(.theme-motion-minimal, .theme-force-reduced-motion) *::before,
@@ -137,13 +139,13 @@ html:has(.theme-motion-minimal, .theme-force-reduced-motion) { scroll-behavior: 
   animation-duration: .01ms !important;
   animation-delay: 0ms !important;
   animation-iteration-count: 1 !important;
-  transition-duration: .01ms !important;
+  transition-duration: 0s !important;
   transition-delay: 0ms !important;
   scroll-behavior: auto !important;
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; transition-delay: 0ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; transition-delay: 0ms !important; scroll-behavior: auto !important; }
 }
 @media (forced-colors: active) {
   body :is(.ui-button, .admin-button, .np-update-button, .admin-login-submit) { border: 1px solid ButtonText; box-shadow: none; }

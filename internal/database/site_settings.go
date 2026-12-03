@@ -56,11 +56,9 @@ func (r *siteSettingsRepository) Load(ctx context.Context) ([]byte, bool, error)
 }
 
 func (r *siteSettingsRepository) Create(ctx context.Context, revision string, payload []byte) (bool, error) {
-	tag, err := r.pool.Exec(ctx, `INSERT INTO np_site_settings(settings_key,revision,document) VALUES($1,$2,$3::jsonb) ON CONFLICT(settings_key) DO NOTHING`, r.key, revision, string(payload))
-	return err == nil && tag.RowsAffected() == 1, err
+	return execSettingsWrite(ctx, r.pool, `INSERT INTO np_site_settings(settings_key,revision,document) VALUES($1,$2,$3::jsonb) ON CONFLICT(settings_key) DO NOTHING`, r.key, revision, string(payload))
 }
 
 func (r *siteSettingsRepository) CompareAndSwap(ctx context.Context, expected, revision string, payload []byte) (bool, error) {
-	tag, err := r.pool.Exec(ctx, `UPDATE np_site_settings SET revision=$3,document=$4::jsonb WHERE settings_key=$1 AND revision=$2`, r.key, expected, revision, string(payload))
-	return err == nil && tag.RowsAffected() == 1, err
+	return execSettingsWrite(ctx, r.pool, `UPDATE np_site_settings SET revision=$3,document=$4::jsonb WHERE settings_key=$1 AND revision=$2`, r.key, expected, revision, string(payload))
 }

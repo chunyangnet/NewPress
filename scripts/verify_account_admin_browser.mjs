@@ -72,7 +72,7 @@ for(const name of names){
  });
  const text=async(selector,value)=>{await page.waitForFunction(({selector,value})=>document.querySelector(selector)?.textContent?.includes(value),{selector,value});};
  const submit=selector=>page.locator(selector).evaluate(form=>form.requestSubmit());
- const open=async path=>{await page.goto(fixture.url+path);await page.waitForLoadState('domcontentloaded');};
+ const open=async path=>{await page.goto(fixture.url+path);await page.waitForLoadState('networkidle');};
  const settings=async()=>{await open('/admin/settings/#site-settings-access');await text('[data-access-config-status]','配置已加载');await text('[data-verification-status]','设置已加载');};
  try{
   await page.goto(fixture.login);access=await get('/api/v1/admin/access/settings');verification=await get('/api/v1/admin/verification/settings');const inventory=await get('/api/v1/admin/registration-codes');codes=inventory.items;policy=inventory.policy;

@@ -120,7 +120,7 @@ func (err *ApplyError) Unwrap() error { return err.Err }
 // candidate construction and fact replacement; the ledger lock only protects
 // the shared append stream.
 type Ledger struct {
-	applyMu  sync.Mutex
+	applyMu  protocolMutex
 	mu       sync.Mutex
 	path     string
 	identity os.FileInfo
@@ -173,10 +173,17 @@ func (ledger *Ledger) Pending(factKey string) bool {
 // current chain/fault state without mutating it. A pending transaction observed
 // after acquiring applyMu is abandoned or faulted rather than merely in flight.
 func (ledger *Ledger) Ready() error {
+	return ledger.ReadyContext(context.Background())
+}
+
+// ReadyContext abandons a cancelled wait without disturbing the active writer.
+func (ledger *Ledger) ReadyContext(ctx context.Context) error {
 	if ledger == nil {
 		return ErrLedgerUnavailable
 	}
-	ledger.applyMu.Lock()
+	if err := ledger.applyMu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer ledger.applyMu.Unlock()
 	ledger.mu.Lock()
 	defer ledger.mu.Unlock()
@@ -227,7 +234,9 @@ func (ledger *Ledger) List(ctx context.Context, query Query) (Page, error) {
 		}
 	}
 
-	ledger.applyMu.Lock()
+	if err := ledger.applyMu.LockContext(ctx); err != nil {
+		return Page{}, err
+	}
 	defer ledger.applyMu.Unlock()
 	ledger.mu.Lock()
 	defer ledger.mu.Unlock()

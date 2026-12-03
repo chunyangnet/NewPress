@@ -1,12 +1,9 @@
 package httpserver
 
 import (
-	"errors"
 	"net/http"
 	"net/url"
 	"strings"
-
-	"newpress.local/newpress/internal/community"
 )
 
 // Circle owners and moderators can use this workspace without acquiring any
@@ -35,15 +32,9 @@ func (s *Server) circlesAdminPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	v, err := s.circleProjection(r)
+	v, access, err := s.circleProjection(r, true)
 	if err != nil {
-		status := http.StatusServiceUnavailable
-		if errors.Is(err, community.ErrNotFound) {
-			status = http.StatusNotFound
-		} else if errors.Is(err, community.ErrInvalid) {
-			status = http.StatusBadRequest
-		}
-		s.renderError(w, status, "圈子工作台暂时不可用")
+		s.circleReadError(w, r, err)
 		return
 	}
 	if v.Directory {
@@ -89,5 +80,5 @@ func (s *Server) circlesAdminPage(w http.ResponseWriter, r *http.Request) {
 	data.Admin.CanManageCircles = v.CanManage || v.Circle.Manage
 	data.Circles = v
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow, noarchive")
-	s.render(w, http.StatusOK, "admin-circles", data)
+	s.renderCircleRead(w, r, "admin-circles", data, access)
 }

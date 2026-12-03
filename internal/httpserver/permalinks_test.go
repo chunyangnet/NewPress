@@ -54,6 +54,10 @@ func TestConfiguredPermalinksResolveRedirectAndHideDrafts(t *testing.T) {
 					t.Fatalf("legacy %s: %d %s", path, r.Code, r.Header().Get("Location"))
 				}
 			}
+			editor := serveContentAPI(h, cookie, "GET", fmt.Sprintf("https://example.test/admin/content/%d/edit/", post.ID), "", nil)
+			if editor.Code != http.StatusOK || !strings.Contains(editor.Body.String(), `data-seo-preview-url>https://example.test`+tc.path+`</small>`) {
+				t.Fatalf("editor SEO URL %s: status %d", tc.path, editor.Code)
+			}
 			r := serveContentAPI(h, cookie, "GET", fmt.Sprintf("https://example.test/api/v1/admin/contents/%d", post.ID), "", nil)
 			if r.Code != 200 || !strings.Contains(r.Body.String(), `"permalink":"`+tc.path+`"`) {
 				t.Fatalf("admin API link: %d %s", r.Code, r.Body.String())

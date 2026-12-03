@@ -31,9 +31,13 @@ func tool(ctx context.Context, name, databaseURL string, args ...string) (*exec.
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || (u.Host == "" && u.Query().Get("host") == "") {
 		return nil, errors.New("自动备份需要 postgres:// 或 postgresql:// 数据库连接地址")
 	}
-	password := ""
+	// pgx can connect using environment credentials even when the DSN only
+	// names the user. Give the backup tools the same password precedence.
+	password := os.Getenv("PGPASSWORD")
 	if u.User != nil {
-		password, _ = u.User.Password()
+		if value, set := u.User.Password(); set {
+			password = value
+		}
 		u.User = url.User(u.User.Username())
 	}
 	query := u.Query()
@@ -60,7 +64,7 @@ func tool(ctx context.Context, name, databaseURL string, args ...string) (*exec.
 	cmd := exec.CommandContext(ctx, command, append(prefix, arguments...)...)
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
-		if !strings.HasPrefix(strings.ToUpper(key), "PG") {
+		if !strings.HasPrefix(strings.ToUpper(key), "PG") || strings.EqualFold(key, "PGPASSFILE") {
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
@@ -142,7 +146,14 @@ type querier interface {
 }
 
 func inventory(ctx context.Context, db querier) ([]Table, error) {
-	rows, err := db.Query(ctx, `SELECT n.nspname,c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' ORDER BY n.nspname,c.relname`)
+	// Match pg_dump's namespace selection, including its exclusion of other
+	// sessions' temporary schemas. The underscore in "pg_" is literal.
+	rows, err := db.Query(ctx, `
+		SELECT n.nspname, c.relname
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relkind IN ('r', 'p') AND n.nspname <> 'information_schema'
+		  AND NOT starts_with(n.nspname, 'pg_')
+		ORDER BY n.nspname, c.relname`)
 	if err != nil {
 		return nil, err
 	}

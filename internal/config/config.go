@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"net/url"
@@ -252,7 +253,7 @@ func (cfg *Config) validate() error {
 	cfg.PublicURL = publicURL
 	if cfg.DeviceMockupURL != "" {
 		worker, err := url.Parse(cfg.DeviceMockupURL)
-		if err != nil || worker.Scheme != "http" || worker.User != nil || worker.RawQuery != "" || worker.Fragment != "" || (worker.Path != "" && worker.Path != "/") || (worker.Hostname() != "127.0.0.1" && worker.Hostname() != "localhost") {
+		if err != nil || worker.Scheme != "http" || worker.User != nil || strings.ContainsAny(cfg.DeviceMockupURL, "?#") || strings.HasSuffix(worker.Host, ":") || (worker.Path != "" && worker.Path != "/") || (worker.Hostname() != "127.0.0.1" && worker.Hostname() != "localhost") {
 			return errors.New("NEWPRESS_DEVICE_MOCKUP_URL must be a loopback HTTP origin")
 		}
 		port := worker.Port()
@@ -335,8 +336,11 @@ func normalizePublicURL(value string) (string, error) {
 	if parsed.Path != "" && parsed.Path != "/" {
 		return "", errors.New("must not include a path")
 	}
-	if parsed.RawQuery != "" || parsed.Fragment != "" {
+	if strings.ContainsAny(value, "?#") {
 		return "", errors.New("must not include a query or fragment")
+	}
+	if strings.HasSuffix(parsed.Host, ":") {
+		return "", errors.New("port must not be empty")
 	}
 	if port := parsed.Port(); port != "" {
 		portNumber, err := strconv.ParseUint(port, 10, 16)
@@ -377,15 +381,47 @@ func envOrFile(key, fileKey string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", fmt.Errorf("%s must not contain only whitespace", fileKey)
 	}
-	value, err := os.ReadFile(path)
+	value, err := readConfigFile(fileKey, path, 1<<20)
 	if err != nil {
-		return "", fmt.Errorf("read %s: %w", fileKey, err)
+		return "", err
 	}
-	trimmed := strings.TrimSpace(string(value))
+	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
 		return "", fmt.Errorf("%s points to an empty secret file", fileKey)
 	}
 	return trimmed, nil
+}
+
+// Secret volumes may use symlinks to regular files. Stat the target before
+// opening it so a path mistakenly configured as a FIFO does not block startup.
+func readConfigFile(key, path string, maximum int64) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot stat file", key)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s: must be a regular file", key)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot open file", key)
+	}
+	defer file.Close()
+	info, err = file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s: must be a regular file", key)
+	}
+	if info.Size() > maximum {
+		return "", fmt.Errorf("%s exceeds %d bytes", key, maximum)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maximum+1))
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot read file", key)
+	}
+	if int64(len(data)) > maximum {
+		return "", fmt.Errorf("%s exceeds %d bytes", key, maximum)
+	}
+	return string(data), nil
 }
 
 func env(key, fallback string) string {

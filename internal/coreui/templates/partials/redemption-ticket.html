@@ -1,0 +1,18 @@
+{{define "redemption-ticket"}}
+<section class="redeem-panel" id="redeem" data-redemption aria-labelledby="redeem-heading">
+    <div class="redeem-ticket">
+      <div class="redeem-leaf"><h2 id="redeem-heading">礼遇兑换</h2><p>输入兑换码，领取到当前账户。</p><span class="redeem-barcode" aria-hidden="true"></span></div>
+      <div class="redeem-stub">
+        <form method="post" action="/billing/" data-redeem-form autocomplete="off">
+          <label for="redeem-code">兑换码</label>
+          <div class="redeem-field"><input id="redeem-code" name="code" type="text" maxlength="64" placeholder="粘贴或输入兑换码" aria-describedby="redeem-help redeem-result" disabled autocapitalize="characters" spellcheck="false" required><button class="ui-button ui-button-primary" type="submit" data-redeem-submit disabled>核对兑换码</button></div>
+          <small id="redeem-help">支持粘贴含连字符的兑换码，每个账户限领一次。</small>
+        </form>
+        <div class="redeem-guest" data-redeem-guest hidden><p>登录后，礼遇将发放至你的账户。</p><button type="button" class="ui-button ui-button-primary" data-account-login>登录后兑换</button></div>
+        <p id="redeem-result" class="redeem-result" role="status" aria-live="polite" data-redeem-result hidden></p><button class="redeem-retry" type="button" data-redeem-retry hidden>重新连接</button>
+        <noscript><p>请启用 JavaScript 后兑换。</p></noscript>
+      </div>
+    </div>
+    <details class="redeem-history" data-redeem-history hidden><summary>我的兑换记录</summary><div data-redeem-records></div></details>
+  </section>
+{{end}}

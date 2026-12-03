@@ -28,6 +28,17 @@ type memoryBackend struct {
 }
 
 func (b *memoryBackend) Put(ctx context.Context, k string, r io.ReadSeeker, i ObjectInfo) error {
+	return b.put(ctx, k, r, i, false)
+}
+
+func (b *memoryBackend) CheckFileCreate(ctx context.Context) error { return checkFileAccess(ctx) }
+func (b *memoryBackend) CheckFileMove(ctx context.Context) error   { return checkFileAccess(ctx) }
+
+func (b *memoryBackend) PutIfAbsent(ctx context.Context, k string, r io.ReadSeeker, i ObjectInfo) error {
+	return b.put(ctx, k, r, i, true)
+}
+
+func (b *memoryBackend) put(ctx context.Context, k string, r io.ReadSeeker, i ObjectInfo, absent bool) error {
 	if b.started != nil {
 		select {
 		case b.started <- struct{}{}:
@@ -41,6 +52,11 @@ func (b *memoryBackend) Put(ctx context.Context, k string, r io.ReadSeeker, i Ob
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if absent {
+		if _, exists := b.objects[k]; exists {
+			return ErrTargetExists
+		}
+	}
 	b.puts++
 	if b.fail {
 		return &OperationError{"存储暂时不可用"}
@@ -52,6 +68,7 @@ func (b *memoryBackend) Put(ctx context.Context, k string, r io.ReadSeeker, i Ob
 	if b.corrupt {
 		v = append(v, 0)
 	}
+	i.ETag = `"` + transferChecksum(v) + `"`
 	b.objects[k] = v
 	b.metadata[k] = i
 	return nil
@@ -79,6 +96,20 @@ func (b *memoryBackend) Delete(_ context.Context, k string) error {
 	defer b.mu.Unlock()
 	delete(b.objects, k)
 	delete(b.metadata, k)
+	b.deletes++
+	return nil
+}
+func (b *memoryBackend) DeleteIfMatch(ctx context.Context, key string, info ObjectInfo) error {
+	if err := checkFileAccess(ctx); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.objects[key]; !ok || !validStrongETag(info.ETag) || b.metadata[key].ETag != info.ETag {
+		return ErrSourceChanged
+	}
+	delete(b.objects, key)
+	delete(b.metadata, key)
 	b.deletes++
 	return nil
 }

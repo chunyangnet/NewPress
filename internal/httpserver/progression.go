@@ -31,6 +31,7 @@ func (s *Server) registerProgressionRoutes(mux routeRegistrar) {
 		"POST /api/v1/admin/progression/membership":        s.adminProgressionMembership,
 		"POST /api/v1/admin/progression/orders/{action}":   s.adminProgressionOrder,
 		"GET /api/v1/social/progression":                   s.socialProgression,
+		"GET /api/v1/social/progression/home":              s.socialHomeMember,
 		"POST /api/v1/social/progression/check-in":         s.socialProgressionCheckIn,
 		"POST /api/v1/social/progression/sync":             s.socialProgressionSync,
 		"POST /api/v1/social/progression/purchase":         s.socialProgressionPurchase,

@@ -102,7 +102,10 @@ func (s *Server) adminMediaEdit(writer http.ResponseWriter, request *http.Reques
 		s.renderError(writer, http.StatusNotFound, "媒体没有找到")
 		return
 	}
-	item, err := s.media.Get(id)
+	item, err := s.media.GetContext(request.Context(), id)
+	if s.mediaReadAccessError(writer, request, s.mediaReadAccess(request, principal), err) {
+		return
+	}
 	if errors.Is(err, media.ErrNotFound) {
 		s.renderError(writer, http.StatusNotFound, "媒体没有找到")
 		return
@@ -138,8 +141,16 @@ func (s *Server) adminMediaUpload(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	maximum := s.effectiveMaxUploadBytes()
+	request = request.WithContext(s.mediaMutationContext(request, principal.CSRFToken))
 	request.Body = http.MaxBytesReader(writer, request.Body, maximum+(1<<20))
-	if err := request.ParseMultipartForm(512 << 10); err != nil {
+	parseErr := request.ParseMultipartForm(512 << 10)
+	if request.MultipartForm != nil {
+		defer request.MultipartForm.RemoveAll()
+	}
+	if err := parseErr; err != nil {
+		if s.mediaMutationAccessError(writer, request, nil) {
+			return
+		}
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			s.renderMediaUploadError(writer, request, principal, http.StatusRequestEntityTooLarge, media.UploadInput{}, map[string]string{"file": "上传文件超过部署上限"}, "上传体积超过限制")
@@ -148,8 +159,10 @@ func (s *Server) adminMediaUpload(writer http.ResponseWriter, request *http.Requ
 		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid_media_form"})
 		return
 	}
-	defer request.MultipartForm.RemoveAll()
 	if invalidMultipartMediaForm(request.MultipartForm.Value, request.MultipartForm.File) {
+		if s.mediaMutationAccessError(writer, request, nil) {
+			return
+		}
 		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid_form_shape"})
 		return
 	}
@@ -188,13 +201,16 @@ func (s *Server) adminMediaUpload(writer http.ResponseWriter, request *http.Requ
 	}
 	item, uploadErr := s.media.Upload(request.Context(), file, input, maximum)
 	_ = file.Close()
+	if s.mediaMutationAccessError(writer, request, uploadErr) {
+		return
+	}
 	switch {
 	case uploadErr == nil:
-		http.Redirect(writer, request, "/admin/media/"+strconv.FormatInt(item.ID, 10)+"/edit/?notice=uploaded", http.StatusSeeOther)
+		s.redirectMediaWork(writer, request, "/admin/media/"+strconv.FormatInt(item.ID, 10)+"/edit/?notice=uploaded")
 	case errors.Is(uploadErr, media.ErrDuplicate):
-		http.Redirect(writer, request, "/admin/media/"+strconv.FormatInt(item.ID, 10)+"/edit/?notice=duplicate", http.StatusSeeOther)
+		s.redirectMediaWork(writer, request, "/admin/media/"+strconv.FormatInt(item.ID, 10)+"/edit/?notice=duplicate")
 	case errors.Is(uploadErr, media.ErrDuplicateTrash):
-		http.Redirect(writer, request, "/admin/media/"+strconv.FormatInt(item.ID, 10)+"/edit/?notice=duplicate-trashed", http.StatusSeeOther)
+		s.redirectMediaWork(writer, request, "/admin/media/"+strconv.FormatInt(item.ID, 10)+"/edit/?notice=duplicate-trashed")
 	case errors.Is(uploadErr, media.ErrTooLarge):
 		s.renderMediaUploadError(writer, request, principal, http.StatusRequestEntityTooLarge, input, map[string]string{"file": "上传文件超过部署上限"}, "上传体积超过限制")
 	case errors.Is(uploadErr, media.ErrUnsupportedType):
@@ -227,12 +243,14 @@ func (s *Server) adminMediaUpdate(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	action := form.Get("action")
+	ctx := s.mediaMutationContext(request, form.Get("csrf_token"))
+	request = request.WithContext(ctx)
 	switch action {
 	case "save":
 		input := media.UpdateInput{Title: form.Get("title"), AltText: form.Get("alt_text"), Caption: form.Get("caption")}
-		updated, updateErr := s.media.Update(id, version, input)
+		updated, updateErr := s.media.UpdateContext(ctx, id, version, input)
 		if updateErr == nil {
-			http.Redirect(writer, request, "/admin/media/"+strconv.FormatInt(updated.ID, 10)+"/edit/?notice=saved", http.StatusSeeOther)
+			s.redirectMediaWork(writer, request, "/admin/media/"+strconv.FormatInt(updated.ID, 10)+"/edit/?notice=saved")
 			return
 		}
 		s.handleMediaMutationError(writer, request, principal, id, input, updateErr)
@@ -241,20 +259,26 @@ func (s *Server) adminMediaUpdate(writer http.ResponseWriter, request *http.Requ
 		target := "/admin/media/" + strconv.FormatInt(id, 10) + "/edit/"
 		switch action {
 		case "trash":
-			mutationErr = s.mediaUsage.Trash(request.Context(), id, version)
+			mutationErr = s.mediaUsage.Trash(ctx, id, version)
 			target += "?notice=trashed"
 		case "restore":
-			mutationErr = s.mediaUsage.Restore(request.Context(), id, version)
+			mutationErr = s.mediaUsage.Restore(ctx, id, version)
 			target += "?notice=restored"
 		case "delete":
-			mutationErr = s.mediaUsage.Delete(request.Context(), id, version)
+			mutationErr = s.mediaUsage.Delete(ctx, id, version)
 			target = "/admin/media/?status=trash&notice=deleted"
 		}
 		if mutationErr == nil {
-			http.Redirect(writer, request, target, http.StatusSeeOther)
+			s.redirectMediaWork(writer, request, target)
 			return
 		}
-		current, loadErr := s.media.Get(id)
+		if s.mediaMutationAccessError(writer, request, mutationErr) {
+			return
+		}
+		current, loadErr := s.media.GetContext(ctx, id)
+		if s.mediaMutationAccessError(writer, request, loadErr) {
+			return
+		}
 		if loadErr != nil {
 			s.handleMediaLoadError(writer, id, loadErr)
 			return
@@ -369,7 +393,11 @@ func (s *Server) renderMediaLibrary(writer http.ResponseWriter, request *http.Re
 	if query.Status == "" {
 		query.Status = media.StatusActive
 	}
-	result, err := s.media.List(query)
+	access := s.mediaReadAccess(request, principal)
+	result, err := s.media.ListContext(request.Context(), query)
+	if s.mediaReadAccessError(writer, request, access, err) {
+		return
+	}
 	if err != nil {
 		slog.Error("list media library", "error", err)
 		s.renderError(writer, http.StatusInternalServerError, "媒体列表暂时不可用")
@@ -406,7 +434,14 @@ func (s *Server) renderMediaLibrary(writer http.ResponseWriter, request *http.Re
 	data.Admin.FieldErrors = fieldErrors
 	data.Admin.Notice = notice.Message
 	data.Admin.NoticeTone = notice.Tone
-	snapshot := s.media.Snapshot()
+	snapshot, err := s.media.SnapshotContext(request.Context())
+	if s.mediaReadAccessError(writer, request, access, err) {
+		return
+	}
+	if err != nil {
+		s.renderError(writer, http.StatusServiceUnavailable, "媒体列表暂时不可用")
+		return
+	}
 	data.Media = adminMediaView{
 		Rows: rows, KindFilters: filters, StatusFilters: states, Status: query.Status,
 		ListURL: mediaListURL(query.Status, "", "", 1), Search: query.Search, Kind: query.Kind, Total: result.Total,
@@ -429,7 +464,14 @@ func (s *Server) renderMediaLibrary(writer http.ResponseWriter, request *http.Re
 			data.Media.FocalX, data.Media.FocalY = request.PostForm.Get("focal_x"), request.PostForm.Get("focal_y")
 		}
 	}
-	s.render(writer, status, "admin-media", data)
+	if s.mediaReadAccessError(writer, request, access, nil) {
+		return
+	}
+	beforeOutput := func() bool {
+		writer.Header().Set("Cache-Control", "no-store")
+		return !s.mediaReadAccessError(writer, request, access, nil)
+	}
+	s.renderChecked(writer, status, "admin-media", data, request, beforeOutput, access)
 }
 
 func (s *Server) adminMediaRow(item media.Item, ctx context.Context) adminMediaRow {
@@ -463,11 +505,17 @@ func (s *Server) renderMediaUploadError(writer http.ResponseWriter, request *htt
 }
 
 func (s *Server) handleMediaMutationError(writer http.ResponseWriter, request *http.Request, principal auth.Principal, id int64, input media.UpdateInput, err error) {
+	if s.mediaMutationAccessError(writer, request, err) {
+		return
+	}
 	if errors.Is(err, media.ErrNotFound) {
 		s.renderError(writer, http.StatusNotFound, "媒体没有找到")
 		return
 	}
-	current, loadErr := s.media.Get(id)
+	current, loadErr := s.media.GetContext(request.Context(), id)
+	if s.mediaMutationAccessError(writer, request, loadErr) {
+		return
+	}
 	if loadErr != nil {
 		s.handleMediaLoadError(writer, id, loadErr)
 		return

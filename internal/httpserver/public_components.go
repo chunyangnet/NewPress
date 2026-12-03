@@ -53,6 +53,8 @@ func publicHome(h homePageView, paths ...contentPathBuilder) presentation.Home {
 		Series: publicSeriesList(h.Series), Circles: h.Circles, Initials: h.Initials, TotalPosts: h.TotalPosts, TotalCategories: h.TotalCategories, TotalSeries: h.TotalSeries,
 		CheckIn: presentation.CheckIn{Mode: h.CheckIn.Mode, Timezone: h.CheckIn.Timezone, Enabled: h.CheckIn.Enabled, Source: h.CheckIn.Source, Reward: h.CheckIn.Reward, Unit: h.CheckIn.Unit, AccountURL: h.CheckIn.AccountURL, IntervalHours: h.CheckIn.IntervalHours}}
 	p.HasSidebarModules, p.FocusPosts, p.EntryCards, p.TopicURL = h.HasSidebarModules, publicPosts(h.FocusPosts, paths...), publicHomeLinks(h.EntryCards), h.TopicURL
+	p.HasReadingModules = h.HasReadingModules
+	p.HasBlockStyles, p.HasCarouselControls, p.HasMotionBackground = h.HasBlockStyles, h.HasCarouselControls, h.HasMotionBackground
 	for _, item := range h.Announcements {
 		p.Announcements = append(p.Announcements, presentation.Announcement(item))
 	}

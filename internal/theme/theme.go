@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -14,7 +15,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 	_ "time/tzdata"
 	"unicode/utf8"
@@ -23,6 +23,7 @@ import (
 	"newpress.local/newpress/internal/extension"
 	"newpress.local/newpress/internal/i18n"
 	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/settingswrite"
 	"newpress.local/newpress/internal/version"
 )
 
@@ -50,15 +51,15 @@ type Manifest struct {
 
 type Manager struct {
 	assetOwners          map[string]string
-	opMu                 sync.Mutex
+	opMu                 settingswrite.RWMutex
 	generation           map[string]uint64
-	saveGuard            func(map[string]any) (func(), map[string]string, error)
+	saveGuard            func(context.Context, map[string]any) (func(), map[string]string, error)
 	root                 string
 	active               string
 	settingsDir          string
 	settingsRepository   SettingsRepository
 	settingsStoreVersion int64
-	mu                   sync.RWMutex
+	mu                   settingswrite.RWMutex
 	info                 Manifest
 	templates            map[string]*template.Template
 	translations         *i18n.Catalog
@@ -130,9 +131,16 @@ func (m *Manager) loadSelected(selected string, persist bool) error {
 }
 
 func (m *Manager) Active() Manifest {
-	m.mu.RLock()
+	manifest, _ := m.ActiveContext(context.Background())
+	return manifest
+}
+
+func (m *Manager) ActiveContext(ctx context.Context) (Manifest, error) {
+	if err := m.mu.RLockContext(ctx); err != nil {
+		return Manifest{}, err
+	}
 	defer m.mu.RUnlock()
-	return cloneManifest(m.info)
+	return cloneManifest(m.info), nil
 }
 
 func (m *Manager) AssetDir() string {
@@ -148,17 +156,23 @@ type TimezoneProvider interface{ SiteTimezone() string }
 type AssetBaseProvider interface{ ThemeAssetBase() string }
 
 func (m *Manager) Render(writer io.Writer, page string, data any) error {
-	return m.render(writer, page, data, nil)
+	return m.render(context.Background(), writer, page, data, nil)
 }
 
 // RenderPublic captures the selected contract and compiled template together,
 // so an OTA switch cannot pair a new contract with an older adapter.
 func (m *Manager) RenderPublic(writer io.Writer, page string, chunnel, public any) error {
-	return m.render(writer, page, chunnel, public)
+	return m.RenderPublicContext(context.Background(), writer, page, chunnel, public)
 }
 
-func (m *Manager) render(writer io.Writer, page string, data, public any) error {
-	m.mu.RLock()
+func (m *Manager) RenderPublicContext(ctx context.Context, writer io.Writer, page string, chunnel, public any) error {
+	return m.render(ctx, writer, page, chunnel, public)
+}
+
+func (m *Manager) render(ctx context.Context, writer io.Writer, page string, data, public any) error {
+	if err := m.mu.RLockContext(ctx); err != nil {
+		return err
+	}
 	parsed := m.templates[page]
 	if public != nil && m.info.View == PublicViewV1 {
 		data = public
@@ -172,7 +186,19 @@ func (m *Manager) render(writer io.Writer, page string, data, public any) error 
 	if provider, ok := data.(AssetBaseProvider); ok {
 		assetBase = provider.ThemeAssetBase() + assetBase
 	}
-	return Execute(writer, parsed, data, func(name string) string { return assetBase + strings.TrimLeft(name, "/") }, translations)
+	return Execute(contextRenderWriter{ctx: ctx, Writer: writer}, parsed, data, func(name string) string { return assetBase + strings.TrimLeft(name, "/") }, translations)
+}
+
+type contextRenderWriter struct {
+	ctx context.Context
+	io.Writer
+}
+
+func (w contextRenderWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return w.Writer.Write(p)
 }
 
 var ErrTemplateMissing = errors.New("theme template missing")
@@ -232,7 +258,13 @@ func (m *Manager) InstallPackage(archivePath string) (Manifest, error) {
 }
 
 func (m *Manager) List() ([]Manifest, error) {
-	m.mu.RLock()
+	return m.ListContext(context.Background())
+}
+
+func (m *Manager) ListContext(ctx context.Context) ([]Manifest, error) {
+	if err := m.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer m.mu.RUnlock()
 	if info, err := packagefs.LstatNoSymlink(m.root); err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("theme root is missing, linked, or not a directory")
@@ -243,6 +275,9 @@ func (m *Manager) List() ([]Manifest, error) {
 	}
 	items := make([]Manifest, 0, len(entries))
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}

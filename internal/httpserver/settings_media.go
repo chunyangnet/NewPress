@@ -12,7 +12,10 @@ import (
 )
 
 func (s *Server) holdSettingMedia(w http.ResponseWriter, r *http.Request, values map[string]any) (func(), bool) {
-	release, fields := s.mediaUsage.HoldValues(values)
+	release, fields, err := s.mediaUsage.HoldValuesContext(r.Context(), values)
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
 	if len(fields) != 0 {
 		release()
 		s.writeAPIError(w, r, http.StatusUnprocessableEntity, "media.invalid_reference", "引用的媒体不可用，请重新从媒体库选择", map[string]any{"fields": fields})

@@ -59,6 +59,21 @@ type Store struct {
 	path       string
 	repository Repository
 	state      State
+	cache      *validatedDocument
+	hashBuffer []byte
+}
+
+// Keep only the last strictly validated document. Store.mu protects the cache
+// and file hashing buffer. Callers always receive their own slice of items.
+type validatedDocument struct {
+	state  State
+	digest [sha256.Size]byte
+	size   int
+}
+
+func cloneState(state State) State {
+	state.Items = slices.Clone(state.Items)
+	return state
 }
 
 func revision(s State) string {
@@ -114,7 +129,7 @@ func ValidateItem(i Item) error {
 }
 
 func decode(raw []byte) (State, error) {
-	s, err := packagefs.DecodeJSON[State](bytes.NewReader(raw), maxBytes, "公告列表")
+	s, err := packagefs.DecodeJSONBytesWithNumbers[State](raw, maxBytes, "公告列表")
 	if err != nil {
 		return State{}, err
 	}
@@ -134,6 +149,22 @@ func decode(raw []byte) (State, error) {
 	return s, nil
 }
 
+func (s *Store) validated(raw []byte) (State, error) {
+	if len(raw) > maxBytes {
+		return decode(raw) // report the size error without hashing an oversized payload
+	}
+	digest := sha256.Sum256(raw)
+	if s.cache != nil && s.cache.digest == digest {
+		return cloneState(s.cache.state), nil
+	}
+	state, err := decode(raw)
+	if err != nil {
+		return State{}, err
+	}
+	s.cache = &validatedDocument{state: state, digest: digest, size: len(raw)}
+	return cloneState(state), nil
+}
+
 func (s *Store) load(ctx context.Context) (State, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return State{}, false, err
@@ -144,18 +175,18 @@ func (s *Store) load(ctx context.Context) (State, bool, error) {
 			return State{}, false, err
 		}
 		if !found {
+			s.cache = nil
 			return initial(), false, nil
 		}
-		v, err := decode(raw)
+		v, err := s.validated(raw)
 		return v, true, err
 	}
 	if s.path == "" {
-		v := s.state
-		v.Items = slices.Clone(v.Items)
-		return v, true, nil
+		return cloneState(s.state), true, nil
 	}
 	f, info, err := packagefs.OpenRegularNoSymlink(s.path)
 	if errors.Is(err, os.ErrNotExist) {
+		s.cache = nil
 		return initial(), false, nil
 	}
 	if err != nil {
@@ -165,11 +196,29 @@ func (s *Store) load(ctx context.Context) (State, bool, error) {
 	if info.Size() > maxBytes {
 		return State{}, false, ErrInvalid
 	}
+	if s.cache != nil && int64(s.cache.size) == info.Size() {
+		// Compare the actual bytes even if an external edit preserves size and
+		// mtime. ReadAt leaves f at the start for validation on a cache miss.
+		if s.hashBuffer == nil {
+			s.hashBuffer = make([]byte, 32<<10)
+		}
+		hash := sha256.New()
+		n, err := io.CopyBuffer(hash, io.NewSectionReader(f, 0, maxBytes+1), s.hashBuffer)
+		if err != nil {
+			return State{}, false, err
+		}
+		if n > maxBytes {
+			return State{}, false, ErrInvalid
+		}
+		if bytes.Equal(hash.Sum(nil), s.cache.digest[:]) {
+			return cloneState(s.cache.state), true, nil
+		}
+	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		return State{}, false, err
 	}
-	v, err := decode(raw)
+	v, err := s.validated(raw)
 	return v, true, err
 }
 
@@ -310,6 +359,5 @@ func (s *Store) Save(ctx context.Context, expected, action string, item Item) (S
 	} else {
 		s.state = state
 	}
-	state.Items = slices.Clone(state.Items)
-	return state, nil
+	return cloneState(state), nil
 }

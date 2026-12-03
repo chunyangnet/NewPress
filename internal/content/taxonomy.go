@@ -31,7 +31,7 @@ var (
 )
 
 // Term is a reusable classification record. Categories are hierarchical while
-// post tags are flat. Count is calculated from linked, non-trashed posts.
+// post tags are flat. Count is calculated from linked posts currently public.
 type Term struct {
 	ID          int64     `json:"id"`
 	Taxonomy    string    `json:"taxonomy"`

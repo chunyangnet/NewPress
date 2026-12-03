@@ -22,6 +22,10 @@ func TestSchedule(t *testing.T) {
 		{"utc", "calendar_day", "UTC", "2026-11-21T15:59:59Z", "2026-11-22T00:00:00Z", 24},
 		{"legacy", "", "", "2026-11-21T15:59:59Z", "2026-11-22T15:59:59Z", 24},
 		{"hour", "interval", "UTC", "2026-11-21T15:59:59Z", "2026-11-21T16:59:59Z", 1},
+		{"midnight-gap", "calendar_day", "America/Sao_Paulo", "2018-11-03T18:00:00Z", "2018-11-04T03:00:00Z", 24},
+		{"midnight-overlap", "calendar_day", "America/Havana", "2020-10-31T18:00:00Z", "2020-11-01T04:00:00Z", 24},
+		{"skipped-local-date", "calendar_day", "Pacific/Apia", "2011-12-30T09:30:00Z", "2011-12-30T10:00:00Z", 24},
+		{"future-new-year", "calendar_day", "America/New_York", "2099-12-31T23:00:00Z", "2100-01-01T05:00:00Z", 24},
 		{"spring", "calendar_day", "America/New_York", "2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z", 24},
 		{"fall", "calendar_day", "America/New_York", "2026-11-01T04:00:00Z", "2026-11-02T05:00:00Z", 24},
 	} {
@@ -51,5 +55,14 @@ func TestSchedule(t *testing.T) {
 	at := parse("2026-11-21T00:00:00Z")
 	if r.Next(at).Sub(at) != 720*time.Hour {
 		t.Fatal("max interval")
+	}
+}
+
+func TestCalendarScanIncludesFirstMidnightOfLongDay(t *testing.T) {
+	rule := Rule{CalendarDay, "America/Havana", 24}
+	now := time.Date(2020, 11, 2, 4, 59, 59, 0, time.UTC)
+	first := time.Date(2020, 11, 1, 4, 0, 0, 0, time.UTC)
+	if since := rule.Since(now); !since.Equal(first.Add(-time.Microsecond)) {
+		t.Fatalf("late check-in lookup starts at %v", since)
 	}
 }

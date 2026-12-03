@@ -191,14 +191,17 @@ func (m *Manager) ProcessImage(ctx context.Context, id, expectedVersion int64, i
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	if err := ctx.Err(); err != nil {
+	if err := CheckWriteAccess(ctx); err != nil {
 		return Item{}, err
 	}
 	if input.FocalX < 0 || input.FocalX > 100 || input.FocalY < 0 || input.FocalY > 100 {
 		return Item{}, fmt.Errorf("%w: focal coordinates must be integers from 0 to 100", ErrInvalidInput)
 	}
-	current, err := m.Get(id)
+	current, err := m.GetContext(ctx, id)
 	if err != nil {
+		return Item{}, err
+	}
+	if err := CheckWriteAccess(ctx); err != nil {
 		return Item{}, err
 	}
 	if current.Version != expectedVersion || expectedVersion <= 0 {
@@ -211,7 +214,7 @@ func (m *Manager) ProcessImage(ctx context.Context, id, expectedVersion int64, i
 		return current, ErrImageBusy
 	}
 	defer m.processing.release(current)
-	_, reader, err := m.Open(id)
+	_, reader, err := m.openContext(ctx, id, false)
 	if err != nil {
 		return current, err
 	}
@@ -222,6 +225,9 @@ func (m *Manager) ProcessImage(ctx context.Context, id, expectedVersion int64, i
 	}
 	if closeErr != nil {
 		return current, closeErr
+	}
+	if err := CheckWriteAccess(ctx); err != nil {
+		return Item{}, err
 	}
 	digest := sha256.Sum256(payload)
 	if int64(len(payload)) != current.SizeBytes || hex.EncodeToString(digest[:]) != current.ChecksumSHA256 {
@@ -259,7 +265,7 @@ func (m *Manager) ProcessImage(ctx context.Context, id, expectedVersion int64, i
 	// variant still gets independent staging and its original object namespace.
 	completed := make(map[imageGeometry][2]stagedImage, len(imageSizes))
 	for i, spec := range imageSizes {
-		if err := ctx.Err(); err != nil {
+		if err := CheckWriteAccess(ctx); err != nil {
 			return current, err
 		}
 		geometry := imageResizeGeometry(source.Bounds(), spec.width, spec.height, spec.crop, input)
@@ -308,8 +314,13 @@ func (m *Manager) ProcessImage(ctx context.Context, id, expectedVersion int64, i
 	if err := ctx.Err(); err != nil {
 		return current, err
 	}
-	m.mu.Lock()
+	if err := m.mu.LockContext(ctx); err != nil {
+		return Item{}, err
+	}
 	defer m.mu.Unlock()
+	if err := CheckWriteAccess(ctx); err != nil {
+		return Item{}, err
+	}
 	latest, exists := m.items[id]
 	if !exists {
 		return Item{}, ErrNotFound
@@ -341,7 +352,7 @@ func (m *Manager) ProcessImage(ctx context.Context, id, expectedVersion int64, i
 			created = append(created, entry.object)
 		}
 	}
-	updated, err = m.saveStateLocked(current, updated)
+	updated, err = m.saveStateLocked(ctx, current, updated)
 	if err != nil {
 		return current, err
 	}

@@ -8,28 +8,39 @@ func (r *MemoryRepository) importPlanLocked(batch ImportBatch) ImportPlan {
 	return BuildImportPlan(batch, ImportState{Mappings: r.imports, Posts: r.posts, Redirects: r.redirects, MappingCount: len(r.imports), RedirectCount: len(r.redirects)})
 }
 func (r *MemoryRepository) PreviewImport(ctx context.Context, batch ImportBatch) (ImportPlan, error) {
+	if err := ctx.Err(); err != nil {
+		return ImportPlan{}, err
+	}
 	batch, err := NormalizeImportBatch(batch, r.now())
 	if err != nil {
 		return ImportPlan{}, err
 	}
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return ImportPlan{}, err
+	}
 	defer r.mu.RUnlock()
+	plan := r.importPlanLocked(batch)
 	if err = ctx.Err(); err != nil {
 		return ImportPlan{}, err
 	}
-	return r.importPlanLocked(batch), nil
+	return plan, nil
 }
 func (r *MemoryRepository) ApplyImport(ctx context.Context, batch ImportBatch, revision string) (ImportPlan, error) {
+	if err := ctx.Err(); err != nil {
+		return ImportPlan{}, err
+	}
 	batch, err := NormalizeImportBatch(batch, r.now())
 	if err != nil {
 		return ImportPlan{}, err
 	}
-	r.mu.Lock()
+	if err := r.mu.LockContext(ctx); err != nil {
+		return ImportPlan{}, err
+	}
 	defer r.mu.Unlock()
+	plan := r.importPlanLocked(batch)
 	if err = ctx.Err(); err != nil {
 		return ImportPlan{}, err
 	}
-	plan := r.importPlanLocked(batch)
 	if err = CheckImportPlan(plan, revision); err != nil {
 		return plan, err
 	}
@@ -71,11 +82,14 @@ func (r *MemoryRepository) ApplyImport(ctx context.Context, batch ImportBatch, r
 	r.posts, r.terms, r.revisions, r.autosaves = candidate.posts, candidate.terms, candidate.revisions, candidate.autosaves
 	r.nextID, r.nextTermID, r.nextRevisionID = candidate.nextID, candidate.nextTermID, candidate.nextRevisionID
 	r.activities, r.redirects, r.nextRedirectID, r.imports = candidate.activities, candidate.redirects, candidate.nextRedirectID, candidate.imports
+	r.snippetPostCounts = candidate.snippetPostCounts
 	return plan, nil
 }
 
 func (r *FileRepository) PreviewImport(ctx context.Context, batch ImportBatch) (ImportPlan, error) {
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return ImportPlan{}, err
+	}
 	defer r.mu.RUnlock()
 	return r.state.PreviewImport(ctx, batch)
 }

@@ -141,6 +141,6 @@ test('native page navigation adds no snapshot crossfade or whole-page fade-out',
     const css = read('assets/css/' + file);
     assert.doesNotMatch(css, /@view-transition|::view-transition/, file);
   }
-  assert.doesNotMatch(readFileSync('frontend/shared/shell.ts', 'utf8'), /startViewTransition|location\.(assign|replace)|document\.body\.style\.opacity/);
+  assert.doesNotMatch(readFileSync('frontend/shared/shell-controller.ts', 'utf8'), /startViewTransition|location\.(assign|replace)|document\.body\.style\.opacity/);
 });
 }

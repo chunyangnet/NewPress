@@ -26,6 +26,9 @@ func BuiltinManifest() Manifest {
 }
 
 func isBuiltin(m Manifest) bool {
+	if m.Slug == WAF && reflect.DeepEqual(m, wafLegacyManifest()) {
+		return true
+	}
 	for _, definition := range BundledManifests() {
 		if reflect.DeepEqual(m, definition) {
 			return true
@@ -115,7 +118,15 @@ func (m *Manager) InstallBundled(slug string) error {
 // must supply its captured generation before committing an external lookup.
 // Data is kept inside the installation so a clean uninstall removes every fact.
 func (m *Manager) WithData(slug string, enabled bool, generation uint64, fn func(string, uint64) error) error {
-	m.mu.Lock()
+	return m.WithDataContext(context.Background(), slug, enabled, generation, fn)
+}
+
+// WithDataContext bounds admission to a local operation. Once fn starts, it owns
+// its commit result; cancellation must not turn a committed write into a failure.
+func (m *Manager) WithDataContext(ctx context.Context, slug string, enabled bool, generation uint64, fn func(string, uint64) error) error {
+	if err := m.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer m.mu.Unlock()
 	if err := packagefs.ValidateSlug(slug); err != nil {
 		return err
@@ -140,6 +151,9 @@ func (m *Manager) WithData(slug string, enabled bool, generation uint64, fn func
 	if err := packagefs.MkdirAllNoSymlink(data, 0o700); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return fn(data, m.generationID(slug))
 }
 
@@ -158,23 +172,38 @@ func (m *Manager) nextGeneration(slug string) {
 	delete(m.contexts, slug)
 	businessCompilations.invalidate(m.root, slug)
 	m.generation[slug]++
+	m.executionMu.Lock()
 	delete(m.execution, slug)
+	m.executionMu.Unlock()
 }
 
 // ActiveContext cancels outbound jobs immediately when an installation is
 // disabled, removed or replaced. A stale generation cannot obtain a new lease.
 func (m *Manager) ActiveContext(slug string, generation uint64) (context.Context, error) {
-	return m.installationContext(slug, generation, true)
+	return m.ActiveContextFor(context.Background(), slug, generation)
+}
+
+// ActiveContextFor uses parent only while obtaining the installation lease.
+// The returned lease is shared and remains owned by the plugin lifecycle.
+func (m *Manager) ActiveContextFor(parent context.Context, slug string, generation uint64) (context.Context, error) {
+	return m.installationContext(parent, slug, generation, true)
 }
 
 // InstalledContext also permits diagnostics before enabling a plugin. Lifecycle
 // changes still cancel the request and stale generations cannot acquire a lease.
 func (m *Manager) InstalledContext(slug string, generation uint64) (context.Context, error) {
-	return m.installationContext(slug, generation, false)
+	return m.InstalledContextFor(context.Background(), slug, generation)
 }
 
-func (m *Manager) installationContext(slug string, generation uint64, enabled bool) (context.Context, error) {
-	m.mu.Lock()
+// InstalledContextFor also bounds lease acquisition for disabled installations.
+func (m *Manager) InstalledContextFor(parent context.Context, slug string, generation uint64) (context.Context, error) {
+	return m.installationContext(parent, slug, generation, false)
+}
+
+func (m *Manager) installationContext(parent context.Context, slug string, generation uint64, enabled bool) (context.Context, error) {
+	if err := m.mu.LockContext(parent); err != nil {
+		return nil, err
+	}
 	defer m.mu.Unlock()
 	if packagefs.ValidateSlug(slug) != nil || generation != m.generationID(slug) {
 		return nil, ErrInactive
@@ -188,6 +217,9 @@ func (m *Manager) installationContext(slug string, generation uint64, enabled bo
 		if _, err = os.Lstat(filepath.Join(dir, ".disabled")); !os.IsNotExist(err) {
 			return nil, ErrInactive
 		}
+	}
+	if err := parent.Err(); err != nil {
+		return nil, err
 	}
 	if ctx := m.contexts[slug]; ctx != nil {
 		return ctx, nil

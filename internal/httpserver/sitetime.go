@@ -26,23 +26,44 @@ func (s *Server) siteSnapshot(ctx context.Context) site.SettingsSnapshot {
 	if s == nil || s.siteSettings == nil {
 		return site.SettingsSnapshot{}
 	}
-	return s.siteSettings.Snapshot()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	snapshot, err := s.siteSettings.SnapshotContext(ctx)
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	return snapshot
 }
 
 func (s *Server) siteLocation(contexts ...context.Context) *time.Location {
+	ctx := context.Background()
 	if len(contexts) > 0 && contexts[0] != nil {
-		if state, ok := contexts[0].Value(siteRequestKey{}).(siteRequestState); ok {
+		ctx = contexts[0]
+		if state, ok := ctx.Value(siteRequestKey{}).(siteRequestState); ok {
 			return state.location
 		}
 	}
-	return site.TimeLocation(s.siteSnapshot(nil).Settings)
+	return site.TimeLocation(s.siteSnapshot(ctx).Settings)
 }
 
 func (s *Server) siteTimezone() string { return s.siteLocation().String() }
 
 func (s *Server) captureSiteTime(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		snapshot := s.siteSnapshot(r.Context())
+		if r.Context().Err() != nil {
+			panic(http.ErrAbortHandler)
+		}
+		var snapshot site.SettingsSnapshot
+		if captured, ok := r.Context().Value(siteRequestKey{}).(siteRequestState); ok {
+			snapshot = captured.snapshot
+		} else if s != nil && s.siteSettings != nil {
+			var err error
+			snapshot, err = s.siteSettings.SnapshotContext(r.Context())
+			if err != nil {
+				panic(http.ErrAbortHandler)
+			}
+		}
 		state := siteRequestState{snapshot: snapshot, location: site.TimeLocation(snapshot.Settings), path: r.URL.Path}
 		ctx := context.WithValue(r.Context(), siteRequestKey{}, state)
 		next.ServeHTTP(&siteTimeResponseWriter{ResponseWriter: w, ctx: ctx}, r.WithContext(ctx))

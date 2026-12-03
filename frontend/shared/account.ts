@@ -26,12 +26,13 @@ export function mountAccount(): void {
   const button = (text: string, action: () => unknown | Promise<unknown>, cls = '') => { const el = node('button', cls, text); el.type = 'button'; el.addEventListener('click', () => run(async () => { el.disabled = true; try { await action(); } finally { el.disabled = false; } })); return el; };
   const renderedUser = Number(root.dataset.accountUser);
   const libraryCache = createQueryCache<LibraryData>({ ttl: 15000, capacity: 20 });
-  let accountChanged = false;
+  let accountChanged = false, serial = 0;
   document.addEventListener('chunnel:session', (event) => {
     libraryCache.clear();
-    if (!event.detail?.authenticated || (Number(event.detail.id) || 0) !== renderedUser) {
+    const currentUser = event.detail?.authenticated ? Number(event.detail.id) || 0 : 0;
+    if (!accountChanged && currentUser !== renderedUser) {
       accountChanged = true; serial++; root.hidden = true;
-      $('[data-library-list]')?.replaceChildren();
+      root.querySelector('[data-library-list]')?.replaceChildren();
       location.reload();
     }
   });
@@ -56,7 +57,7 @@ export function mountAccount(): void {
   const isView = (value: unknown): value is AccountView => typeof value === 'string' && Object.hasOwn(titles, value) && (value !== 'identity' || !!root.querySelector('[data-identity-panel]'));
   const initial = new URL(location.href).searchParams.get('view');
   let kind: AccountView = isView(initial) ? initial : 'bookmark';
-  let page = 1, pages = 1, serial = 0, editing: LibraryItem | null = null;
+  let page = 1, pages = 1, editing: LibraryItem | null = null;
   const form = $<HTMLFormElement>('[data-library-search]'), status = $('[data-library-status]'), list = $('[data-library-list]');
   const navigation = $('.account-navigation'), navToggle = $('[data-account-nav-toggle]'), rail = $('.account-rail');
   const securityTab = node('button'); securityTab.type = 'button'; securityTab.dataset.libraryTab = 'security'; securityTab.setAttribute('aria-pressed', 'false');

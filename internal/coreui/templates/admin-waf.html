@@ -1,0 +1,6 @@
+{{define "content"}}
+<section id="newpress-waf" class="waf" data-waf data-state="{{.WAF.StateJSON}}" data-readonly="{{.Admin.ReadOnly}}" data-user-id="{{.Admin.Principal.UserID}}" data-csrf="{{.Admin.CSRFToken}}">
+  <div data-waf-mount><div class="waf-loading"><span class="waf-loading-shield" aria-hidden="true">…</span><h1>WAF 安全防护</h1><p>正在加载安全控制台…</p></div></div>
+  <noscript><p class="waf-notice">请启用 JavaScript 查看仪表盘。服务器端防护不受此限制。</p></noscript>
+</section>
+{{end}}

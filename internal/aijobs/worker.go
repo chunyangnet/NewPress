@@ -20,6 +20,8 @@ var (
 	ErrCategory = errors.New("任务指定的分类已不可用，请重新创建计划")
 )
 
+const claimCleanupTimeout = time.Second
+
 type Generate func(context.Context, Job) (string, error)
 
 func ValidResult(text string) bool {
@@ -32,13 +34,19 @@ func ValidResult(text string) bool {
 	return len(encoded) <= maxEncodedResultBytes
 }
 
-func (q *Queue) Run(ctx context.Context, allowed func() bool, generate Generate) {
+func (q *Queue) Run(ctx context.Context, allowed func(context.Context) (bool, error), generate Generate) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		if allowed() {
+		enabled, allowedErr := allowed(ctx)
+		if allowedErr != nil && ctx.Err() == nil {
+			slog.Warn("AI Pro Max queue module unavailable", "error", allowedErr)
+		}
+		if allowedErr == nil && enabled {
 			now := time.Now()
-			_ = q.tickSchedules(now)
+			if err := q.tickSchedulesContext(ctx, now); err != nil && ctx.Err() != nil {
+				return
+			}
 			ran, err := q.step(ctx, now, generate)
 			if err != nil && !errors.Is(err, plugin.ErrInactive) && !errors.Is(err, context.Canceled) {
 				slog.Warn("AI Pro Max queue unavailable", "error", err)
@@ -57,6 +65,14 @@ func (q *Queue) Run(ctx context.Context, allowed func() bool, generate Generate)
 }
 
 func (q *Queue) step(parent context.Context, now time.Time, generate Generate) (bool, error) {
+	var active func(context.Context, string, uint64) (context.Context, error)
+	if q.m != nil {
+		active = q.m.ActiveContextFor
+	}
+	return q.stepWithLease(parent, now, generate, active)
+}
+
+func (q *Queue) stepWithLease(parent context.Context, now time.Time, generate Generate, active func(context.Context, string, uint64) (context.Context, error)) (bool, error) {
 	if err := parent.Err(); err != nil {
 		return false, err
 	}
@@ -65,7 +81,7 @@ func (q *Queue) step(parent context.Context, now time.Time, generate Generate) (
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	// Claim and persist a single attempt before starting any billable work.
-	err := q.with(true, 0, func(path string, g uint64) error {
+	err := q.withContext(ctx, true, 0, func(path string, g uint64) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -102,8 +118,32 @@ func (q *Queue) step(parent context.Context, now time.Time, generate Generate) (
 	if err != nil || job.ID == "" {
 		return false, err
 	}
-	lease, err := q.m.ActiveContext(plugin.AIProMax, generation)
+	persistInterrupted := func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(parent), claimCleanupTimeout)
+		defer cleanupCancel()
+		// Cleanup remains allowed after the plugin was disabled: the durable
+		// claim must not stay "running" merely because admission lost its lease.
+		cleanupErr := q.changeContext(cleanupCtx, false, generation, func(st *State) (bool, error) {
+			for i := range st.Jobs {
+				j := &st.Jobs[i]
+				if j.ID != job.ID || j.Status != "running" || j.Version != job.Version {
+					continue
+				}
+				j.Status = "interrupted"
+				j.Problem = "执行中断，模型可能已计费。"
+				j.Version++
+				j.Updated = time.Now().UTC()
+				return true, nil
+			}
+			return false, nil
+		})
+		if cleanupErr != nil {
+			slog.Warn("cannot persist interrupted AI Pro Max claim")
+		}
+	}
+	lease, err := active(ctx, plugin.AIProMax, generation)
 	if err != nil {
+		persistInterrupted()
 		return true, err
 	}
 	stop := context.AfterFunc(lease, cancel)
@@ -113,6 +153,7 @@ func (q *Queue) step(parent context.Context, now time.Time, generate Generate) (
 		result, err = generate(ctx, job)
 	}
 	if lease.Err() != nil {
+		persistInterrupted()
 		return true, plugin.ErrInactive
 	}
 	if ctx.Err() != nil {
@@ -167,18 +208,32 @@ func (q *Queue) step(parent context.Context, now time.Time, generate Generate) (
 		return false, nil
 	}
 	// A transient disk failure must not submit the model request a second time.
-	for {
-		e := q.change(true, generation, finish)
+	for parent.Err() == nil {
+		e := q.changeContext(parent, true, generation, finish)
 		if e == nil || errors.Is(e, plugin.ErrInactive) {
 			return true, e
+		}
+		if parent.Err() != nil {
+			break
 		}
 		slog.Warn("cannot persist AI Pro Max result")
 		select {
 		case <-parent.Done():
-			return true, parent.Err()
 		case <-lease.Done():
 			return true, plugin.ErrInactive
 		case <-time.After(5 * time.Second):
 		}
 	}
+	// Give the claim one last chance to reach disk during shutdown. If lock
+	// admission times out, restart recovery interrupts the durable claim.
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(parent), claimCleanupTimeout)
+	defer cleanupCancel()
+	if e := q.changeContext(cleanupCtx, true, generation, finish); e != nil {
+		if errors.Is(e, context.DeadlineExceeded) {
+			slog.Warn("cannot persist AI Pro Max result at shutdown")
+			return true, parent.Err()
+		}
+		return true, e
+	}
+	return true, nil
 }

@@ -448,11 +448,21 @@ func (s *Server) publicNavigationLocationAPI(writer http.ResponseWriter, request
 		s.writeAPIError(writer, request, http.StatusInternalServerError, "navigation.unavailable", "导航配置暂时不可用", nil)
 		return
 	}
-	menu = s.publicNavigationMenu(menu)
+	settings, err := s.siteSettings.SnapshotContext(ctx)
+	if err == nil {
+		menu, err = s.publicNavigationMenuContext(ctx, menu)
+	}
+	if request.Context().Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
+	if err != nil || ctx.Err() != nil {
+		s.writeAPIError(writer, request, http.StatusServiceUnavailable, "navigation.unavailable", "导航配置暂时不可用", nil)
+		return
+	}
 	response := publicNavigationMenuResponse(location, menu)
 	writer.Header().Set("ETag", response.ETag)
 	writer.Header().Set("Last-Modified", menu.UpdatedAt.UTC().Format(http.TimeFormat))
-	cacheSeconds := s.siteSettings.Snapshot().Settings.Operations.PublicCacheSeconds
+	cacheSeconds := settings.Settings.Operations.PublicCacheSeconds
 	if cacheSeconds > 0 {
 		writer.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d, stale-while-revalidate=%d", cacheSeconds, max(60, cacheSeconds*5)))
 	} else {

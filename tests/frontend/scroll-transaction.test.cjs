@@ -7,11 +7,12 @@ const { compile } = require('./helpers/typescript.cjs');
 for (const entry of ['TypeScript', 'generated']) {
 const test = (name, fn) => nodeTest(entry + ': ' + name, fn);
 const source = entry === 'TypeScript' ? compile('frontend/shared/scroll.ts') : readFileSync('themes/chunnel/assets/js/chunnel-scroll.js', 'utf8');
-function fixture() {
+function fixture({ existing } = {}) {
   const calls = [], listeners = {};
   const root = { scrollHeight: 3000, style: { overflowAnchor: '', scrollBehavior: '' } };
   const history = { scrollRestoration: 'manual', state: { other: 'retained' }, replaceState(state) { this.state = state; } };
   const window = {
+    ChunnelScroll: existing,
     scrollY: 900, scrollX: 0, innerHeight: 800,
     scrollTo(position) { calls.push(position); this.scrollY = position.top; this.scrollX = position.left; },
     addEventListener(name, handler) { listeners[name] = handler; },
@@ -19,6 +20,14 @@ function fixture() {
   vm.runInNewContext(source, { window, history, document: { documentElement: root } });
   return { window, history, root, calls, listeners, scroll: window.ChunnelScroll };
 }
+
+test('a second optional entry preserves the existing transaction owner', () => {
+  const existing = { keep() {}, error() {}, remember() {}, restore() {} };
+  const f = fixture({ existing });
+  assert.equal(f.scroll, existing);
+  assert.deepEqual(f.listeners, {});
+  assert.equal(f.history.scrollRestoration, 'manual');
+});
 
 test('local mutations correct geometry synchronously and release the anchoring override', () => {
   const f = fixture();

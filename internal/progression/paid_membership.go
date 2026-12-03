@@ -11,6 +11,14 @@ import (
 // Disabled plans still honor their already purchased term; different active
 // plans and wallet reservations require resolution instead of losing time.
 func (s *Store) ApplyPaidMembership(ctx context.Context, user int64, plan string, days int, request, reason string) (Result, error) {
+	return s.applyMembershipTerm(ctx, user, plan, days, request, reason, false)
+}
+
+func (s *Store) RedeemMembership(ctx context.Context, user int64, plan string, days int, request, reason string) (Result, error) {
+	return s.applyMembershipTerm(ctx, user, plan, days, request, reason, true)
+}
+
+func (s *Store) applyMembershipTerm(ctx context.Context, user int64, plan string, days int, request, reason string, requireEnabled bool) (Result, error) {
 	if user < 1 || !virtualcurrency.ValidCurrencyKey(plan) || days < 1 || days > MaxMembershipDays || !virtualcurrency.ValidRequestID(request) || !virtualcurrency.ValidReason(reason) {
 		return Result{}, ErrInvalid
 	}
@@ -36,7 +44,11 @@ func (s *Store) ApplyPaidMembership(ctx context.Context, user int64, plan string
 		if err != nil {
 			return err
 		}
-		if _, ok := cfg.Plan(plan); !ok {
+		p, ok := cfg.Plan(plan)
+		if requireEnabled && (!ok || !cfg.Membership.Enabled || !p.Enabled) {
+			return ErrDisabled
+		}
+		if !ok {
 			return ErrInvalid
 		}
 		a, err := tx.Account(user)

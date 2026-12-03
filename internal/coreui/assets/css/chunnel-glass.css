@@ -250,7 +250,7 @@ html[data-style="liquid-glass"] .admin-login-submit { border-radius: var(--contr
   html[data-style="liquid-glass"] .site-footer { background: var(--paper); }
 }
 @media (prefers-reduced-motion: reduce) {
-  html[data-style="liquid-glass"] *, html[data-style="liquid-glass"] *::before, html[data-style="liquid-glass"] *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  html[data-style="liquid-glass"] *, html[data-style="liquid-glass"] *::before, html[data-style="liquid-glass"] *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
 }
 .theme-motion-minimal .mobile-bottom-nav .is-target > span, .theme-force-reduced-motion .mobile-bottom-nav .is-target > span { transform: none; }
 @media (prefers-reduced-motion: reduce) {

@@ -2,6 +2,7 @@ package content
 
 import (
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,34 @@ import (
 	"testing"
 	"time"
 )
+
+func TestSaveSeriesRejectsVersionExhaustion(t *testing.T) {
+	repository := NewMemoryRepository(false)
+	item, err := repository.SaveSeries(t.Context(), 0, Mutation{}, SeriesInput{
+		Kind: SeriesKindTopic, Status: StatusDraft, Title: "Version boundary", Slug: "version-boundary",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.mu.LockContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	repository.series[0].Version = math.MaxInt64 - 1
+	repository.mu.Unlock()
+
+	changed := item.SeriesInput
+	changed.Title = "Must not overflow"
+	if _, err = repository.SaveSeries(t.Context(), item.ID, Mutation{ExpectedVersion: math.MaxInt64 - 1}, changed); !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("version exhaustion returned %v", err)
+	}
+	current, err := repository.GetSeries(t.Context(), item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Version != math.MaxInt64-1 || current.Title != item.Title {
+		t.Fatalf("version exhaustion changed stored series: %+v", current)
+	}
+}
 
 func TestSeriesOrderVisibilityPersistenceAndConflicts(t *testing.T) {
 	for _, mode := range []string{"memory", "file"} {

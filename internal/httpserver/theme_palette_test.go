@@ -70,7 +70,7 @@ func TestThemePaletteFollowsAdministratorSettings(t *testing.T) {
 			if response.Code != http.StatusOK || strings.Count(body, settingsLink) != 1 {
 				t.Fatalf("%s must load saved %s palette exactly once (HTTP %d)", target, style, response.Code)
 			}
-			stylesheets := regexp.MustCompile(`<link rel="stylesheet" href="([^"]+)">`).FindAllStringSubmatch(body, -1)
+			stylesheets := regexp.MustCompile(`<link rel="stylesheet" href="([^"]+)"[^>]*>`).FindAllStringSubmatch(body, -1)
 			paletteIndex := -1
 			for index, link := range stylesheets {
 				if link[0] == settingsLink {

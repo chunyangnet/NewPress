@@ -1,11 +1,6 @@
 /* Public dialogs: stationary controls, one content scroller, theme-owned colors. */
 html.np-dialog-open, html.np-dialog-open body { overflow: hidden; overscroll-behavior: none; }
 html.np-dialog-open { scrollbar-gutter: stable; }
-html.docs-menu-open, html.docs-menu-open body { overflow: hidden; overscroll-behavior: none; }
-.sidebar[role="dialog"] { display: flex; flex-direction: column; overflow: hidden; padding: 0; max-height: var(--np-dialog-viewport, 100dvh); }
-.sidebar[role="dialog"] .sidebar-heading { flex-shrink: 0; gap: 12px; padding: 16px; border-bottom: 1px solid var(--line); }
-.sidebar[role="dialog"] .sidebar-content { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 24px 24px; }
-.sidebar[role="dialog"] .sidebar-close { width: 44px; height: 44px; flex: 0 0 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .emoji-popover .emoji-popover-head { min-height: 56px; }
 .emoji-popover .emoji-popover-head > button { width: 44px; height: 44px; flex: 0 0 44px; border-radius: 12px; }
 dialog[data-public-dialog] { overscroll-behavior: contain; }

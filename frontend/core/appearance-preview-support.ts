@@ -1,5 +1,12 @@
 export type PreviewResponse = { ok: true; html: string; css: string } | { ok: false; status: number; error: string; field: string };
 
+export function previewErrorMessage(result: Extract<PreviewResponse, { ok: false }>, label?: string | null): string {
+  if (result.error === 'preview_theme_changed') return '主题或已保存的设置已变化；请先保留未保存的修改，再重新加载设置页后预览。';
+  if (result.error === 'preview_article_missing') return '还没有公开文章，发布后即可预览阅读页。';
+  if (result.status === 422) return `请先完善${label ? `“${label.replace('*', '')}”` : '标记的设置'}；当前画面未更新。`;
+  return '预览未更新，请重试或重新登录。';
+}
+
 export function previewResponse(value: unknown, status: number): PreviewResponse {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('预览响应格式不正确');
   const result = value as Record<string, unknown>;

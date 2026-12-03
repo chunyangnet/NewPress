@@ -19,6 +19,7 @@ import (
 
 	"newpress.local/newpress/internal/extension"
 	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/settingswrite"
 	"newpress.local/newpress/internal/version"
 )
 
@@ -72,17 +73,18 @@ type Installed struct {
 
 type Manager struct {
 	root         string
-	mu           sync.Mutex
+	mu           settingswrite.RWMutex
 	generation   map[string]uint64
 	contexts     map[string]context.Context
 	cancels      map[string]context.CancelFunc
-	execution    map[string]ExecutionStatus
+	executionMu  sync.Mutex // protects execution counts and cooldowns; never held during I/O
+	execution    map[string]executionState
 	slots        chan struct{}
 	taskControls TaskControlStore
 }
 
 func NewManager(root string, options ...ManagerOption) *Manager {
-	m := &Manager{root: root, generation: make(map[string]uint64), contexts: make(map[string]context.Context), cancels: make(map[string]context.CancelFunc), execution: make(map[string]ExecutionStatus), slots: make(chan struct{}, 8)}
+	m := &Manager{root: root, generation: make(map[string]uint64), contexts: make(map[string]context.Context), cancels: make(map[string]context.CancelFunc), execution: make(map[string]executionState), slots: make(chan struct{}, 8)}
 	for _, option := range options {
 		option(m)
 	}
@@ -90,7 +92,15 @@ func NewManager(root string, options ...ManagerOption) *Manager {
 }
 
 func (m *Manager) List() ([]Installed, error) {
-	m.mu.Lock()
+	return m.ListContext(context.Background())
+}
+
+// ListContext keeps lifecycle inspection exclusive: version inspection can
+// initialize an installation generation even though no package is changed.
+func (m *Manager) ListContext(ctx context.Context) ([]Installed, error) {
+	if err := m.mu.LockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer m.mu.Unlock()
 	if info, err := packagefs.LstatNoSymlink(m.root); err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("plugin root is missing, linked, or not a directory")
@@ -101,6 +111,9 @@ func (m *Manager) List() ([]Installed, error) {
 	}
 	plugins := make([]Installed, 0, len(entries))
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
@@ -141,13 +154,16 @@ func (m *Manager) List() ([]Installed, error) {
 			}
 		}
 		if item.Error == "" && item.Enabled && m.taskControls != nil && manifest.Runtime == "wasm/core-v1" && len(manifest.Hooks) > 0 {
-			ctx, cancel := taskControlContext()
+			controlCtx, cancel := taskControlContextFor(ctx)
 			module, _, controlErr := readModule(filepath.Join(directory, filepath.FromSlash(manifest.Entry)))
 			if controlErr == nil {
 				controlErr = verifyIntegrity(directory, manifest, module)
 			}
 			if controlErr == nil {
-				_, controlErr = m.activeTaskControl(ctx, manifest, module)
+				_, controlErr = m.activeTaskControl(controlCtx, manifest, module)
+				if controlErr == nil {
+					controlErr = controlCtx.Err()
+				}
 				if controlErr != nil && !errors.Is(controlErr, ErrInactive) {
 					cancel()
 					return nil, controlErr
@@ -164,6 +180,9 @@ func (m *Manager) List() ([]Installed, error) {
 		plugins = append(plugins, item)
 	}
 	sort.Slice(plugins, func(i, j int) bool { return plugins[i].Slug < plugins[j].Slug })
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return plugins, nil
 }
 

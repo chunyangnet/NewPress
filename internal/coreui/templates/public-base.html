@@ -79,6 +79,7 @@
   {{if eq .BodyClass "is-account"}}<link rel="stylesheet" href="{{asset "css/chunnel-account.css"}}?v={{.UIAssetVersion}}&amp;ui=account-mobile-20261112">{{end}}
   {{if or (eq .BodyClass "is-account") (and .IsAdmin (eq .Admin.Current "currency"))}}<link rel="stylesheet" href="{{asset "css/chunnel-currency.css"}}?v={{.UIAssetVersion}}">{{end}}
   {{if or (eq .BodyClass "is-account") (eq .BodyClass "is-author") (and .IsAdmin (eq .Admin.Current "progression"))}}<link rel="stylesheet" href="{{asset "css/chunnel-progression.css"}}?v={{.UIAssetVersion}}">{{end}}
+  {{if and (or (eq .BodyClass "is-billing") (eq .BodyClass "is-redeem")) (.ModuleEnabled "redemptions")}}<link rel="stylesheet" href="/core-assets/css/newpress-redemption.css">{{end}}
   {{if eq .BodyClass "is-billing"}}<link rel="stylesheet" href="{{asset "css/chunnel-billing.css"}}?v={{.UIAssetVersion}}">{{end}}
   
   {{if or (eq .BodyClass "is-account") (eq .BodyClass "is-author")}}<script src="{{asset "js/chunnel-progression-badges.js"}}?v={{.UIAssetVersion}}" defer></script>{{end}}
@@ -131,6 +132,7 @@
   {{if not $hasRecognition}}<script src="/core-assets/js/newpress-client.js" defer></script>{{end}}
   {{if eq .BodyClass "is-shop"}}<script src="{{asset "js/newpress-shop-services.js"}}?v={{.UIAssetVersion}}" defer></script><script src="{{asset "js/newpress-shop.js"}}" defer></script>{{end}}
   <script src="{{asset "js/chunnel-interactions.js"}}?v={{.UIAssetVersion}}" defer></script>
+  {{if and (not .IsPreview) (or (eq .BodyClass "is-billing") (eq .BodyClass "is-redeem")) (.ModuleEnabled "redemptions")}}<script src="/core-assets/js/newpress-redemption.js" defer></script>{{end}}
   {{if eq .BodyClass "is-billing"}}<script src="{{asset "js/chunnel-currency-shared.js"}}?v={{.UIAssetVersion}}" defer></script><script src="{{asset "js/chunnel-billing.js"}}?v={{.UIAssetVersion}}" defer></script>{{end}}
   <script src="{{asset "js/chunnel-engagement.js"}}?v={{.UIAssetVersion}}" defer></script>
   <script src="{{if eq .BodyClass "is-explore"}}{{asset "js/chunnel-explore.js"}}{{else}}{{asset "js/chunnel-experience.js"}}{{end}}?v={{.UIAssetVersion}}&amp;ui=origin-flags-20261115-1" defer></script>

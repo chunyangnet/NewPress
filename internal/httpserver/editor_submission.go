@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -17,12 +18,22 @@ import (
 
 func (s *Server) adminEditorialSubmission(writer http.ResponseWriter, request *http.Request, principal auth.Principal, form url.Values, current content.Post) {
 	s.previewPrivateHeaders(writer)
+	respond := func(status int, payload any) {
+		writePrivateJSON(writer, request, status, payload, nil, func() error {
+			if !s.auth.Configured() {
+				return auth.ErrSessionForbidden
+			}
+			// Creation receipts remain bound to their request owner even if the
+			// resulting object was removed. Edits also recheck the current object.
+			return s.editorReadAccess(request, current.ID, true, nil)
+		}, func(err error) { s.editorAccessError(writer, request, err) })
+	}
 	reject := func(status int, code, message string, fields map[string]string) {
 		payload := map[string]any{"saved": false, "error": code, "message": message, "fields": fields}
 		if fields["published_at"] != "" {
 			payload["published_timezone"] = s.siteLocation(request.Context()).String()
 		}
-		writeJSON(writer, status, payload)
+		respond(status, payload)
 	}
 	if len(request.Header.Values("X-NewPress-Editor")) != 1 || request.Header.Get("X-NewPress-Editor") != "1" {
 		reject(http.StatusBadRequest, "invalid_editor_protocol", "保存请求不正确，请重新打开编辑器。", nil)
@@ -64,7 +75,7 @@ func (s *Server) adminEditorialSubmission(writer http.ResponseWriter, request *h
 		} else if err != nil {
 			reject(http.StatusServiceUnavailable, "result_unconfirmed", "保存结果暂时无法确认，请保留页面并重试同一次保存。", nil)
 		} else {
-			s.writeEditorSubmissionResult(writer, key, result)
+			respond(http.StatusOK, s.editorSubmissionResponse(request.Context(), key, result))
 		}
 		return
 	}
@@ -129,16 +140,16 @@ func (s *Server) adminEditorialSubmission(writer http.ResponseWriter, request *h
 	if !s.recheckContentWrite(writer, request, current.ID) {
 		return
 	}
-	s.writeEditorSubmissionResult(writer, key, result)
+	respond(http.StatusOK, s.editorSubmissionResponse(request.Context(), key, result))
 }
 
-func (s *Server) writeEditorSubmissionResult(writer http.ResponseWriter, key string, result content.SubmissionResult) {
+func (s *Server) editorSubmissionResponse(ctx context.Context, key string, result content.SubmissionResult) map[string]any {
 	receipt := result.Receipt
 	base := "/admin/content/" + strconv.FormatInt(receipt.PostID, 10)
-	writeJSON(writer, http.StatusOK, map[string]any{
+	return map[string]any{
 		"saved": true, "submission_key": key, "id": receipt.PostID, "version": receipt.Version,
 		"action": receipt.Action, "replayed": result.Replayed,
 		"editor_url": base + "/edit/?notice=saved", "autosave_url": base + "/autosave/",
-		"autosave_enabled": s.siteSnapshot(responseContext(writer)).Settings.Writing.AutosaveEnabled,
-	})
+		"autosave_enabled": s.siteSnapshot(ctx).Settings.Writing.AutosaveEnabled,
+	}
 }

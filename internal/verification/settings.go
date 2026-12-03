@@ -3,10 +3,12 @@
 package verification
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -14,13 +16,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode"
 
 	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/settingswrite"
 )
 
 var ErrConflict = errors.New("验证设置已被更新，请重新加载后再保存")
+var ErrSettingsInvalid = errors.New("验证设置不正确")
+
+const maxSettingsBytes = 64 << 10
 
 var Scenes = []string{"comment", "register", "recover", "login", "admin_login", "feedback"}
 
@@ -77,7 +82,7 @@ type Settings struct {
 }
 
 type Store struct {
-	mu       sync.RWMutex
+	mu       settingswrite.RWMutex
 	path     string
 	settings Settings
 }
@@ -100,14 +105,19 @@ func NewStore(path string) (*Store, error) {
 	}
 	f, _, err := packagefs.OpenRegularNoSymlink(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
+		// Windows replacement may be interrupted after moving the last
+		// committed file to the rollback name but before installing the new one.
+		f, _, err = packagefs.OpenRegularNoSymlink(path + ".bak")
+		if errors.Is(err, os.ErrNotExist) {
+			return s, nil
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 65537))
-	if err != nil || len(b) > 65536 {
+	b, err := io.ReadAll(io.LimitReader(f, maxSettingsBytes+1))
+	if err != nil || len(b) > maxSettingsBytes {
 		return nil, errors.New("验证设置文件无法读取或过大")
 	}
 	var saved Settings
@@ -137,9 +147,22 @@ func clone(s Settings, redact bool) Settings {
 	return s
 }
 func (s *Store) Snapshot() Settings {
-	s.mu.RLock()
+	result, _ := s.SnapshotContext(context.Background())
+	return result
+}
+
+func (s *Store) SnapshotContext(ctx context.Context) (Settings, error) {
+	if err := settingswrite.Check(ctx); err != nil {
+		return Settings{}, err
+	}
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return Settings{}, err
+	}
 	defer s.mu.RUnlock()
-	return clone(s.settings, true)
+	if err := settingswrite.Check(ctx); err != nil {
+		return Settings{}, err
+	}
+	return clone(s.settings, true), nil
 }
 func (s *Store) runtime() Settings {
 	s.mu.RLock()
@@ -233,21 +256,38 @@ func normalize(in, old Settings) (Settings, error) {
 }
 
 func (s *Store) Save(in Settings) (Settings, error) {
-	s.mu.Lock()
+	return s.SaveContext(context.Background(), in)
+}
+
+func (s *Store) SaveContext(ctx context.Context, in Settings) (Settings, error) {
+	if err := settingswrite.Check(ctx); err != nil {
+		return Settings{}, err
+	}
+	if err := s.mu.LockContext(ctx); err != nil {
+		return Settings{}, err
+	}
 	defer s.mu.Unlock()
+	if err := settingswrite.Check(ctx); err != nil {
+		return Settings{}, err
+	}
 	if in.Revision == "" || in.Revision != s.settings.Revision {
 		return Settings{}, ErrConflict
 	}
 	next, err := normalize(in, s.settings)
 	if err != nil {
-		return Settings{}, err
+		return Settings{}, fmt.Errorf("%w: %v", ErrSettingsInvalid, err)
 	}
 	next.Revision = randomID()
+	// Persist only documents that the startup reader can load. JSON escaping
+	// can make a valid, bounded HTTP input exceed the on-disk size limit.
+	b, err := json.MarshalIndent(next, "", "  ")
+	if err != nil {
+		return Settings{}, fmt.Errorf("%w: 无法编码设置", ErrSettingsInvalid)
+	}
+	if len(b) > maxSettingsBytes {
+		return Settings{}, fmt.Errorf("%w: 编码后的设置不能超过 64 KiB，请缩短密钥或标识", ErrSettingsInvalid)
+	}
 	if s.path != "" {
-		b, err := json.MarshalIndent(next, "", "  ")
-		if err != nil {
-			return Settings{}, err
-		}
 		if err = packagefs.MkdirAllNoSymlink(filepath.Dir(s.path), 0700); err != nil {
 			return Settings{}, err
 		}
@@ -267,12 +307,19 @@ func (s *Store) Save(in Settings) (Settings, error) {
 			err = closeErr
 		}
 		if err == nil {
+			err = settingswrite.Check(ctx)
+		}
+		if err == nil {
 			err = packagefs.ReplaceRegularFileNoSymlink(f.Name(), s.path)
 		}
 		if err != nil {
 			return Settings{}, err
 		}
+	} else if err := settingswrite.Check(ctx); err != nil {
+		return Settings{}, err
 	}
+	// Once replacement succeeds, publish the committed snapshot even if the
+	// caller loses authority afterward. Response access is checked separately.
 	s.settings = next
 	return clone(next, true), nil
 }

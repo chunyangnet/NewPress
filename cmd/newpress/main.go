@@ -325,7 +325,11 @@ func healthcheckCommand(arguments []string) error {
 	if baseURL == "" {
 		baseURL = "http://127.0.0.1:8080"
 	}
-	client := &http.Client{Timeout: 3 * time.Second}
+	client := &http.Client{
+		Timeout: 3 * time.Second,
+		// Readiness is the response from this endpoint, including a redirect status.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	response, err := client.Get(baseURL + path)
 	if err != nil {
 		return err

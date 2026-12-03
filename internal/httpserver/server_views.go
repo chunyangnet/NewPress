@@ -74,6 +74,7 @@ type pageView struct {
 	AIProMax            aiProMaxView
 	ObjectStorage       storageAdminView
 	CDN                 cdnAdminView
+	WAF                 wafAdminView
 	CDNAssetBase        string
 	CoreCDNAssetBase    string
 	ExtensionUpdates    extensionUpdateView

@@ -240,12 +240,12 @@ func Clone(b Board) Board {
 	return b
 }
 func DecodeBoard(data []byte) (Board, error) {
-	var b Board
 	if len(data) > MaxBoardBytes {
-		return b, ErrCapacity
+		return Board{}, ErrCapacity
 	}
-	if e := decode(data, &b); e != nil {
-		return b, e
+	b, err := decode[Board](data, MaxBoardBytes)
+	if err != nil {
+		return b, err
 	}
 	return b, Validate(b)
 }

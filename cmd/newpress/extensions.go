@@ -88,7 +88,12 @@ func extensionCommand(kind string, args []string) error {
 	if *preview {
 		channel = "preview"
 	}
-	if action == "check-updates" {
+	return executeExtension(ctx, service, kind, action, slug, channel, *targetVersion)
+}
+
+func executeExtension(ctx context.Context, service *extensionupdate.Service, kind, action, slug, channel, targetVersion string) error {
+	// Installation choices must come from a fresh catalog of the requested kind.
+	if action != "rollback" {
 		job, err := service.Start(extensionupdate.Request{Kind: kind, Action: "check", Channel: channel})
 		if err != nil {
 			return err
@@ -96,25 +101,18 @@ func extensionCommand(kind string, args []string) error {
 		if _, err := waitExtensionJob(ctx, service, job); err != nil {
 			return err
 		}
-		snapshot, err := service.Snapshot(kind, channel)
-		if err != nil {
-			return err
-		}
+	}
+	snapshot, err := service.Snapshot(kind, channel)
+	if err != nil {
+		return err
+	}
+	if action == "check-updates" {
 		if kind == "plugin" {
 			snapshot.Market.Themes = nil
 		} else {
 			snapshot.Market.Plugins = nil
 		}
 		return printJSON(snapshot)
-	}
-	if action != "rollback" {
-		if err := market.Refresh(ctx); err != nil {
-			return err
-		}
-	}
-	snapshot, err := service.Snapshot(kind, channel)
-	if err != nil {
-		return err
 	}
 	for _, card := range snapshot.Cards {
 		if card.Slug != slug {
@@ -126,12 +124,12 @@ func extensionCommand(kind string, args []string) error {
 		}
 		if action == "rollback" {
 			request.Version = card.State.Previous
-			if *targetVersion != "" {
-				request.Version = *targetVersion
+			if targetVersion != "" {
+				request.Version = targetVersion
 			}
 		} else {
 			for _, choice := range card.Releases {
-				if choice.Allowed && choice.Action == action && (*targetVersion == "" || *targetVersion == choice.Version) {
+				if choice.Allowed && choice.Action == action && (targetVersion == "" || targetVersion == choice.Version) {
 					request.Version, request.Digest = choice.Version, choice.Digest
 					break
 				}

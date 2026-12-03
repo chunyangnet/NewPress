@@ -14,29 +14,29 @@ import (
 )
 
 func SeedDemo(ctx context.Context, pool *pgxpool.Pool) error {
-	var count int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM np_posts`).Scan(&count); err != nil {
-		return err
-	}
-	if count > 0 {
-		return nil
-	}
-
-	var userID int64
-	err := pool.QueryRow(ctx, `
-		INSERT INTO np_users(username,email,password_hash,display_name,status)
-		VALUES ('newpress','newpress@example.invalid','!disabled!','NewPress Team','system')
-		ON CONFLICT (username) DO UPDATE SET display_name=EXCLUDED.display_name
-		RETURNING id`).Scan(&userID)
-	if err != nil {
-		return fmt.Errorf("seed user: %w", err)
-	}
-
 	seedTx, err := pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin demo seed: %w", err)
 	}
 	defer seedTx.Rollback(ctx)
+	var hasPosts bool
+	if err := seedTx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM np_posts)`).Scan(&hasPosts); err != nil {
+		return err
+	}
+	if hasPosts {
+		return nil
+	}
+
+	var userID int64
+	err = seedTx.QueryRow(ctx, `
+		INSERT INTO np_users(username,email,password_hash,display_name,status)
+		VALUES ('newpress','newpress@example.invalid','!disabled!','NewPress Team','system')
+		ON CONFLICT (username) DO UPDATE SET display_name=EXCLUDED.display_name
+		WHERE np_users.status='system'
+		RETURNING id`).Scan(&userID)
+	if err != nil {
+		return fmt.Errorf("seed system author: %w", err)
+	}
 	for _, post := range content.NewMemoryRepository(true).PostsForSeed() {
 		var postID int64
 		err := seedTx.QueryRow(ctx, `
@@ -50,7 +50,7 @@ func SeedDemo(ctx context.Context, pool *pgxpool.Pool) error {
 			post.CreatedAt, post.UpdatedAt, post.Version,
 		).Scan(&postID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			err = seedTx.QueryRow(ctx, `SELECT id FROM np_posts WHERE type=$1 AND slug=$2`, post.Type, post.Slug).Scan(&postID)
+			continue // Another writer owns this slug.
 		}
 		if err != nil {
 			return fmt.Errorf("seed post %s: %w", post.Slug, err)
@@ -66,24 +66,22 @@ func SeedDemo(ctx context.Context, pool *pgxpool.Pool) error {
 		if err := replacePostTerms(ctx, seedTx, postID, categories, tags); err != nil {
 			return fmt.Errorf("assign seed terms for %s: %w", post.Slug, err)
 		}
-	}
-	if err := seedTx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit demo seed: %w", err)
-	}
-	repository := NewPostRepository(pool)
-	items, err := repository.ListAdmin(ctx, content.AdminQuery{Limit: 100})
-	if err != nil {
-		return fmt.Errorf("list seeded posts for revisions: %w", err)
-	}
-	for _, post := range items.Items {
-		snapshot, err := json.Marshal(post)
+		stored, err := queryPostByID(ctx, seedTx, postID, false)
+		if err != nil {
+			return fmt.Errorf("load seeded post: %w", err)
+		}
+		stored.Categories, stored.Tags = categories, tags
+		snapshot, err := json.Marshal(stored)
 		if err != nil {
 			return fmt.Errorf("encode seeded revision: %w", err)
 		}
-		if _, err := pool.Exec(ctx, `INSERT INTO np_post_revisions(post_id,post_version,snapshot,actor,created_at) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (post_id,post_version) DO NOTHING`,
-			post.ID, post.Version, snapshot, post.AuthorName, post.UpdatedAt); err != nil {
+		if _, err := seedTx.Exec(ctx, `INSERT INTO np_post_revisions(post_id,post_version,snapshot,actor,created_at) VALUES ($1,$2,$3,$4,$5)`,
+			stored.ID, stored.Version, snapshot, stored.AuthorName, stored.UpdatedAt); err != nil {
 			return fmt.Errorf("record seeded revision: %w", err)
 		}
+	}
+	if err := seedTx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit demo seed: %w", err)
 	}
 	return nil
 }

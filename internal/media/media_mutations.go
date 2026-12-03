@@ -18,7 +18,7 @@ func (m *Manager) Upload(ctx context.Context, reader io.Reader, input UploadInpu
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := ctx.Err(); err != nil {
+	if err := CheckWriteAccess(ctx); err != nil {
 		return Item{}, err
 	}
 	normalized, err := normalizeUploadInput(input)
@@ -53,18 +53,26 @@ func (m *Manager) Upload(ctx context.Context, reader io.Reader, input UploadInpu
 	checksum := hex.EncodeToString(staged.digest[:])
 	indexKey := checksumKey(checksum, normalized.UploadSource)
 
-	m.mu.Lock()
+	if err := m.mu.LockContext(ctx); err != nil {
+		return Item{}, err
+	}
 	defer m.mu.Unlock()
 	// Staging and waiting for the library lock may outlive the caller.
-	if err := ctx.Err(); err != nil {
+	if err := CheckWriteAccess(ctx); err != nil {
 		return Item{}, err
 	}
 	if existingID, ok := m.checksumIndex[indexKey]; ok {
 		existing := m.items[existingID]
 		if existing.Status() == StatusTrash {
+			if err := CheckWriteAccess(ctx); err != nil {
+				return Item{}, err
+			}
 			return existing, ErrDuplicateTrash
 		}
 		if err := m.verifyDuplicateObjectLocked(ctx, staged, existing); err != nil {
+			return Item{}, err
+		}
+		if err := CheckWriteAccess(ctx); err != nil {
 			return Item{}, err
 		}
 		return existing, ErrDuplicate
@@ -92,7 +100,7 @@ func (m *Manager) Upload(ctx context.Context, reader io.Reader, input UploadInpu
 	m.checksumIndex[indexKey] = id
 	m.nextID = id + 1
 	m.updatedAt = now
-	if err := m.persistLocked(); err != nil {
+	if err := m.persistLockedContext(ctx); err != nil {
 		delete(m.items, id)
 		delete(m.checksumIndex, indexKey)
 		m.nextID, m.updatedAt = previousNextID, previousUpdatedAt
@@ -105,6 +113,13 @@ func (m *Manager) Upload(ctx context.Context, reader io.Reader, input UploadInpu
 }
 
 func (m *Manager) Update(id, expectedVersion int64, input UpdateInput) (Item, error) {
+	return m.UpdateContext(context.Background(), id, expectedVersion, input)
+}
+
+func (m *Manager) UpdateContext(ctx context.Context, id, expectedVersion int64, input UpdateInput) (Item, error) {
+	if err := ctx.Err(); err != nil {
+		return Item{}, err
+	}
 	if m == nil || id <= 0 {
 		return Item{}, ErrNotFound
 	}
@@ -112,8 +127,13 @@ func (m *Manager) Update(id, expectedVersion int64, input UpdateInput) (Item, er
 	if err != nil {
 		return Item{}, err
 	}
-	m.mu.Lock()
+	if err := m.mu.LockContext(ctx); err != nil {
+		return Item{}, err
+	}
 	defer m.mu.Unlock()
+	if err := CheckWriteAccess(ctx); err != nil {
+		return Item{}, err
+	}
 	current, ok := m.items[id]
 	if !ok {
 		return Item{}, ErrNotFound
@@ -127,10 +147,13 @@ func (m *Manager) Update(id, expectedVersion int64, input UpdateInput) (Item, er
 	updated.Caption = normalized.Caption
 	updated.Version++
 	updated.UpdatedAt = time.Now().UTC()
+	if err := CheckWriteAccess(ctx); err != nil {
+		return Item{}, err
+	}
 	previousUpdatedAt := m.updatedAt
 	m.items[id] = updated
 	m.updatedAt = updated.UpdatedAt
-	if err := m.persistLocked(); err != nil {
+	if err := m.persistLockedContext(ctx); err != nil {
 		m.items[id] = current
 		m.updatedAt = previousUpdatedAt
 		return Item{}, err
@@ -139,11 +162,23 @@ func (m *Manager) Update(id, expectedVersion int64, input UpdateInput) (Item, er
 }
 
 func (m *Manager) Delete(id, expectedVersion int64) error {
+	return m.DeleteContext(context.Background(), id, expectedVersion)
+}
+
+func (m *Manager) DeleteContext(ctx context.Context, id, expectedVersion int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if m == nil || id <= 0 {
 		return ErrNotFound
 	}
-	m.mu.Lock()
+	if err := m.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer m.mu.Unlock()
+	if err := CheckWriteAccess(ctx); err != nil {
+		return err
+	}
 	item, ok := m.items[id]
 	if !ok {
 		return ErrNotFound
@@ -165,11 +200,17 @@ func (m *Manager) Delete(id, expectedVersion int64) error {
 		}
 		rollbacks = append(rollbacks, rollback)
 	}
+	if err := CheckWriteAccess(ctx); err != nil {
+		for i := len(rollbacks) - 1; i >= 0; i-- {
+			rollbacks[i](false)
+		}
+		return err
+	}
 	previousUpdatedAt := m.updatedAt
 	delete(m.items, id)
 	delete(m.checksumIndex, checksumKey(item.ChecksumSHA256, item.UploadSource))
 	m.updatedAt = time.Now().UTC()
-	if err := m.persistLocked(); err != nil {
+	if err := m.persistLockedContext(ctx); err != nil {
 		m.items[id] = item
 		m.checksumIndex[checksumKey(item.ChecksumSHA256, item.UploadSource)] = id
 		m.updatedAt = previousUpdatedAt

@@ -46,7 +46,13 @@ func NewBalanceService() *BalanceService {
 	return &BalanceService{entries: map[string]*balanceEntry{}, slots: make(chan struct{}, 2), HTTP: safehttp.Client(10 * time.Second)}
 }
 func (s *SettingsStore) balanceProvider(id string) (Provider, error) {
-	s.mu.RLock()
+	return s.balanceProviderContext(context.Background(), id)
+}
+
+func (s *SettingsStore) balanceProviderContext(ctx context.Context, id string) (Provider, error) {
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return Provider{}, err
+	}
 	defer s.mu.RUnlock()
 	if s.settings.Telemetry == nil || !s.settings.Telemetry.Balances {
 		return Provider{}, failure("balance_disabled", "请先在 AI 设置中开启余额探测", 400)
@@ -85,7 +91,7 @@ func (s *BalanceService) Query(ctx context.Context, settings *SettingsStore, id 
 		if err := ctx.Err(); err != nil {
 			return BalanceResult{}, err
 		}
-		p, err := settings.balanceProvider(id)
+		p, err := settings.balanceProviderContext(ctx, id)
 		if ctx.Err() != nil {
 			return BalanceResult{}, ctx.Err()
 		}
@@ -143,7 +149,7 @@ func (s *BalanceService) Query(ctx context.Context, settings *SettingsStore, id 
 		}
 		// Changes made while the upstream was pending invalidate its result
 		// for both the initiator and the other callers sharing that request.
-		current, configErr := settings.balanceProvider(id)
+		current, configErr := settings.balanceProviderContext(ctx, id)
 		if configErr != nil {
 			return BalanceResult{}, configErr
 		}

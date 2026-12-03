@@ -2,6 +2,7 @@ package theme
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/settingswrite"
 )
 
 func loadSettingsDocument(directory string, manifest Manifest, schema *settingSchema) (map[string]any, time.Time, error) {
@@ -54,6 +56,13 @@ func validateSettingsDocument(document settingsDocument, manifest Manifest, sche
 }
 
 func writeSettingsDocument(directory string, document settingsDocument) error {
+	return writeSettingsDocumentContext(context.Background(), directory, document)
+}
+
+func writeSettingsDocumentContext(ctx context.Context, directory string, document settingsDocument) error {
+	if err := settingswrite.Check(ctx); err != nil {
+		return err
+	}
 	if err := packagefs.MkdirAllNoSymlink(directory, 0o750); err != nil {
 		return fmt.Errorf("create theme settings directory: %w", err)
 	}
@@ -88,6 +97,9 @@ func writeSettingsDocument(directory string, document settingsDocument) error {
 		return fmt.Errorf("close temporary theme settings: %w", err)
 	}
 	target := settingsFilePath(directory, document.Theme)
+	if err := settingswrite.Check(ctx); err != nil {
+		return err
+	}
 	if err := packagefs.ReplaceRegularFileNoSymlink(temporaryPath, target); err != nil {
 		return err
 	}

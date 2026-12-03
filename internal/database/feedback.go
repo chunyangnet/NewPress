@@ -62,6 +62,7 @@ func (r *FeedbackRepository) Apply(ctx context.Context, slug string, a feedback.
 		return feedback.Result{}, err
 	}
 	defer tx.Rollback(context.Background())
+	ctx = feedbackWriteContext(ctx, r.pool, tx)
 	// Serialize only registry creation/capacity, ordinary writes lock one board.
 	if cmd.Action == "create" {
 		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(1760034108)`); err != nil {
@@ -89,11 +90,18 @@ func (r *FeedbackRepository) Apply(ctx context.Context, slug string, a feedback.
 			return feedback.Result{}, feedback.ErrCapacity
 		}
 	}
+	a, err = feedback.ResolveWriteActor(ctx, a)
+	if err != nil {
+		return feedback.Result{}, err
+	}
 	next, result, err := feedback.Mutate(current, slug, a, cmd, now)
 	if err != nil {
 		return feedback.Result{}, err
 	}
 	if result.Replay {
+		if err = feedback.RecheckWriteActor(ctx, current, slug, a, cmd, now, next, result); err != nil {
+			return feedback.Result{}, err
+		}
 		return result, nil
 	}
 	b, err = json.Marshal(next)
@@ -106,6 +114,9 @@ func (r *FeedbackRepository) Apply(ctx context.Context, slug string, a feedback.
 		_, err = tx.Exec(ctx, `UPDATE np_feedback_boards SET version=$2,data=$3,updated_at=$4 WHERE slug=$1`, slug, next.Version, b, next.UpdatedAt)
 	}
 	if err != nil {
+		return feedback.Result{}, err
+	}
+	if err = feedback.RecheckWriteActor(ctx, current, slug, a, cmd, now, next, result); err != nil {
 		return feedback.Result{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {

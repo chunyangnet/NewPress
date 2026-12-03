@@ -170,6 +170,7 @@ func (s *Service) project(ctx context.Context, e activity.Event, now time.Time) 
 	}
 	receipt := e.Key
 	deliveries := []Delivery{}
+	recipients := make(map[int64]struct{})
 	add := func(user int64, kind string) error {
 		if user <= 0 {
 			return nil
@@ -177,10 +178,8 @@ func (s *Service) project(ctx context.Context, e activity.Event, now time.Time) 
 		if kind != Moderation && user == e.UserID {
 			return nil
 		}
-		for _, d := range deliveries {
-			if d.UserID == user {
-				return nil
-			}
+		if _, exists := recipients[user]; exists {
+			return nil
 		}
 		u, err := s.Users.GetUser(ctx, user)
 		if errors.Is(err, auth.ErrUserNotFound) {
@@ -206,6 +205,7 @@ func (s *Service) project(ctx context.Context, e activity.Event, now time.Time) 
 		}
 		if visible {
 			deliveries = append(deliveries, d)
+			recipients[user] = struct{}{}
 		}
 		return nil
 	}

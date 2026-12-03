@@ -3,7 +3,6 @@ package database
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -108,23 +107,33 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	sort.Strings(entries)
 
+	// The advisory lock serializes migration receipts for this installation.
+	// Read all recorded checksums in one round trip on warm starts.
+	rows, err := connection.Query(ctx, `SELECT version,checksum FROM newpress_schema_migrations`)
+	if err != nil {
+		return fmt.Errorf("read applied migrations: %w", err)
+	}
+	applied := make(map[string]string, len(entries))
+	var version, digest string
+	_, err = pgx.ForEachRow(rows, []any{&version, &digest}, func() error {
+		applied[version] = digest
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("read applied migrations: %w", err)
+	}
+
 	for _, name := range entries {
 		sqlBytes, err := migrations.Files.ReadFile(name)
 		if err != nil {
 			return fmt.Errorf("read migration %s: %w", name, err)
 		}
 		checksum := fmt.Sprintf("%x", sha256.Sum256(sqlBytes))
-		var appliedChecksum string
-		err = connection.QueryRow(ctx, `SELECT checksum FROM newpress_schema_migrations WHERE version=$1`, name).Scan(&appliedChecksum)
-		if err == nil {
+		if appliedChecksum, ok := applied[name]; ok {
 			if appliedChecksum != checksum {
 				return fmt.Errorf("migration %s checksum changed after it was applied", name)
 			}
-
 			continue
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("check migration %s: %w", name, err)
 		}
 
 		tx, err := connection.Begin(ctx)

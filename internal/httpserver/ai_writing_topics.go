@@ -39,7 +39,7 @@ func (s *Server) adminAIWritingTopics(w http.ResponseWriter, r *http.Request) {
 		s.writeAPIError(w, r, 403, "ai.plan_forbidden", "请从本站写作队列生成选题", nil)
 		return
 	}
-	lease, err := s.aiProMaxLease()
+	lease, err := s.aiProMaxLeaseContext(r.Context())
 	if err != nil {
 		s.writeAPIError(w, r, 404, "ai_pro_max.inactive", "请先启用插件和 AI 助手模块", nil)
 		return
@@ -65,7 +65,7 @@ func (s *Server) adminAIWritingTopics(w http.ResponseWriter, r *http.Request) {
 		s.writeAPIError(w, r, 422, "ai.plan_model", "请选择已配置的文本模型", nil)
 		return
 	}
-	connection, err := s.aiSettings.Resolve(aieditor.Connection{ProviderID: provider, Model: model}, true)
+	connection, err := s.aiSettings.ResolveContext(r.Context(), aieditor.Connection{ProviderID: provider, Model: model}, true)
 	if err != nil {
 		s.aiEditorError(w, r, err)
 		return
@@ -119,7 +119,11 @@ func (s *Server) adminAIWritingTopics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 5*time.Second))
-	o := s.observeAI(provider, connection, "text", p.UserID)
+	o, err := s.observeAI(ctx, provider, connection, "text", p.UserID)
+	if err != nil {
+		s.aiEditorError(w, r, err)
+		return
+	}
 	o.record.Purpose = "topic_suggestions"
 	defer o.finish(ctx)
 	result, err := s.aiClient.StreamWithCallbacks(ctx, connection, messages, 1024, aieditor.StreamCallbacks{Delta: func(text string) error {

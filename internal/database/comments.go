@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -29,6 +30,11 @@ func (repository *CommentRepository) Ready(ctx context.Context) error {
 	return repository.pool.Ping(ctx)
 }
 
+// Pagination and revision history read several related results as one view.
+func (repository *CommentRepository) beginRead(ctx context.Context) (pgx.Tx, error) {
+	return repository.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+}
+
 func (repository *CommentRepository) ListApproved(ctx context.Context, postID int64, limit, offset int) ([]comment.Comment, int, error) {
 	if repository == nil || repository.pool == nil || postID <= 0 || offset < 0 {
 		return nil, 0, comment.ErrInvalidInput
@@ -36,11 +42,16 @@ func (repository *CommentRepository) ListApproved(ctx context.Context, postID in
 	if limit <= 0 || limit > comment.MaxListLimit {
 		limit = 50
 	}
+	tx, err := repository.beginRead(ctx)
+	if err != nil {
+		return nil, 0, fmt.Errorf("begin approved comments page: %w", err)
+	}
+	defer tx.Rollback(ctx)
 	var total int
-	if err := repository.pool.QueryRow(ctx, `SELECT count(*) FROM np_comments WHERE post_id=$1 AND status='approved'`, postID).Scan(&total); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM np_comments WHERE post_id=$1 AND status='approved'`, postID).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count approved comments: %w", err)
 	}
-	rows, err := repository.pool.Query(ctx, `SELECT `+commentColumns+`
+	rows, err := tx.Query(ctx, `SELECT `+commentColumns+`
 		FROM np_comments WHERE post_id=$1 AND status='approved'
 		ORDER BY created_at,id LIMIT $2 OFFSET $3`, postID, limit, offset)
 	if err != nil {
@@ -57,6 +68,9 @@ func (repository *CommentRepository) ListApproved(ctx context.Context, postID in
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, fmt.Errorf("iterate approved comments: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, 0, fmt.Errorf("commit approved comments page: %w", err)
 	}
 	return items, total, nil
 }
@@ -88,27 +102,32 @@ func (repository *CommentRepository) ListAdmin(ctx context.Context, query commen
 		add("status=$%d", normalized.Status)
 	}
 	if normalized.Search != "" {
-		args = append(args, normalized.Search)
-		placeholder := len(args)
-		if normalized.OwnOnly {
-			conditions = append(conditions, fmt.Sprintf("strpos(lower(content_source),lower($%d))>0", placeholder))
-		} else {
-			conditions = append(conditions, fmt.Sprintf("(author_name ILIKE '%%' || $%[1]d || '%%' OR author_email ILIKE '%%' || $%[1]d || '%%' OR content_source ILIKE '%%' || $%[1]d || '%%')", placeholder))
+		// The file store matches a literal substring across these fields. Own
+		// searches cover only the body, including when the needle is punctuation.
+		fields := "content_source"
+		if !normalized.OwnOnly {
+			fields = "author_name || ' ' || author_email || ' ' || content_source"
 		}
+		add("strpos(lower("+fields+"),lower($%d))>0", normalized.Search)
 	}
 	where := ""
 	if len(conditions) > 0 {
 		where = " WHERE " + strings.Join(conditions, " AND ")
 	}
+	tx, err := repository.beginRead(ctx)
+	if err != nil {
+		return comment.List{}, fmt.Errorf("begin admin comments page: %w", err)
+	}
+	defer tx.Rollback(ctx)
 	var total int
-	if err := repository.pool.QueryRow(ctx, "SELECT count(*) FROM np_comments"+where, args...).Scan(&total); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM np_comments"+where, args...).Scan(&total); err != nil {
 		return comment.List{}, fmt.Errorf("count admin comments: %w", err)
 	}
 	itemArgs := append([]any(nil), args...)
 	limitPlaceholder := len(itemArgs) + 1
 	offsetPlaceholder := len(itemArgs) + 2
 	itemArgs = append(itemArgs, normalized.Limit, normalized.Offset)
-	rows, err := repository.pool.Query(ctx, `SELECT `+commentColumns+` FROM np_comments`+where+
+	rows, err := tx.Query(ctx, `SELECT `+commentColumns+` FROM np_comments`+where+
 		fmt.Sprintf(" ORDER BY updated_at DESC,id DESC LIMIT $%d OFFSET $%d", limitPlaceholder, offsetPlaceholder), itemArgs...)
 	if err != nil {
 		return comment.List{}, fmt.Errorf("list admin comments: %w", err)
@@ -136,7 +155,7 @@ func (repository *CommentRepository) ListAdmin(ctx context.Context, query commen
 	if normalized.OwnOnly {
 		countSQL += " AND status IN ('approved','pending')"
 	}
-	countRows, err := repository.pool.Query(ctx, countSQL+` GROUP BY status`, countArgs...)
+	countRows, err := tx.Query(ctx, countSQL+` GROUP BY status`, countArgs...)
 	if err != nil {
 		return comment.List{}, fmt.Errorf("count comment states: %w", err)
 	}
@@ -156,6 +175,9 @@ func (repository *CommentRepository) ListAdmin(ctx context.Context, query commen
 		return comment.List{}, fmt.Errorf("iterate comment state counts: %w", err)
 	}
 	countRows.Close()
+	if err := tx.Commit(ctx); err != nil {
+		return comment.List{}, fmt.Errorf("commit admin comments page: %w", err)
+	}
 	return comment.List{Items: items, Total: total, StatusCounts: counts}, nil
 }
 
@@ -190,7 +212,7 @@ func (repository *CommentRepository) Create(ctx context.Context, input comment.C
 	if err != nil {
 		return comment.Comment{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := commitCommentWrite(ctx, repository.pool, tx); err != nil {
 		return comment.Comment{}, fmt.Errorf("commit comment: %w", err)
 	}
 	return item, nil
@@ -247,6 +269,9 @@ func (repository *CommentRepository) Edit(ctx context.Context, id int64, mutatio
 	if err != nil {
 		return comment.Comment{}, fmt.Errorf("lock comment for edit: %w", err)
 	}
+	if err := checkCommentWrite(ctx, repository.pool, tx); err != nil {
+		return comment.Comment{}, err
+	}
 	if current.Version != mutation.ExpectedVersion {
 		return comment.Comment{}, comment.ErrVersionConflict
 	}
@@ -256,6 +281,9 @@ func (repository *CommentRepository) Edit(ctx context.Context, id int64, mutatio
 	}
 	if current.AuthorName == normalized.AuthorName && current.AuthorEmail == normalized.AuthorEmail && current.ContentSource == normalized.ContentSource {
 		return current, nil
+	}
+	if current.Version == math.MaxInt64 {
+		return comment.Comment{}, comment.ErrVersionConflict
 	}
 
 	now := time.Now().UTC()
@@ -282,7 +310,7 @@ func (repository *CommentRepository) Edit(ctx context.Context, id int64, mutatio
 		VALUES ($1,'comment.edit','comment',$2,$3)`, actor, fmt.Sprint(id), metadata); err != nil {
 		return comment.Comment{}, fmt.Errorf("record comment edit audit: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := commitCommentWrite(ctx, repository.pool, tx); err != nil {
 		return comment.Comment{}, fmt.Errorf("commit comment edit: %w", err)
 	}
 	return updated, nil
@@ -308,6 +336,9 @@ func (repository *CommentRepository) RestoreRevision(ctx context.Context, id, so
 	if err != nil {
 		return comment.Comment{}, fmt.Errorf("lock comment for revision restore: %w", err)
 	}
+	if err := checkCommentWrite(ctx, repository.pool, tx); err != nil {
+		return comment.Comment{}, err
+	}
 	if current.Version != mutation.ExpectedVersion {
 		return comment.Comment{}, comment.ErrVersionConflict
 	}
@@ -332,6 +363,9 @@ func (repository *CommentRepository) RestoreRevision(ctx context.Context, id, so
 	}
 	if current.AuthorName == normalized.AuthorName && current.AuthorEmail == normalized.AuthorEmail && current.ContentSource == normalized.ContentSource {
 		return current, nil
+	}
+	if current.Version == math.MaxInt64 {
+		return comment.Comment{}, comment.ErrVersionConflict
 	}
 
 	now := time.Now().UTC()
@@ -359,7 +393,7 @@ func (repository *CommentRepository) RestoreRevision(ctx context.Context, id, so
 		VALUES ($1,'comment.revision.restore','comment',$2,$3)`, actor, fmt.Sprint(id), metadata); err != nil {
 		return comment.Comment{}, fmt.Errorf("record comment revision restore audit: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := commitCommentWrite(ctx, repository.pool, tx); err != nil {
 		return comment.Comment{}, fmt.Errorf("commit comment revision restore: %w", err)
 	}
 	return updated, nil
@@ -384,6 +418,9 @@ func (repository *CommentRepository) Reply(ctx context.Context, input comment.Re
 	}
 	if err != nil {
 		return comment.Comment{}, fmt.Errorf("lock staff reply parent: %w", err)
+	}
+	if err := checkCommentWrite(ctx, repository.pool, tx); err != nil {
+		return comment.Comment{}, err
 	}
 	if parent.Version != normalized.ExpectedParentVersion {
 		return comment.Comment{}, comment.ErrVersionConflict
@@ -413,7 +450,7 @@ func (repository *CommentRepository) Reply(ctx context.Context, input comment.Re
 	if err := insertActivity(ctx, tx, "notification.comment", comment.ActivityEvents(comment.Comment{}, item)); err != nil {
 		return comment.Comment{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := commitCommentWrite(ctx, repository.pool, tx); err != nil {
 		return comment.Comment{}, fmt.Errorf("commit staff comment reply: %w", err)
 	}
 	return item, nil
@@ -424,14 +461,19 @@ func (repository *CommentRepository) ListRevisions(ctx context.Context, id int64
 		return nil, comment.ErrNotFound
 	}
 	limit = comment.NormalizeRevisionLimit(limit)
+	tx, err := repository.beginRead(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin comment revisions: %w", err)
+	}
+	defer tx.Rollback(ctx)
 	var exists bool
-	if err := repository.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM np_comments WHERE id=$1)`, id).Scan(&exists); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM np_comments WHERE id=$1)`, id).Scan(&exists); err != nil {
 		return nil, fmt.Errorf("check comment revisions owner: %w", err)
 	}
 	if !exists {
 		return nil, comment.ErrNotFound
 	}
-	rows, err := repository.pool.Query(ctx, `SELECT comment_id,version,author_name,author_email,status,
+	rows, err := tx.Query(ctx, `SELECT comment_id,version,author_name,author_email,status,
 		content_source,content_html,actor_label,created_at
 		FROM np_comment_revisions WHERE comment_id=$1 ORDER BY version DESC LIMIT $2`, id, limit)
 	if err != nil {
@@ -450,6 +492,9 @@ func (repository *CommentRepository) ListRevisions(ctx context.Context, id int64
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate comment revisions: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit comment revisions: %w", err)
 	}
 	return items, nil
 }
@@ -475,7 +520,10 @@ func (repository *CommentRepository) ChangeStatus(ctx context.Context, id int64,
 	if err != nil {
 		return comment.Comment{}, fmt.Errorf("lock comment: %w", err)
 	}
-	if current.Version != mutation.ExpectedVersion {
+	if err := checkCommentWrite(ctx, repository.pool, tx); err != nil {
+		return comment.Comment{}, err
+	}
+	if current.Version != mutation.ExpectedVersion || current.Version == math.MaxInt64 {
 		return comment.Comment{}, comment.ErrVersionConflict
 	}
 	now := time.Now().UTC()
@@ -496,7 +544,7 @@ func (repository *CommentRepository) ChangeStatus(ctx context.Context, id int64,
 	if err := insertActivity(ctx, tx, "notification.comment", comment.ActivityEvents(current, item)); err != nil {
 		return comment.Comment{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := commitCommentWrite(ctx, repository.pool, tx); err != nil {
 		return comment.Comment{}, fmt.Errorf("commit comment moderation: %w", err)
 	}
 	return item, nil
@@ -548,11 +596,14 @@ func (repository *CommentRepository) BulkChangeStatus(ctx context.Context, chang
 		return nil, fmt.Errorf("iterate locked bulk comments: %w", err)
 	}
 	rows.Close()
+	if err := checkCommentWrite(ctx, repository.pool, tx); err != nil {
+		return nil, err
+	}
 	if len(locked) != len(ids) {
 		return nil, comment.ErrNotFound
 	}
 	for _, item := range locked {
-		if item.Version != expectedVersions[item.ID] {
+		if item.Version != expectedVersions[item.ID] || item.Version == math.MaxInt64 {
 			return nil, comment.ErrVersionConflict
 		}
 	}
@@ -593,20 +644,31 @@ func (repository *CommentRepository) BulkChangeStatus(ctx context.Context, chang
 	if len(updated) != len(ids) {
 		return nil, fmt.Errorf("load bulk moderated comments: expected %d rows, got %d", len(ids), len(updated))
 	}
+	// Send the bounded set of notifications and audit entries together while
+	// the moderation transaction holds the comment locks.
+	var batch pgx.Batch
 	for index, item := range updated {
-		if err := insertActivity(ctx, tx, "notification.comment", comment.ActivityEvents(locked[index], item)); err != nil {
-			return nil, err
+		for _, event := range comment.ActivityEvents(locked[index], item) {
+			payload, err := marshalActivityEvent(event)
+			if err != nil {
+				return nil, err
+			}
+			batch.Queue(insertActivitySQL, "notification.comment", payload, event.Due, event.Key)
 		}
-		metadata, _ := json.Marshal(map[string]any{
+		metadata, err := json.Marshal(map[string]any{
 			"post_id": locked[index].PostID, "from": locked[index].Status, "to": normalized.Status, "version": item.Version,
 			"bulk_size": len(updated),
 		})
-		if _, err := tx.Exec(ctx, `INSERT INTO np_audit_events(actor_label,action,object_type,object_id,metadata)
-			VALUES ($1,$2,'comment',$3,$4)`, actor, "comment.status."+normalized.Status, fmt.Sprint(item.ID), metadata); err != nil {
-			return nil, fmt.Errorf("record bulk comment audit: %w", err)
+		if err != nil {
+			return nil, fmt.Errorf("encode bulk comment audit: %w", err)
 		}
+		batch.Queue(`INSERT INTO np_audit_events(actor_label,action,object_type,object_id,metadata)
+			VALUES ($1,$2,'comment',$3,$4)`, actor, "comment.status."+normalized.Status, fmt.Sprint(item.ID), metadata)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+		return nil, fmt.Errorf("record bulk comment notifications and audit: %w", err)
+	}
+	if err := commitCommentWrite(ctx, repository.pool, tx); err != nil {
 		return nil, fmt.Errorf("commit bulk comment moderation: %w", err)
 	}
 	return updated, nil
@@ -632,6 +694,9 @@ func (repository *CommentRepository) Delete(ctx context.Context, id int64, mutat
 	if err != nil {
 		return fmt.Errorf("lock comment for deletion: %w", err)
 	}
+	if err := checkCommentWrite(ctx, repository.pool, tx); err != nil {
+		return err
+	}
 	if current.Version != mutation.ExpectedVersion {
 		return comment.ErrVersionConflict
 	}
@@ -643,7 +708,7 @@ func (repository *CommentRepository) Delete(ctx context.Context, id int64, mutat
 		VALUES ($1,'comment.delete','comment',$2,$3)`, actor, fmt.Sprint(id), metadata); err != nil {
 		return fmt.Errorf("record comment deletion audit: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := commitCommentWrite(ctx, repository.pool, tx); err != nil {
 		return fmt.Errorf("commit comment deletion: %w", err)
 	}
 	return nil
@@ -654,17 +719,22 @@ func (repository *CommentRepository) Snapshot(ctx context.Context) (comment.Snap
 		return comment.Snapshot{}, errors.New("comment repository is nil")
 	}
 	counts := map[string]int{comment.StatusPending: 0, comment.StatusApproved: 0, comment.StatusSpam: 0, comment.StatusTrash: 0}
-	rows, err := repository.pool.Query(ctx, `SELECT status,count(*) FROM np_comments GROUP BY status`)
+	rows, err := repository.pool.Query(ctx, `SELECT status,count(*),max(updated_at) FROM np_comments GROUP BY status`)
 	if err != nil {
 		return comment.Snapshot{}, fmt.Errorf("snapshot comment states: %w", err)
 	}
+	defer rows.Close()
 	total := 0
+	updatedAt := time.Unix(0, 0).UTC()
 	for rows.Next() {
 		var status string
 		var count int
-		if err := rows.Scan(&status, &count); err != nil {
-			rows.Close()
+		var latest time.Time
+		if err := rows.Scan(&status, &count, &latest); err != nil {
 			return comment.Snapshot{}, fmt.Errorf("scan comment snapshot: %w", err)
+		}
+		if total == 0 || latest.After(updatedAt) {
+			updatedAt = latest
 		}
 		if comment.ValidStatus(status) {
 			counts[status] = count
@@ -672,13 +742,7 @@ func (repository *CommentRepository) Snapshot(ctx context.Context) (comment.Snap
 		}
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
 		return comment.Snapshot{}, fmt.Errorf("iterate comment snapshot: %w", err)
-	}
-	rows.Close()
-	var updatedAt time.Time
-	if err := repository.pool.QueryRow(ctx, `SELECT COALESCE(max(updated_at),to_timestamp(0)) FROM np_comments`).Scan(&updatedAt); err != nil {
-		return comment.Snapshot{}, fmt.Errorf("load comment snapshot time: %w", err)
 	}
 	return comment.Snapshot{Total: total, StatusCounts: counts, UpdatedAt: updatedAt.UTC()}, nil
 }

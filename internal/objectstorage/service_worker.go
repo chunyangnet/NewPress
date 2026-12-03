@@ -160,6 +160,20 @@ func (s *Service) readyJobs(now time.Time, limit int) []Record {
 }
 
 func safeError(err error) string {
+	var move *MoveIncompleteError
+	if errors.As(err, &move) {
+		return move.Error()
+	}
+	var staged *stagedFileError
+	if errors.As(err, &staged) {
+		return staged.Error()
+	}
+	if errors.Is(err, ErrTargetExists) {
+		return ErrTargetExists.Error()
+	}
+	if errors.Is(err, ErrSourceChanged) {
+		return ErrSourceChanged.Error()
+	}
 	if errors.Is(err, context.Canceled) {
 		return "操作已取消"
 	}
@@ -357,10 +371,12 @@ func verifyRemote(ctx context.Context, b Backend, r Record, download bool) error
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if i.Size != r.Size || i.SHA256 != "" && !strings.EqualFold(i.SHA256, r.SHA256) {
+	// Some compatible endpoints omit Content-Length on HEAD. A readback
+	// can still verify both the size and the digest against the receipt.
+	if i.Size != -1 && i.Size != r.Size || i.SHA256 != "" && !strings.EqualFold(i.SHA256, r.SHA256) {
 		return &OperationError{"云端对象大小或校验值不一致"}
 	}
-	if !download && i.SHA256 != "" {
+	if !download && i.Size == r.Size && i.SHA256 != "" {
 		return nil
 	}
 	body, _, err := b.Open(ctx, r.RemoteKey)

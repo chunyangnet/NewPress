@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -66,8 +67,12 @@ func (m *Manager) WithTaskEpoch(slug, token string, fn func() error) error {
 // lifetime. Installations without one cannot execute tasks.
 // Callers still need hook/capability/integrity and current-principal checks.
 func (m *Manager) CurrentTaskEpoch(slug string) (TaskEpoch, error) {
+	return m.CurrentTaskEpochContext(context.Background(), slug)
+}
+
+func (m *Manager) CurrentTaskEpochContext(ctx context.Context, slug string) (TaskEpoch, error) {
 	var epoch TaskEpoch
-	err := m.WithData(slug, true, 0, func(dir string, _ uint64) error {
+	err := m.WithDataContext(ctx, slug, true, 0, func(dir string, _ uint64) error {
 		manifest, err := readManifest(filepath.Join(filepath.Dir(dir), "plugin.json"))
 		if err != nil {
 			return err
@@ -76,7 +81,7 @@ func (m *Manager) CurrentTaskEpoch(slug string) (TaskEpoch, error) {
 			return errors.New("plugin has no business runtime")
 		}
 		if m.taskControls != nil {
-			ctx, cancel := taskControlContext()
+			ctx, cancel := taskControlContextFor(ctx)
 			defer cancel()
 			module, _, err := readModule(filepath.Join(filepath.Dir(dir), filepath.FromSlash(manifest.Entry)))
 			if err != nil {
@@ -89,11 +94,20 @@ func (m *Manager) CurrentTaskEpoch(slug string) (TaskEpoch, error) {
 			if err != nil {
 				return err
 			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			epoch = control.Epoch
 			return nil
 		}
 		epoch, err = readTaskEpoch(dir)
 		return err
 	})
-	return epoch, err
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return TaskEpoch{}, err
+	}
+	return epoch, nil
 }

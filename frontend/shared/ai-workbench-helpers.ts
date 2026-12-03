@@ -1,4 +1,5 @@
 import type { ExportReport, ReportSummary } from './ai-workbench-data';
+import { scanPreviewInline } from './markdown-preview-inline';
 type TextKind='p'|'pre'|'h2'|'h3'|'h4'|'h5'|'h6'|'ul'|'ol';
 export type Block={kind:TextKind;text:string;start?:number}|{kind:'hr'}|{kind:'blockquote';blocks:Block[]}|{kind:'table';headers:string[];align:string[];rows:string[][]};
 export type Inline={kind:'text'|'code';text:string;children?:never}|{kind:'a';href:string;title:string;children:Inline[];text?:never}|{kind:'strong'|'em'|'del';children:Inline[];text?:never};
@@ -23,6 +24,11 @@ export type Inline={kind:'text'|'code';text:string;children?:never}|{kind:'a';hr
   }
   const fenceStart=(line:string)=>line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
   const rule=(line:string)=>/^ {0,3}(?:\*[ \t]*){3,}$|^ {0,3}(?:-[ \t]*){3,}$|^ {0,3}(?:_[ \t]*){3,}$/.test(line);
+  function headingText(text:string) {
+    const value=text.trimEnd();let end=value.length;
+    while(end>0&&value[end-1]==='#')end--;
+    return (end<value.length&&end>0&&/\s/.test(value[end-1]!)?value.slice(0,end):value).trim();
+  }
   export function parseMarkdown(text:string,depth=0):Block[] {
     const input=String(text).replace(/\r\n?/g,'\n').split('\n'),blocks:Block[]=[];
     let lines:string[]=[],kind:TextKind='p',start=1;
@@ -40,7 +46,7 @@ export type Inline={kind:'text'|'code';text:string;children?:never}|{kind:'a';hr
       }
       if(!line.trim()){flush();continue;}
       const heading=line.match(/^ {0,3}(#{1,6})\s+(.+)$/);
-      if(heading){flush();blocks.push({kind:`h${Math.min(heading[1]!.length+1,6)}` as TextKind,text:heading[2]!.replace(/\s+#+\s*$/,'').trim()});continue;}
+      if(heading){flush();blocks.push({kind:`h${Math.min(heading[1]!.length+1,6)}` as TextKind,text:headingText(heading[2]!)});continue;}
       if(/^ {0,3}>/.test(line)&&depth<8){
         flush();const quote=[];
         while(i<input.length&&/^ {0,3}>/.test(input[i]!))quote.push(input[i++]!.replace(/^ {0,3}> ?/,''));
@@ -77,27 +83,20 @@ export type Inline={kind:'text'|'code';text:string;children?:never}|{kind:'a';hr
   }
   export function parseInline(text:string,depth=0,links=true):Inline[] {
     if(depth>=8)return [{kind:'text',text}];
-    // Tokens never contain HTML. Code is recognized before formatting, and link
-    // destinations pass a scheme allowlist before becoming DOM attributes.
-    const regex=/\\([\\`*{}\[\]()#+\-.!_>|~])|(`+)([\s\S]*?)\2(?!`)|(!?)\[([^\]\n]*)\]\(([^ \t\n]*?)(?:[ \t]+"([^"\n]*)")?\)|(\*\*|__|~~)(?=\S)([^\n]*?\S)\8|(\*|_)(?=\S)([^\n]*?\S)\10/g;
-    const tokens:Inline[]=[];let last=0,match;
-    while((match=regex.exec(text))){
-      if(match.index>last)tokens.push({kind:'text',text:text.slice(last,match.index)});
-      if(match[1]!)tokens.push({kind:'text',text:match[1]!});
-      else if(match[2]!)tokens.push({kind:'code',text:match[3]!.replace(/\n/g,' ')});
-      else if(match[4]!!==undefined){
-        const href=!match[4]!&&links?safeLink(match[6]!):'';
-        tokens.push(href?{kind:'a',href,title:match[7]!||'',children:parseInline(match[5]!,depth+1,false)}:{kind:'text',text:match[0]!});
+    // Code is opaque; link destinations still pass the existing allowlist.
+    return scanPreviewInline(text,['**','__','~~','*','_']).map((token):Inline=>{
+      if(token.kind==='text'||token.kind==='escape')return {kind:'text',text:token.text};
+      if(token.kind==='code')return {kind:'code',text:token.text};
+      if(token.kind==='link'){
+        const href=!token.image&&links?safeLink(token.href):'';
+        return href?{kind:'a',href,title:token.title,children:parseInline(token.text,depth+1,false)}:{kind:'text',text:token.raw};
       }else{
-        const marker=match[8]!||match[10]!,index=match.index;
-        // Underscores inside identifiers are literal, as in article_id_value.
-        if(marker.includes('_')&&/[\p{L}\p{N}]/u.test(text[index-1]||'')&&/[\p{L}\p{N}]/u.test(text[regex.lastIndex]||''))tokens.push({kind:'text',text:match[0]!});
-        else tokens.push({kind:marker==='~~'?'del':marker.length===2?'strong':'em',children:parseInline(match[9]!||match[11]!,depth+1,links)});
+        const {marker}=token;
+        // Underscores inside identifiers remain literal.
+        if(marker.includes('_')&&/[\p{L}\p{N}]/u.test(token.before)&&/[\p{L}\p{N}]/u.test(token.after))return {kind:'text',text:marker+token.text+marker};
+        return {kind:marker==='~~'?'del':marker.length===2?'strong':'em',children:parseInline(token.text,depth+1,links)};
       }
-      last=regex.lastIndex;
-    }
-    if(last<text.length)tokens.push({kind:'text',text:text.slice(last)});
-    return tokens;
+    });
   }
   export function renderMarkdown(text:string,doc:Pick<Document,'createElement'|'createTextNode'>) {
     const create=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string|null,cls?:string)=>{const el=doc.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el;};

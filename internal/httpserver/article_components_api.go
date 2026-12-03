@@ -8,13 +8,10 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
-	"strconv"
-	"strings"
 	"time"
 
 	"newpress.local/newpress/internal/articlewidgets"
 	"newpress.local/newpress/internal/auth"
-	"newpress.local/newpress/internal/content"
 	"newpress.local/newpress/internal/virtualcurrency"
 )
 
@@ -65,25 +62,12 @@ func (s *Server) componentTarget(w http.ResponseWriter, r *http.Request) (compon
 	if _, ok := s.strictAPIQuery(w, r, map[string]bool{}); !ok {
 		return componentOwner{}, articlewidgets.Config{}, false
 	}
-	if strings.HasPrefix(r.PathValue("post"), "shop:") {
-		return s.shopComponentTarget(w, r)
+	owner, config, err := s.resolveComponentTarget(r.Context(), r)
+	if err != nil {
+		s.componentError(w, r, err)
+		return componentOwner{}, config, false
 	}
-	id, err := strconv.ParseInt(r.PathValue("post"), 10, 64)
-	if err != nil || id < 1 || !articlewidgets.ValidID(r.PathValue("widget")) {
-		s.componentError(w, r, articlewidgets.ErrInvalid)
-		return componentOwner{}, articlewidgets.Config{}, false
-	}
-	p, err := s.repository.GetByID(r.Context(), id)
-	if err != nil || !content.PublicAt(p, time.Now()) || p.Type != content.TypePost && p.Type != content.TypePage {
-		s.writeAPIError(w, r, 404, "widget.unavailable", "文章或组件暂不可用", nil)
-		return componentOwner{}, articlewidgets.Config{}, false
-	}
-	c, found := articlewidgets.Find(p.ContentHTML, r.PathValue("widget"))
-	if !found {
-		s.writeAPIError(w, r, 404, "widget.unavailable", "文章或组件暂不可用", nil)
-		return componentOwner{}, c, false
-	}
-	return componentOwner{ID: p.ID, AuthorID: p.AuthorID}, c, true
+	return owner, config, true
 }
 
 const componentCookie = "np_widget_visitor"
@@ -182,6 +166,7 @@ func (s *Server) articleComponentAction(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	authorize := s.componentWriteAccess(r, p, c, user)
 	if allowed, _ := s.accessRate.allow("article-component:"+s.commentGuard.sourceDigest(s.clientIPs.string(r)), 60, time.Now()); !allowed {
 		s.writeAPIError(w, r, 429, "widget.rate_limit", "操作较频繁，请稍后重试", nil)
 		return
@@ -198,11 +183,16 @@ func (s *Server) articleComponentAction(w http.ResponseWriter, r *http.Request) 
 		s.writeAPIError(w, r, 409, "widget.changed", "组件内容已更新，请刷新页面后参与", nil)
 		return
 	}
+	if err := authorize(r.Context()); err != nil {
+		s.componentError(w, r, err)
+		return
+	}
+	ctx := articlewidgets.WithWriteAuthorization(articlewidgets.WithScope(r.Context(), p.Scope), authorize)
 	var st articlewidgets.State
 	var err error
 	switch body.Action {
 	case "vote":
-		st, err = s.articleComponents.Vote(articlewidgets.WithScope(r.Context(), p.Scope), p.ID, p.AuthorID, c, actor, body.Value)
+		st, err = s.articleComponents.Vote(ctx, p.ID, p.AuthorID, c, actor, body.Value)
 	case "claim", "activate", "pause":
 		if c.Kind != "redpacket" || user < 1 {
 			s.componentError(w, r, articlewidgets.ErrInvalid)
@@ -224,13 +214,13 @@ func (s *Server) articleComponentAction(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if body.Action == "claim" {
-			st, err = s.articleComponents.Claim(articlewidgets.WithScope(r.Context(), p.Scope), p.ID, p.AuthorID, user, c, ledger)
+			st, err = s.articleComponents.Claim(ctx, p.ID, p.AuthorID, user, c, ledger)
 		} else {
 			if user != p.AuthorID {
 				s.writeAPIError(w, r, 403, "widget.owner_required", "只有发放账户可以启用或暂停红包", nil)
 				return
 			}
-			err = s.articleComponents.Activate(articlewidgets.WithScope(r.Context(), p.Scope), p.ID, p.AuthorID, c, ledger, body.Action == "activate")
+			err = s.articleComponents.Activate(ctx, p.ID, p.AuthorID, c, ledger, body.Action == "activate")
 			if err == nil {
 				st, err = s.articleComponents.State(articlewidgets.WithScope(r.Context(), p.Scope), p.ID, p.AuthorID, c, actor)
 			}
@@ -246,8 +236,20 @@ func (s *Server) articleComponentAction(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) componentError(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Context().Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
+	if s.privateReadAuthError(w, r, err) {
+		return
+	}
 	status, message := 503, "组件服务暂不可用，请稍后重试"
 	switch {
+	case errors.Is(err, errComponentUnavailable):
+		s.writeAPIError(w, r, 404, "widget.unavailable", "文章、商品或组件暂不可用", nil)
+		return
+	case errors.Is(err, errComponentChanged):
+		s.writeAPIError(w, r, 409, "widget.changed", "组件内容已更新，请刷新页面后参与", nil)
+		return
 	case errors.Is(err, articlewidgets.ErrInvalid):
 		status, message = 400, err.Error()
 	case errors.Is(err, articlewidgets.ErrAlready), errors.Is(err, articlewidgets.ErrClosed):

@@ -142,7 +142,10 @@ func (s *Server) workbenchPreview(ctx context.Context, request aiworkbench.Reque
 		}
 	}
 	if request.Task == "costs" || request.Task == "briefing" {
-		report := s.aiTelemetry.Report(aieditor.UsageFilter{Start: preview.Start, End: preview.End, Limit: 1})
+		report, err := s.aiTelemetry.ReportContext(ctx, aieditor.UsageFilter{Start: preview.Start, End: preview.End, Limit: 1})
+		if err != nil {
+			return aiworkbench.Preview{}, err
+		}
 		models := []map[string]any{}
 		for i, m := range report.Models {
 			if i < 10 {

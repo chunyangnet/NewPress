@@ -3,6 +3,7 @@ package httpserver
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -110,7 +111,7 @@ func TestHomeCreativeEmptySlidesAndMediaValidation(t *testing.T) {
 	values["home_slide_1_title"] = ""
 	values["home_slide_2_image"] = ""
 	values["home_search_terms"] = "Go,Go,中文, third ,four,five,six,seven,eight"
-	slides, terms := s.homeCreativeContent(values)
+	slides, terms := s.homeCreativeContent(t.Context(), values)
 	if len(slides) != 1 || slides[0].Index != 1 || len(terms) != 6 {
 		t.Fatalf("empty slides or search limit: %#v %#v", slides, terms)
 	}
@@ -120,5 +121,73 @@ func TestHomeCreativeEmptySlidesAndMediaValidation(t *testing.T) {
 		if fields["home_search_video"] == "" {
 			t.Errorf("non-local media accepted: %s", bad)
 		}
+	}
+}
+
+// Count the assets selected by the actual HTML, including slides excluded for missing content.
+func TestHomeVisualBlocksRequestOnlyRenderedControls(t *testing.T) {
+	s, handler, _, _, _, _ := newPersistentAdminTestServer(t)
+	for _, tc := range []struct {
+		name, style, background, wantScript string
+		slides                              int
+		motion, custom, wantStyles          bool
+	}{
+		{"custom-html", "classic", "hidden", "", 0, false, true, true},
+		{"single-slide", "classic", "hidden", "", 1, false, false, true},
+		{"static-search", "liquid-glass", "gradient", "", 0, false, false, true},
+		{"no-video", "classic", "video", "", 0, true, false, true},
+		{"gradient-search", "classic", "gradient", "background", 0, true, false, true},
+		{"image-search", "liquid-glass", "image", "background", 0, true, false, true},
+		{"renewed-search", "renewed", "image", "", 0, true, false, false},
+		{"renewed-carousel", "renewed", "gradient", "carousel", 2, true, false, true},
+		{"carousel", "classic", "hidden", "carousel", 2, false, false, true},
+		{"both", "liquid-glass", "image", "blocks", 2, true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := s.themes.SettingsSnapshot().Values
+			values["visual_style"], values["home_search_motion"] = tc.style, tc.motion
+			values["home_top_order"] = "search_banner,carousel,hero,notice,channels,categories"
+			values["home_carousel_visibility"], values["home_search_banner_visibility"] = "both", "both"
+			if tc.background == "hidden" {
+				values["home_search_banner_visibility"] = "hidden"
+			} else {
+				values["home_search_background"] = tc.background
+			}
+			values["home_search_image"], values["home_search_video"] = "/media/still.webp", ""
+			values["home_custom_blocks"] = "[]"
+			if tc.custom {
+				values["home_top_order"] = "custom,search_banner,carousel,hero,notice,channels,categories"
+				values["home_custom_blocks"] = `[{"key":"custom","title":"正文","visibility":"both","html":"<p>区块内容</p>"}]`
+			}
+			for i := 1; i <= 4; i++ {
+				prefix := fmt.Sprintf("home_slide_%d_", i)
+				values[prefix+"title"] = ""
+				if i <= tc.slides {
+					values[prefix+"title"], values[prefix+"image"] = "幻灯片", "/media/slide.webp"
+				}
+			}
+			if _, fields, err := s.themes.SaveSettings(values); err != nil || len(fields) > 0 {
+				t.Fatalf("configure blocks: %v %v", fields, err)
+			}
+			page := serveCookieRequest(handler, http.MethodGet, "https://example.test/", nil, nil)
+			body := page.Body.String()
+			if page.Code != 200 {
+				t.Fatalf("home: %d", page.Code)
+			}
+			if got := strings.Contains(body, "/css/chunnel-home-blocks.css?"); got != tc.wantStyles {
+				t.Errorf("block styles %t, want %t", got, tc.wantStyles)
+			}
+			if got := strings.Count(body, "data-carousel-slide "); got != tc.slides {
+				t.Errorf("rendered slides %d, want %d", got, tc.slides)
+			}
+			if !strings.Contains(body, `action="/explore/"`) && tc.background != "hidden" {
+				t.Error("missing native search")
+			}
+			for _, asset := range []string{"blocks", "background", "carousel"} {
+				if got := strings.Contains(body, "/js/chunnel-home-"+asset+".js?"); got != (asset == tc.wantScript) {
+					t.Errorf("script %s %t, want %q", asset, got, tc.wantScript)
+				}
+			}
+		})
 	}
 }

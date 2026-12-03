@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,6 +62,17 @@ func TestFeatureControlsBrowserFixture(t *testing.T) {
 		values["home_search_background"] = "video"
 		values["home_search_motion"] = true
 		values["home_search_video"] = "/fixture/home-background.webm"
+		if os.Getenv("NEWPRESS_HOME_READING_BROWSER") == "1" {
+			values["home_reading_guide_visibility"] = "both"
+			values["home_updated_visibility"] = "both"
+			values["home_guide_1_title"] = "从这里开始阅读"
+			values["home_guide_1_url"] = "/explore/"
+		}
+		if os.Getenv("NEWPRESS_HOME_PALETTE_BROWSER") == "1" {
+			values["accent"], values["accent_strong"] = "#0f766e", "#115e59"
+			values["paper_color"], values["ink_color"] = "#f4f8fb", "#162a38"
+			values["focus_color"] = "#7c3aed"
+		}
 		if _, fields, err := s.themes.SaveSettings(values); err != nil || len(fields) != 0 {
 			t.Fatalf("configure homepage fixture: %v %v", fields, err)
 		}
@@ -115,8 +127,12 @@ func TestFeatureControlsBrowserFixture(t *testing.T) {
 	var homePosts []content.Post
 	if homeQA {
 		for i := 0; i < s.siteSettings.Snapshot().Settings.Reading.HomePosts+3; i++ {
+			title := fmt.Sprintf("首页交互验收文章 %02d", i)
+			if i == 0 && os.Getenv("NEWPRESS_RENEWED_BROWSER") == "1" {
+				title = strings.Repeat("这是一篇写给社区读者的长标题文章", 9)
+			}
 			item, err := repository.Create(t.Context(), content.PostInput{
-				Type: content.TypePost, Status: content.StatusPublish, Title: fmt.Sprintf("首页交互验收文章 %02d", i),
+				Type: content.TypePost, Status: content.StatusPublish, Title: title,
 				Slug: fmt.Sprintf("home-browser-%d", i), AuthorID: owner.UserID, AuthorName: owner.DisplayName,
 				Category: "reading", ContentSource: "<p>首页列表与分页的公开内容。</p>", PublishedAt: time.Now().Add(-time.Duration(i+1) * time.Hour),
 			})
@@ -124,6 +140,13 @@ func TestFeatureControlsBrowserFixture(t *testing.T) {
 				t.Fatal(err)
 			}
 			homePosts = append(homePosts, item)
+		}
+		if os.Getenv("NEWPRESS_RENEWED_BROWSER") == "1" {
+			values := s.themes.SettingsSnapshot().Values
+			values["home_featured_ids"] = fmt.Sprintf("%d,%d,%d", homePosts[0].ID, homePosts[1].ID, homePosts[2].ID)
+			if _, fields, err := s.themes.SaveSettings(values); err != nil || len(fields) > 0 {
+				t.Fatalf("configure featured articles: %v %v", fields, err)
+			}
 		}
 	}
 	readState := func() []byte {
@@ -248,14 +271,35 @@ func TestFeatureControlsBrowserFixture(t *testing.T) {
 	})
 	mux.HandleFunc("POST /fixture/style/{style}", func(w http.ResponseWriter, r *http.Request) {
 		style := r.PathValue("style")
-		if style != "classic" && style != "liquid-glass" {
+		if style != "classic" && style != "liquid-glass" && !(homeQA && style == "renewed") {
 			http.NotFound(w, r)
 			return
 		}
 		values := s.themes.SettingsSnapshot().Values
 		values["visual_style"] = style
+		if consent := r.URL.Query().Get("consent"); consent != "" {
+			if !homeQA || (consent != "on" && consent != "off") {
+				http.NotFound(w, r)
+				return
+			}
+			values["cookie_consent_enabled"] = consent == "on"
+		}
 		if _, fields, err := s.themes.SaveSettings(values); err != nil || len(fields) > 0 {
 			http.Error(w, "cannot save fixture style", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /fixture/home-welcome/{visibility}", func(w http.ResponseWriter, r *http.Request) {
+		visibility := r.PathValue("visibility")
+		if !homeQA || (visibility != "both" && visibility != "hidden") {
+			http.NotFound(w, r)
+			return
+		}
+		values := s.themes.SettingsSnapshot().Values
+		values["home_welcome_visibility"] = visibility
+		if _, fields, err := s.themes.SaveSettings(values); err != nil || len(fields) > 0 {
+			http.Error(w, "cannot save fixture welcome visibility", http.StatusInternalServerError)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -268,7 +312,7 @@ func TestFeatureControlsBrowserFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _ := json.Marshal(map[string]any{"url": host.URL, "login": host.URL + "/fixture/login", "owner_id": owner.UserID, "home": homeQA, "peer_id": peerID, "interactions": interactionQA,
+	data, _ := json.Marshal(map[string]any{"url": host.URL, "login": host.URL + "/fixture/login", "owner_id": owner.UserID, "home": homeQA, "cookie_consent_enabled": s.themes.SettingsSnapshot().Values["cookie_consent_enabled"], "peer_id": peerID, "interactions": interactionQA,
 		"experience": experienceQA, "post_id": post.ID, "closed_post_id": closedPost.ID, "parent_comment_id": parentComment.ID, "home_second_page_count": len(secondPage.Items),
 		"wallet": walletQA, "wallet_recipient_id": walletRecipientID, "wallet_recipient": "browser-wallet-peer"})
 	if err := os.WriteFile(filepath.Join(artifacts, "fixture.json"), data, 0600); err != nil {

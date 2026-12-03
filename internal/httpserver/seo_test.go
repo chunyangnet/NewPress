@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
@@ -86,7 +87,7 @@ func TestSEOPublicMetadataAndExactCSP(t *testing.T) {
 			}
 		}
 	}
-	preview := s.editorSEOPreview(inputFromPost(p))
+	preview := s.editorSEOPreview(p.ID, inputFromPost(p), s.siteSettings.Snapshot().Settings, s.permalinkBuilder())
 	if !strings.Contains(preview.Image, "variant=card-large") || preview.Title == "" {
 		t.Fatal(preview)
 	}
@@ -217,6 +218,46 @@ func TestSEORedirectHTTPPermissionsPreconditionsAndPrivacy(t *testing.T) {
 	headers["If-Match"] = updated.Header().Get("ETag")
 	if r := serveContentAPI(handler, cookie, "DELETE", itemURL, "", headers); r.Code != 204 {
 		t.Fatal(r.Code, r.Body.String())
+	}
+}
+
+func TestSeriesAndRedirectWritesRecheckAuthorityAfterBody(t *testing.T) {
+	for _, operation := range []string{"series", "redirect"} {
+		t.Run(operation, func(t *testing.T) {
+			s, handler, manager, _, cookie, owner := newPersistentAdminTestServer(t)
+			destination, err := s.repository.Create(t.Context(), content.PostInput{Title: "Authority target", Slug: "authority-target", Status: content.StatusPublish, AuthorID: owner.UserID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var endpoint, body string
+			if operation == "series" {
+				endpoint = "https://example.test/api/v1/admin/series"
+				body = fmt.Sprintf(`{"kind":"series","status":"draft","title":"Authority series","slug":"authority-series","description":"","cover_url":"","post_ids":[%d]}`, destination.ID)
+			} else {
+				endpoint = "https://example.test/api/v1/admin/redirects"
+				body = fmt.Sprintf(`{"path":"/authority-old/","post_id":%d}`, destination.ID)
+			}
+			request := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(body))
+			for key, value := range authenticatedAPIHeaders(owner) {
+				request.Header.Set(key, value)
+			}
+			request.AddCookie(cookie)
+			request.Body = &mediaAuthorityBody{ReadCloser: request.Body, onRead: func() {
+				if err := manager.RevokeSessionContext(t.Context(), cookie.Value); err != nil {
+					t.Fatal(err)
+				}
+			}}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			assertAPIError(t, response, http.StatusUnauthorized, "auth.authentication_required")
+			if operation == "series" {
+				if list, err := s.repository.ListSeries(t.Context(), content.SeriesQuery{}); err != nil || list.Total != 0 {
+					t.Fatalf("revoked series write persisted: total=%d err=%v", list.Total, err)
+				}
+			} else if list, err := s.repository.ListRedirects(t.Context(), content.RedirectQuery{}); err != nil || list.Total != 0 {
+				t.Fatalf("revoked redirect write persisted: total=%d err=%v", list.Total, err)
+			}
+		})
 	}
 }
 

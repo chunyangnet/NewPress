@@ -14,6 +14,7 @@ import (
 type ossBackend struct {
 	client     *oss.Client
 	httpClient *http.Client
+	profile    Profile
 	bucket     string
 	timeout    time.Duration
 }
@@ -30,7 +31,7 @@ func newOSSBackend(p Profile) (Backend, error) {
 		WithSignatureVersion(oss.SignatureVersionV4).WithEnabledRedirect(false).
 		WithLogLevel(oss.LogOff)
 	config.HttpClient = ossHTTPClient{client: httpClient}
-	return &ossBackend{client: oss.NewClient(config), httpClient: httpClient, bucket: p.Bucket, timeout: storageOperationTimeout(p)}, nil
+	return &ossBackend{client: oss.NewClient(config), httpClient: httpClient, profile: p, bucket: p.Bucket, timeout: storageOperationTimeout(p)}, nil
 }
 
 func (b *ossBackend) Close() error {

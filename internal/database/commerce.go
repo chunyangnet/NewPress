@@ -28,6 +28,10 @@ func (b *CommerceBackend) Read(ctx context.Context) (commerce.State, error) {
 	return state, e
 }
 func (b *CommerceBackend) Update(ctx context.Context, fn func(*commerce.State) error) error {
+	return b.UpdateRedemption(ctx, func(_ context.Context, st *commerce.State) error { return fn(st) })
+}
+
+func (b *CommerceBackend) UpdateRedemption(ctx context.Context, fn func(context.Context, *commerce.State) error) error {
 	tx, e := b.pool.Begin(ctx)
 	if e != nil {
 		return e
@@ -48,7 +52,9 @@ func (b *CommerceBackend) Update(ctx context.Context, fn func(*commerce.State) e
 	if e = commerce.ValidateState(state); e != nil {
 		return e
 	}
-	if e = fn(&state); e != nil {
+	bound := context.WithValue(ctx, redemptionTransactionKey{}, authorizationTransaction{pool: b.pool, tx: tx})
+	bound = context.WithValue(bound, authorizationTransactionKey{}, authorizationTransaction{pool: b.pool, tx: tx})
+	if e = fn(bound, &state); e != nil {
 		return e
 	}
 	if e = commerce.ValidateState(state); e != nil {
@@ -64,5 +70,5 @@ func (b *CommerceBackend) Update(ctx context.Context, fn func(*commerce.State) e
 	if _, e = tx.Exec(ctx, `UPDATE np_commerce_state SET data=$1 WHERE id=1`, raw); e != nil {
 		return e
 	}
-	return tx.Commit(ctx)
+	return commitCurrencyWrite(ctx, b.pool, tx)
 }

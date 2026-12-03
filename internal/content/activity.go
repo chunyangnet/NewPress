@@ -2,8 +2,10 @@ package content
 
 import (
 	"context"
-	"newpress.local/newpress/internal/activity"
+	"slices"
 	"time"
+
+	"newpress.local/newpress/internal/activity"
 )
 
 // ActivityEvents contains identifiers only; delivery resolves current public
@@ -31,25 +33,43 @@ func ActivityEvents(before, after Post) []activity.Event {
 }
 
 func (r *MemoryRepository) PendingActivity(ctx context.Context, now time.Time, limit int) ([]activity.Event, error) {
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer r.mu.RUnlock()
 	return activity.Pending(r.activities, now, limit), ctx.Err()
 }
 func (r *MemoryRepository) AckActivity(ctx context.Context, key string) error {
-	r.mu.Lock()
+	if err := r.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer r.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	r.activities = activity.Without(r.activities, key)
+	remaining := activity.Without(r.activities, key)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.activities = remaining
 	return nil
 }
 func (r *FileRepository) PendingActivity(ctx context.Context, now time.Time, limit int) ([]activity.Event, error) {
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer r.mu.RUnlock()
 	return r.state.PendingActivity(ctx, now, limit)
 }
 func (r *FileRepository) AckActivity(ctx context.Context, key string) error {
-	_, err := fileContentChange(ctx, r, func(state *MemoryRepository) (struct{}, error) { return struct{}{}, state.AckActivity(ctx, key) })
+	// A retry still verifies the committed file, but an already acknowledged
+	// event needs no new content snapshot.
+	confirm := func(state *MemoryRepository) (struct{}, bool, error) {
+		pending := slices.ContainsFunc(state.activities, func(e activity.Event) bool { return e.Key == key })
+		return struct{}{}, !pending, nil
+	}
+	_, err := fileContentChangeWithConfirmation(ctx, r, confirm, func(state *MemoryRepository) (struct{}, error) {
+		return struct{}{}, state.AckActivity(ctx, key)
+	})
 	return err
 }

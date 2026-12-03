@@ -339,7 +339,17 @@ func (s *Server) prepareAdminFeatureStatus(ctx context.Context, page string, dat
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	v := s.featureStatus(ctx, feature, object, data.Admin)
+	var savedPage *featurePageSnapshot
+	if page == "admin-features" && feature == "feedback" && data.Features.Current.Slug != "" {
+		// The editor already loaded this board. Its output authority validates
+		// the version, so the status panel can use the same settings snapshot.
+		b := data.Features.Current
+		savedPage = &featurePageSnapshot{Kind: feature, Slug: b.Slug, Name: b.Settings.Name, Enabled: b.Settings.Enabled}
+	} else if page == "admin-links" && data.LinkPages.Board.Slug != "" {
+		b := data.LinkPages.Board
+		savedPage = &featurePageSnapshot{Kind: feature, Slug: b.Slug, Name: b.Settings.Name, Enabled: b.Settings.Enabled}
+	}
+	v := s.featureStatusWithPage(ctx, feature, object, data.Admin, nil, savedPage)
 	data.FeatureStatus = &v
 }
 

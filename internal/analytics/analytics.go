@@ -144,7 +144,10 @@ func AddEvent(days map[string]Day, event Event) {
 
 // AddEventIn buckets an event by its calendar day in location.
 func AddEventIn(days map[string]Day, event Event, location *time.Location) {
-	date := DateIn(event.At, location)
+	addEventOnDate(days, event, DateIn(event.At, location))
+}
+
+func addEventOnDate(days map[string]Day, event Event, date string) {
 	d, ok := days[date]
 	if !ok {
 		d = NewDay(date)

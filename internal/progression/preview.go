@@ -281,9 +281,6 @@ func AnalyzeSettings(s Settings, ctx PreviewContext) SettingsPreview {
 	plans := make([]PreviewPlan, 0, len(s.Membership.Plans))
 	for i, plan := range s.Membership.Plans {
 		field := fmt.Sprintf("membership.plans[%d]", i)
-		if plan.Tier < 0 || plan.Tier > 100 {
-			validationIssue(&issues, field+".tier", "membership.tier_invalid", "会员级别须为 0–100；0 按普通会员一级处理。")
-		}
 		preview := PreviewPlan{Index: i, Key: plan.Key, Name: plan.Name, Currency: plan.Currency, InputPrice: plan.Price, Price: plan.Price, Precision: -1, Days: plan.Days, ExperiencePercent: plan.ExperiencePercent, Enabled: plan.Enabled, PurchaseEnabled: plan.PurchaseEnabled}
 		if currency, ok := currencyFact(ctx.Currencies, plan.Currency); ok {
 			preview.CurrencyName, preview.Symbol, preview.Precision = currency.Name, currency.Symbol, currency.Precision
@@ -340,7 +337,7 @@ func AnalyzeSettings(s Settings, ctx PreviewContext) SettingsPreview {
 		previewWarning(&issues, "experience.enabled", "experience.no_rewards_enabled", "自动经验总开关已开启，但三个奖励来源都关闭，目前不会发放经验。")
 	}
 	enabledPlans, purchasePlans := 0, 0
-	maxPercent := 100
+	configuredPercent := 100
 	for _, plan := range s.Membership.Plans {
 		if plan.Enabled {
 			enabledPlans++
@@ -348,9 +345,7 @@ func AnalyzeSettings(s Settings, ctx PreviewContext) SettingsPreview {
 		if plan.PurchaseEnabled {
 			purchasePlans++
 		}
-		if s.Membership.Enabled {
-			maxPercent = max(maxPercent, plan.ExperiencePercent)
-		}
+		configuredPercent = max(configuredPercent, plan.ExperiencePercent)
 	}
 	if s.Membership.Enabled && enabledPlans == 0 {
 		previewWarning(&issues, "membership.enabled", "membership.no_enabled_plans", "会员总开关已开启，但没有启用中的方案；管理员也无法开通或续期。")
@@ -358,7 +353,10 @@ func AnalyzeSettings(s Settings, ctx PreviewContext) SettingsPreview {
 	if s.Membership.Enabled && purchasePlans == 0 {
 		previewWarning(&issues, "membership.enabled", "membership.no_purchase_plans", "当前没有开放站内币购买的方案；会员仅能由管理员开通。")
 	}
-	if !s.Membership.Enabled && maxPercent > 100 {
+	maxPercent := 100
+	if s.Membership.Enabled {
+		maxPercent = configuredPercent
+	} else if configuredPercent > 100 {
 		previewWarning(&issues, "membership.enabled", "membership.benefits_paused", "会员模块关闭，方案倍率不会作用于自动经验奖励。")
 	}
 	if ctx.MaximumExperience > 0 && s.Experience.Maximum > ctx.MaximumExperience && s.Experience.Maximum-ctx.MaximumExperience < s.Experience.DailyLimit {

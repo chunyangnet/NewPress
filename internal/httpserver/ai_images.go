@@ -38,7 +38,7 @@ func (s *Server) adminAIImages(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.decodeStrictAPIJSONLimit(w, r, &input, 64<<10, "64 KiB"); !ok {
 		return
 	}
-	connection, err := s.aiSettings.ResolveImage(input.Connection)
+	connection, err := s.aiSettings.ResolveImageContext(r.Context(), input.Connection)
 	if err != nil {
 		s.aiEditorError(w, r, err)
 		return
@@ -91,7 +91,10 @@ func (s *Server) adminAIImages(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		// Keep the concurrency slot until cancellation has actually reached the worker.
 		defer s.aiState.release(principal.UserID)
-		observed := s.observeAI(input.ProviderID, connection, "image", principal.UserID)
+		observed, err := s.observeAI(ctx, input.ProviderID, connection, "image", principal.UserID)
+		if err != nil {
+			return
+		}
 		defer observed.finish(ctx)
 		checkAuthority := func() bool {
 			if ctx.Err() != nil {

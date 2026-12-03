@@ -82,6 +82,7 @@ func (view adminView) Navigation() []adminNavGroup {
 		item("progression", "成长与会员", "/admin/progression/", "award", "settings:manage"),
 		item("recognition", "互动与身份", "/admin/recognition/", "award", "settings:manage"))
 	add("commerce", "交易", "shopping-bag",
+		item("redemptions", "兑换码", "/admin/redemptions/", "key-round", "settings:manage"),
 		item("payments", "支付与订单", "/admin/payments/", "wallet", "settings:manage"),
 		item("shop", "商城管理", "/admin/shop/", "shopping-bag", "settings:manage"),
 		item("currency", "虚拟币与奖励", "/admin/currency/", "coins", "settings:manage"))
@@ -99,6 +100,10 @@ func (view adminView) Navigation() []adminNavGroup {
 		item("settings", "站点设置", "/admin/settings/", "sliders-horizontal", "settings:manage"))
 	pluginItems := []adminNavItem{item("themes", "主题市场", "/admin/themes/", "panels-top-left", "appearance:manage"), item("plugins", "插件管理", "/admin/plugins/", "code-2", "plugins:manage")}
 	for _, page := range view.PluginSettings {
+		if page.Slug == "waf" {
+			add("security", "安全", "shield-check", item("waf", "WAF 安全防护", page.URL, "shield-check", "plugins:manage"))
+			continue
+		}
 		pluginItems = append(pluginItems, item("plugin:"+page.Slug, page.Title, page.URL, "sliders-horizontal", "plugins:manage"))
 	}
 	add("plugins", "扩展", "code-2", pluginItems...)

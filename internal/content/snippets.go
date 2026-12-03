@@ -149,7 +149,10 @@ type SnippetResult struct {
 }
 
 type SnippetRepository interface {
+	CheckSnippetRead(context.Context, SnippetReadGuard, SnippetAccess) error
 	PreviewSnippetDraft(context.Context, SnippetDraftRequest, SnippetAccess) (SnippetDraftPlan, error)
+	CheckSnippetDraftPreview(context.Context, SnippetDraftPlan, SnippetAccess) error
+	CheckSnippetDraftReceipt(context.Context, int64, SnippetAccess) error
 	ListSnippets(context.Context, SnippetAccess, int, int) (SnippetList, error)
 	GetSnippet(context.Context, int64, SnippetAccess) (SnippetRecord, error)
 	GetSnippetPage(context.Context, int64, SnippetAccess, int64, int) (SnippetPage, error)

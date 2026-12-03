@@ -59,7 +59,7 @@ func scanCurrencySettings(row pgx.Row) (virtualcurrency.Settings, error) {
 }
 
 func (s *CurrencyRepository) Settings(ctx context.Context) (virtualcurrency.Settings, error) {
-	return scanCurrencySettings(s.pool.QueryRow(ctx, `SELECT `+currencySettingsColumns+` FROM np_currency_settings WHERE id=1 AND currency_key=$1`, s.currencyKey()))
+	return scanCurrencySettings(authorizationQueries(ctx, s.pool).QueryRow(ctx, `SELECT `+currencySettingsColumns+` FROM np_currency_settings WHERE id=1 AND currency_key=$1`, s.currencyKey()))
 }
 
 func currencyNullableTime(t time.Time) any {
@@ -105,7 +105,7 @@ func (s *CurrencyRepository) UpdateSettings(ctx context.Context, expected int64,
 	if err != nil {
 		return virtualcurrency.Settings{}, err
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err = commitCurrencyWrite(ctx, s.pool, tx); err != nil {
 		return virtualcurrency.Settings{}, err
 	}
 	return value, nil

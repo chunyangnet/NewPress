@@ -14,8 +14,10 @@ const evidence = [];
 const base = new URL(fixture.base).origin;
 const primary = new Set(['home', 'article', 'account', 'product', 'question']);
 const appearance = [['light', 1280], ['dark', 390], ['dark', 1280], ['light', 390]];
-const styles = fixture.theme === 'chunnel' ? ['classic', 'liquid-glass'] : ['default'];
-const scenarios = styles.flatMap(style => appearance.map(([color, width]) => ({ style, color, width })));
+const styles = fixture.theme === 'chunnel' ? ['classic', 'liquid-glass', 'renewed'] : ['default'];
+const styleFilter = process.env.NEWPRESS_THEME_SITE_STYLE;
+if (styleFilter && !styles.includes(styleFilter)) throw Error('Unknown theme style: ' + styleFilter);
+const scenarios = styles.filter(style => !styleFilter || style === styleFilter).flatMap(style => appearance.map(([color, width]) => ({ style, color, width })));
 const selectStyle = async style => {
   if (style === 'default') return;
   const response = await fetch(base + '/__theme_site/style/' + style, { method: 'POST' });
@@ -159,7 +161,7 @@ for (const engine of selected) {
       await context.close(); context = undefined;
     }
     if (only !== 'smoke') {
-      for (const style of styles) {
+      for (const style of styles.filter(style => !styleFilter || style === styleFilter)) {
         await selectStyle(style);
         context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 960 } });
         await context.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());

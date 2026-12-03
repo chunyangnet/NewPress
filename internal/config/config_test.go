@@ -380,6 +380,30 @@ func TestLoadRejectsEmptyConfiguredSecretFile(t *testing.T) {
 	}
 }
 
+func TestDatabaseSecretFileHasABound(t *testing.T) {
+	isolateConfigEnvironment(t)
+	path := filepath.Join(t.TempDir(), "secret")
+	t.Setenv("NEWPRESS_DATABASE_URL_FILE", path)
+	// A secret path can be misconfigured to name an unrelated, much larger file.
+	value := strings.Repeat("x", 1<<20)
+	if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := LoadDatabase(); err != nil || cfg.DatabaseURL != value {
+		t.Fatal("regular file at the limit was not read", err)
+	}
+	if err := os.Truncate(path, (1<<20)+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadDatabase(); err == nil || !strings.Contains(err.Error(), "NEWPRESS_DATABASE_URL_FILE") {
+		t.Fatal("oversized secret file must fail at startup")
+	}
+	t.Setenv("NEWPRESS_DATABASE_URL", "postgres://direct")
+	if cfg, err := LoadDatabase(); err != nil || cfg.DatabaseURL != "postgres://direct" {
+		t.Fatal("an explicit value must retain precedence", err)
+	}
+}
+
 func TestLoadRejectsEmptyOrWhitespaceSecretFilePath(t *testing.T) {
 	for _, value := range []string{"", " \t\r\n"} {
 		t.Run(fmt.Sprintf("%q", value), func(t *testing.T) {

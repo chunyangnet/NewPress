@@ -114,7 +114,7 @@ func (store *FileStore) Ready(ctx context.Context) error {
 		return fmt.Errorf("navigation store audit failure: %w", store.auditFault)
 	}
 	if store.audit != nil {
-		if err := store.audit.Ready(); err != nil {
+		if err := store.audit.ReadyContext(ctx); err != nil {
 			return fmt.Errorf("navigation store audit is not ready: %w", err)
 		}
 	}
@@ -575,9 +575,12 @@ func (store *FileStore) persistStateLocked(ctx context.Context, menus map[int64]
 		}
 		return err
 	}
-	if _, err := store.audit.ApplyFile(audit.FactNavigation, *event, payload, store.path, write); err != nil {
-		store.auditFault = err
-		store.persistFault = err
+	if _, err := store.audit.ApplyFileContext(ctx, audit.FactNavigation, *event, payload, store.path, write); err != nil {
+		var protocolErr *audit.ApplyError
+		if errors.As(err, &protocolErr) {
+			store.auditFault = err
+			store.persistFault = err
+		}
 		return err
 	}
 	return nil

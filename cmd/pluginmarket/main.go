@@ -26,6 +26,7 @@ import (
 	"newpress.local/newpress/internal/licensing"
 	"newpress.local/newpress/internal/packagefs"
 	"newpress.local/newpress/internal/plugin"
+	"newpress.local/newpress/internal/releasesign"
 	"newpress.local/newpress/internal/theme"
 )
 
@@ -82,13 +83,9 @@ func run() error {
 	if err != nil || !expiration.After(time.Now()) || *sequence < 1 || *out == "" {
 		return errors.New("-out, positive -sequence and future -expires RFC3339 are required")
 	}
-	key, err := os.ReadFile(*keyPath)
+	private, err := releasesign.ReadPrivateKey(*keyPath)
 	if err != nil {
 		return err
-	}
-	private, err := base64.StdEncoding.DecodeString(string(bytes.TrimSpace(key)))
-	if err != nil || len(private) != ed25519.PrivateKeySize {
-		return errors.New("invalid Ed25519 private key")
 	}
 	if err = os.Mkdir(*out, 0o750); err != nil {
 		return err

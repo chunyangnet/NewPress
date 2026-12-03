@@ -1,0 +1,109 @@
+{
+  "references": [
+    {
+      "project": "WordPress",
+      "fixedSources": [
+        "https://github.com/WordPress/wordpress-develop/blob/97382397b2bd7c85aef6d4cd1c10bafd397957fc/src/wp-admin/includes/post.php#L1462-L1494"
+      ],
+      "observedUpstream": "预览从文章和站点永久链接规则生成 URL。",
+      "newpressBehavior": "文章组件、选择器、RSS 与后台列表复用请求中的链接设置。",
+      "regression": "permalink"
+    },
+    {
+      "project": "PostgreSQL / pgx",
+      "fixedSources": [
+        "https://github.com/postgres/postgres/blob/f5c41f6681c910b3f69951bf6fb97c6d74605d25/doc/src/sgml/mvcc.sgml#L504-L520",
+        "https://github.com/jackc/pgx/blob/7293fb11125be0373a92f716683f2d494f6fd4b0/pgxpool/pool.go#L795-L819"
+      ],
+      "observedUpstream": "可重复读事务保留首条数据查询的快照。pgx 在事务期间持有同一个池连接。",
+      "newpressBehavior": "用户列表和角色计数处于同一个只读事务。用第二连接在计数或取页后提交更新。",
+      "regression": "users"
+    },
+    {
+      "project": "WooCommerce",
+      "fixedSources": [
+        "https://github.com/woocommerce/woocommerce/blob/1b728de975706069ab353ec10597d31e7b4229d4/plugins/woocommerce/includes/data-stores/class-wc-coupon-data-store-cpt.php"
+      ],
+      "observedUpstream": "领券限制需要把已使用和暂占都算在内，并在持锁期间判断。",
+      "newpressBehavior": "本地单连接池完成资格与库存核验，退款和重新使用覆盖不同订单。",
+      "regression": "shop"
+    },
+    {
+      "project": "Goose",
+      "fixedSources": [
+        "https://github.com/pressly/goose/blob/dc90c17981fd7517ac960ab11a27f890a72a6171/up.go#L183-L195"
+      ],
+      "observedUpstream": "启动时取得已经执行的迁移列表。",
+      "newpressBehavior": "本地在迁移锁内一次读取版本和校验和，并验证实库历史、隔离与校验和。",
+      "regression": "migration"
+    },
+    {
+      "project": "restic",
+      "fixedSources": [
+        "https://github.com/restic/restic/blob/bc64921a8ea73dfaeaf4d9b66676a76998e144fc/internal/archiver/archiver.go#L318-L327"
+      ],
+      "observedUpstream": "遍历归档目录时逐项检查取消。",
+      "newpressBehavior": "文件归档的创建、提取及目录同步现在按目录项检查取消。",
+      "regression": "archive"
+    },
+    {
+      "project": "River",
+      "fixedSources": [
+        "https://github.com/riverqueue/river/blob/8468ff25e2cc7afd790d7037703ae72d8b2138cb/internal/jobcompleter/job_completer.go#L740-L769",
+        "https://github.com/riverqueue/river/blob/8468ff25e2cc7afd790d7037703ae72d8b2138cb/producer.go#L633-L650"
+      ],
+      "observedUpstream": "完成记录可独立于已取消的作业写回，等待仍有时限。领取时复核关停信号。",
+      "newpressBehavior": "AI 作业在退出时为完成记录提供有期限的锁等待。已取消的 webhook 工作者不再尝试领取。",
+      "localTestEvidence": [
+        {
+          "command": "go test -count=1 -run '^TestWorkerShutdownDuringCompletion$' -v ./internal/aijobs",
+          "before": {
+            "log": "aijobs-before.txt",
+            "exit": 1,
+            "unavailableLock": "3 秒时仍在等待，测试主动释放锁"
+          },
+          "after": {
+            "log": "aijobs-after.txt",
+            "exit": 0,
+            "heldCaseSeconds": 1.07,
+            "availableCaseSeconds": 0.06
+          }
+        },
+        {
+          "command": "go test -run '^TestWebhook(CancelledBeforeClaim|WorkerPollsIdleAndKeepsDispatchPace)$' -count=1 -v ./internal/plugindispatch",
+          "before": {
+            "log": "webhook-before.txt",
+            "exit": 1,
+            "preCancelledStoreCalls": 1,
+            "claimsThroughTwoDeliveries": 82,
+            "completeAtSeconds": 81
+          },
+          "after": {
+            "log": "webhook-after.txt",
+            "exit": 0,
+            "preCancelledStoreCalls": 0,
+            "claimsThroughTwoDeliveries": 15,
+            "completeAtSeconds": 88
+          },
+          "scenario": "前 80 秒无工作或仓库不可用，随后有两条工作，每条只发送一次。首次交付在第 80 秒变为第 87 秒，后续两条之间仍相差 1 秒。时间是虚拟时钟，数量是 Store.Claim 调用次数。"
+        }
+      ]
+    }
+  ],
+  "sourceByteChecks": [
+    {
+      "repo": "WordPress/wordpress-develop",
+      "commit": "97382397b2bd7c85aef6d4cd1c10bafd397957fc",
+      "sourceSHA256": "76da577f9643744c59319fa6c62f65092011b6b4f3c4b89ca8b0e81aa4672a26",
+      "matchesRecorded": true,
+      "status": 0
+    },
+    {
+      "repo": "pressly/goose",
+      "commit": "dc90c17981fd7517ac960ab11a27f890a72a6171",
+      "sourceSHA256": "026009805c5218b91a1c81b0c19f4beddd979651b4833e205d2132ad4d798bfb",
+      "matchesRecorded": true,
+      "status": 0
+    }
+  ]
+}

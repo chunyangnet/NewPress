@@ -48,7 +48,7 @@ func (r *memoryDocumentRepository) CompareAndSwap(_ context.Context, expected, _
 	if !r.exists {
 		return false, nil
 	}
-	current, _, err := decodeStoredDocument(r.payload)
+	current, _, err := DecodeStoredDocument(r.payload)
 	if err != nil {
 		return false, err
 	}

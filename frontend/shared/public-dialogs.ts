@@ -1,5 +1,9 @@
 // Public dialog presentation is shared by the built-in UI and all bundled themes.
 // Keep business controls and their cancel guards in their original controllers.
+(() => {
+// A timed-out download may still execute after its paired CSS was removed.
+const entry = document.currentScript;
+if (entry?.hasAttribute('data-dialog-runtime') && !entry.isConnected || window.NewPressDialogsReady) return;
 const selectors = [
   'dialog[data-modal]', 'dialog[data-drawer]', 'dialog[data-collection-dialog]',
   'dialog[data-billing-confirm]', 'dialog[data-billing-order-dialog]',
@@ -180,5 +184,7 @@ new MutationObserver(records => {
 window.visualViewport?.addEventListener('resize', viewport);
 window.addEventListener('resize', viewport);
 viewport();
+window.NewPressDialogsReady = true;
+})();
 
 export {};

@@ -183,7 +183,13 @@ func (repository *UserRepository) FindUserByLogin(ctx context.Context, login str
 }
 
 func (repository *UserRepository) GetUser(ctx context.Context, id int64) (auth.User, error) {
-	user, err := queryAuthUserByID(ctx, repository.pool, id, false)
+	queries := authorizationQueries(ctx, repository.pool)
+	suffix := ""
+	if checkout := shopCheckoutTransaction(ctx, repository.pool); checkout != nil {
+		queries = checkout
+		suffix = " FOR SHARE"
+	}
+	user, err := scanAuthUser(queries.QueryRow(ctx, authUserByIDSQL+suffix, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return auth.User{}, auth.ErrUserNotFound
 	}
@@ -194,7 +200,7 @@ func (repository *UserRepository) GetUser(ctx context.Context, id int64) (auth.U
 		return auth.User{}, auth.ErrUserNotFound
 	}
 	users := []auth.User{user}
-	if err := hydrateUserRoles(ctx, repository.pool, users); err != nil {
+	if err := hydrateUserRoles(ctx, queries, users); err != nil {
 		return auth.User{}, err
 	}
 	return users[0], nil
@@ -205,9 +211,16 @@ func (repository *UserRepository) ListUsers(ctx context.Context, query auth.User
 	if err != nil {
 		return auth.UserList{}, err
 	}
+	// A user can change status and roles while the page and its counts are read.
+	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return auth.UserList{}, fmt.Errorf("begin user list: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
 	where, args := userWhere(normalized)
 	var total int
-	if err := repository.pool.QueryRow(ctx, `SELECT count(*) FROM np_users u `+where, args...).Scan(&total); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM np_users u `+where, args...).Scan(&total); err != nil {
 		return auth.UserList{}, fmt.Errorf("count users: %w", err)
 	}
 
@@ -215,7 +228,7 @@ func (repository *UserRepository) ListUsers(ctx context.Context, query auth.User
 	limitPlaceholder := len(itemArgs) + 1
 	offsetPlaceholder := len(itemArgs) + 2
 	itemArgs = append(itemArgs, normalized.Limit, normalized.Offset)
-	rows, err := repository.pool.Query(ctx, `SELECT `+userColumns+` FROM np_users u `+where+`
+	rows, err := tx.Query(ctx, `SELECT `+userColumns+` FROM np_users u `+where+`
 		ORDER BY u.updated_at DESC,u.id DESC LIMIT $`+fmt.Sprint(limitPlaceholder)+` OFFSET $`+fmt.Sprint(offsetPlaceholder), itemArgs...)
 	if err != nil {
 		return auth.UserList{}, fmt.Errorf("list users: %w", err)
@@ -234,12 +247,12 @@ func (repository *UserRepository) ListUsers(ctx context.Context, query auth.User
 		return auth.UserList{}, fmt.Errorf("iterate users: %w", err)
 	}
 	rows.Close()
-	if err := hydrateUserRoles(ctx, repository.pool, users); err != nil {
+	if err := hydrateUserRoles(ctx, tx, users); err != nil {
 		return auth.UserList{}, err
 	}
 
 	statusCounts := make(map[string]int)
-	statusRows, err := repository.pool.Query(ctx, `SELECT status,count(*) FROM np_users WHERE status <> 'system' GROUP BY status`)
+	statusRows, err := tx.Query(ctx, `SELECT status,count(*) FROM np_users WHERE status <> 'system' GROUP BY status`)
 	if err != nil {
 		return auth.UserList{}, fmt.Errorf("count user statuses: %w", err)
 	}
@@ -259,7 +272,7 @@ func (repository *UserRepository) ListUsers(ctx context.Context, query auth.User
 	statusRows.Close()
 
 	roleCounts := make(map[string]int)
-	roleRows, err := repository.pool.Query(ctx, `SELECT r.slug,count(*) FROM np_user_roles ur JOIN np_roles r ON r.id=ur.role_id JOIN np_users u ON u.id=ur.user_id WHERE u.status <> 'system' GROUP BY r.slug`)
+	roleRows, err := tx.Query(ctx, `SELECT r.slug,count(*) FROM np_user_roles ur JOIN np_roles r ON r.id=ur.role_id JOIN np_users u ON u.id=ur.user_id WHERE u.status <> 'system' GROUP BY r.slug`)
 	if err != nil {
 		return auth.UserList{}, fmt.Errorf("count user roles: %w", err)
 	}
@@ -277,6 +290,9 @@ func (repository *UserRepository) ListUsers(ctx context.Context, query auth.User
 		return auth.UserList{}, err
 	}
 	roleRows.Close()
+	if err := tx.Commit(ctx); err != nil {
+		return auth.UserList{}, fmt.Errorf("commit user list: %w", err)
+	}
 	return auth.UserList{Items: users, Total: total, StatusCounts: statusCounts, RoleCounts: roleCounts}, nil
 }
 
@@ -364,7 +380,7 @@ func (repository *UserRepository) CreateUser(ctx context.Context, mutation auth.
 	if err := hydrateUserRoles(ctx, tx, users); err != nil {
 		return auth.User{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := commitUserWrite(ctx, repository.pool, tx); err != nil {
 		return auth.User{}, fmt.Errorf("commit create user: %w", err)
 	}
 	return users[0], nil
@@ -548,12 +564,14 @@ type authUserQuerier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
+const authUserByIDSQL = `SELECT ` + userColumns + ` FROM np_users u WHERE u.id=$1`
+
 func queryAuthUserByID(ctx context.Context, querier authUserQuerier, id int64, forUpdate bool) (auth.User, error) {
 	suffix := ""
 	if forUpdate {
 		suffix = " FOR UPDATE"
 	}
-	return scanAuthUser(querier.QueryRow(ctx, `SELECT `+userColumns+` FROM np_users u WHERE u.id=$1`+suffix, id))
+	return scanAuthUser(querier.QueryRow(ctx, authUserByIDSQL+suffix, id))
 }
 
 func hydrateUserRoles(ctx context.Context, querier authUserQuerier, users []auth.User) error {

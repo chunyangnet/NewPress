@@ -15,6 +15,7 @@ declare global {
     NewPressClient?: NewPressClientAPI;
     NewPressFeedback?: FeedbackAPI;
     NewPressDialogLauncher?: HTMLElement;
+    NewPressDialogsReady?: boolean;
     NewPressAnalytics?: { mount: () => void };
     NewPressSelects?: boolean;
     NewPressChoiceMenu?: ChoiceMenuAPI;

@@ -326,7 +326,18 @@ func (s *Server) adminCurrencyForm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "登录状态已变化，请刷新后重试", 403)
 		return
 	}
-	fail := func(err error) { status, _, message := currencyErrorInfo(err); http.Error(w, message, status) }
+	fail := func(err error) {
+		if s.currencyAuthorityError(w, r, err) {
+			return
+		}
+		status, _, message := currencyErrorInfo(err)
+		http.Error(w, message, status)
+	}
+	s.bindCurrencyWriteAuthorization(r, p, form.Get("csrf_token"), true)
+	if err = virtualcurrency.CheckWriteAuthorization(r.Context()); err != nil {
+		fail(err)
+		return
+	}
 	if form.Get("action") == "create" {
 		if !s.currencyRate(w, r, "currency-create:"+strconv.FormatInt(p.UserID, 10), 12) {
 			return

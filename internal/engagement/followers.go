@@ -11,6 +11,9 @@ type FollowerSource interface {
 }
 
 func (s *FileStore) Followers(ctx context.Context, author, after int64, limit int) ([]Entry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if author <= 0 || after < 0 {
 		return nil, ErrInvalid
 	}
@@ -19,12 +22,16 @@ func (s *FileStore) Followers(ctx context.Context, author, after int64, limit in
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	items := []Entry{}
-	for _, e := range s.data.Entries {
-		if e.Kind == Follow && e.TargetID == author && e.UserID > after {
-			items = append(items, e)
-		}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].UserID < items[j].UserID })
-	return items[:min(len(items), limit)], ctx.Err()
+	positions := s.targets[targetKey{author, Follow}]
+	start := sort.Search(len(positions), func(i int) bool {
+		return s.data.Entries[positions[i]].UserID > after
+	})
+	items := make([]Entry, min(len(positions)-start, limit))
+	for i := range items {
+		items[i] = s.data.Entries[positions[start+i]]
+	}
+	return items, ctx.Err()
 }

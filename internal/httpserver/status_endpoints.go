@@ -154,7 +154,10 @@ func (s *Server) pluginsAPI(writer http.ResponseWriter, request *http.Request) {
 	if !s.requireAdminAPI(writer, request, auth.CapabilityPluginsManage) {
 		return
 	}
-	plugins, err := s.plugins.List()
+	plugins, err := s.plugins.ListContext(request.Context())
+	if request.Context().Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
 	if err != nil {
 		s.writeAPIError(writer, request, http.StatusInternalServerError, "plugins.unavailable", "插件清单暂时不可用", nil)
 		return
@@ -166,7 +169,10 @@ func (s *Server) themesAPI(writer http.ResponseWriter, request *http.Request) {
 	if !s.requireAdminAPI(writer, request, auth.CapabilityAppearanceManage) {
 		return
 	}
-	themes, err := s.themes.List()
+	themes, err := s.themes.ListContext(request.Context())
+	if request.Context().Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
 	if err != nil {
 		s.writeAPIError(writer, request, http.StatusInternalServerError, "themes.unavailable", "主题清单暂时不可用", nil)
 		return

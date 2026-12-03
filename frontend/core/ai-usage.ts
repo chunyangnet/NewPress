@@ -12,7 +12,7 @@ import { numeric, purpose, count, compact, duration, tps, money, dayOffset, fill
   const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string|number|null,className?:string)=>{const el=document.createElement(tag);if(text!=null)el.textContent=String(text);if(className)el.className=className;return el;};
   const statuses={success:'成功',error:'失败',timeout:'超时',cancelled:'已取消'};
   const key=`newpress:ai-usage:columns:${root.dataset.userId}`;
-  let report:UsageReport|null=null, controller:AbortController|null=null,serial=0,before=0,history:number[]=[],next=0,selectedID='',loadPending=false;
+  let report:UsageReport|null=null, controller:AbortController|null=null,serial=0,before=0,history:number[]=[],next=0,appliedQuery='',selectedID='',loadPending=false;
   function currentReport(){if(!report)throw new Error('AI 统计尚未载入');return report;}
   const runtime=adminAccountRuntime(root,root.dataset.userId||'',root.dataset.csrf||'',root.dataset.manage!=='true',()=>{
     serial++;controller?.abort();report=null;selectedID='';
@@ -42,22 +42,30 @@ import { numeric, purpose, count, compact, duration, tps, money, dayOffset, fill
     let end=$<HTMLInputElement>('end').value, start=$<HTMLInputElement>('start').value;
     if($<HTMLSelectElement>('range').value!=='custom') { end=report?.today || report?.end || '';  if(end)start=dayOffset(end,1-Number($<HTMLSelectElement>('range').value)); }
     if(start)params.set('start',start);if(end)params.set('end',end);
-    if(before)params.set('before',String(before));return params;
+    return params;
   }
   function announce(message:string,error=false){$('notice').textContent=message;$('notice').hidden=!message;$('notice').dataset.error=String(error);}
-  async function load() {
+  async function load(direction:'first'|'next'|'prev'='first') {
     if(!runtime.alive())return;
+    const params=query(),filterQuery=params.toString(),sameFilters=filterQuery===appliedQuery;
+    // Cursors belong to the displayed report, not the current filter draft.
+    const targetBefore=sameFilters?(direction==='next'?next:direction==='prev'?history.at(-1)||0:0):0;
+    const targetHistory=sameFilters?(direction==='next'?[...history,before]:direction==='prev'?history.slice(0,-1):[]):[];
+    if(targetBefore)params.set('before',String(targetBefore));
     controller?.abort();controller=new AbortController();const current=++serial,active=controller;loadPending=true;
     root.classList.add('is-loading');$<HTMLButtonElement>('refresh').disabled=true;$<HTMLButtonElement>('prev').disabled=true;$<HTMLButtonElement>('next').disabled=true;
-    const timer=setTimeout(()=>active.abort(),15000),params=query();
+    const timer=setTimeout(()=>active.abort(),15000);
     try {
       const response=await fetch(`/api/v1/admin/ai/usage?${params}`,{credentials:'same-origin',redirect:'error',cache:'no-store',signal:active.signal,headers:{Accept:'application/json'}});
+      if(current!==serial||active.signal.aborted||!runtime.alive())return;
       if(response.status===401||response.status===403){runtime.retire();return;}
       if(!response.ok){let message='统计暂时不可用，请重试。';try{const error=record(record(await response.json()).error);if(typeof error.message==='string')message=error.message;}catch{}throw new Error(message);}
       const data=usageReport(await response.json(),params);
       if(current!==serial||active.signal.aborted||!runtime.alive())return;
-      report=data;next=data.next;options();render();
-    }catch(caught){const error=failure(caught);if(current===serial&&runtime.alive()){next=0;history=[];before=0;announce((error.name==='AbortError'?'读取统计超时，请重试。':error.message)+(report?' 当前仍显示上次成功结果。':''),true);}}
+      if(query().toString()!==filterQuery){announce('筛选条件已更改，请重新筛选。'+(report?' 当前仍显示上次成功结果。':''));return;}
+      const acceptedQuery=new URLSearchParams(filterQuery);acceptedQuery.set('start',data.start);acceptedQuery.set('end',data.end);
+      report=data;before=targetBefore;history=targetHistory;next=data.next;appliedQuery=acceptedQuery.toString();options();render();
+    }catch(caught){const error=failure(caught);if(current===serial&&runtime.alive()){announce((error.name==='AbortError'?'读取统计超时，请重试。':error.message)+(report?' 当前仍显示上次成功结果。':''),true);}}
     finally{clearTimeout(timer);if(current===serial){loadPending=false;root.classList.remove('is-loading');$<HTMLButtonElement>('refresh').disabled=false;$<HTMLButtonElement>('prev').disabled=!history.length;$<HTMLButtonElement>('next').disabled=!next;}}
   }
   function render(){const report=currentReport();
@@ -126,10 +134,10 @@ import { numeric, purpose, count, compact, duration, tps, money, dayOffset, fill
   }
   $('close').addEventListener('click',()=>$<HTMLDialogElement>('detail').close());$<HTMLDialogElement>('detail').addEventListener('click',event=>{if(event.target===$<HTMLDialogElement>('detail')){const r=$<HTMLDialogElement>('detail').getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)$<HTMLDialogElement>('detail').close();}});
   $('copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(selectedID);$('copy-status').textContent='已复制';}catch{$('copy-status').textContent='复制失败，可手动选择请求 ID。';}});
-  $('filters').addEventListener('submit',event=>{event.preventDefault();before=0;history=[];void load();});
-  $<HTMLSelectElement>('range').addEventListener('change',()=>{$$('custom').forEach(el=>el.hidden=$<HTMLSelectElement>('range').value!=='custom');if($<HTMLSelectElement>('range').value!=='custom'){before=0;history=[];void load();}});
+  $('filters').addEventListener('submit',event=>{event.preventDefault();void load();});
+  $<HTMLSelectElement>('range').addEventListener('change',()=>{$$('custom').forEach(el=>el.hidden=$<HTMLSelectElement>('range').value!=='custom');if($<HTMLSelectElement>('range').value!=='custom')void load();});
   $<HTMLSelectElement>('provider').addEventListener('change',()=>{if(report)options();});
-  $<HTMLButtonElement>('refresh').addEventListener('click',()=>{before=0;history=[];void load();});$<HTMLSelectElement>('metric').addEventListener('change',()=>{if(report)drawChart();});$<HTMLSelectElement>('currency').addEventListener('change',()=>{if(report)drawChart();});
-  $<HTMLButtonElement>('next').addEventListener('click',()=>{if(!next||loadPending)return;history.push(before);before=next;void load();});$<HTMLButtonElement>('prev').addEventListener('click',()=>{if(!history.length||loadPending)return;before=history.pop()||0;void load();});
+  $<HTMLButtonElement>('refresh').addEventListener('click',()=>{void load();});$<HTMLSelectElement>('metric').addEventListener('change',()=>{if(report)drawChart();});$<HTMLSelectElement>('currency').addEventListener('change',()=>{if(report)drawChart();});
+  $<HTMLButtonElement>('next').addEventListener('click',()=>{if(!next||loadPending)return;void load('next');});$<HTMLButtonElement>('prev').addEventListener('click',()=>{if(!history.length||loadPending)return;void load('prev');});
   window.addEventListener('pageshow',event=>{if(event.persisted)runtime.retire();});void load();
 })();

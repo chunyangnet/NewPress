@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"newpress.local/newpress/internal/settingswrite"
 )
 
 // Collector uses a bounded nonblocking queue. A crash can lose unflushed
@@ -20,7 +22,7 @@ type Collector struct {
 	store            Store
 	queue            chan Event
 	writer           string
-	mu               sync.Mutex
+	mu               settingswrite.RWMutex
 	sequence         int64
 	inflight         *Batch
 	inflightLocation *time.Location
@@ -74,9 +76,14 @@ func (c *Collector) Record(event Event) {
 }
 func (c *Collector) Dropped() int64 { return c.dropped.Load() }
 func (c *Collector) Flush(ctx context.Context, now time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	location := operationLocation(ctx, c.zone)
 	ctx = WithLocation(ctx, location)
-	c.mu.Lock()
+	if err := c.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer c.mu.Unlock()
 	if c.inflight != nil {
 		if err := c.store.Apply(WithLocation(ctx, c.inflightLocation), *c.inflight, now); err != nil {
@@ -87,26 +94,29 @@ func (c *Collector) Flush(ctx context.Context, now time.Time) error {
 	}
 	days := map[string]Day{}
 	// Drain only a bounded snapshot; continuous traffic cannot starve shutdown.
+	today := DateIn(now, location)
+	oldest := cutoffIn(now, location)
 	n := len(c.queue)
 	for range n {
 		event := <-c.queue
-		if DateIn(event.At, location) < cutoffIn(now, location) || DateIn(event.At, location) > DateIn(now, location) {
+		eventDate := DateIn(event.At, location)
+		if eventDate < oldest || eventDate > today {
 			c.dropped.Add(1)
 			continue
 		}
-		AddEventIn(days, event, location)
+		addEventOnDate(days, event, eventDate)
 	}
 	// An empty daily heartbeat still expires old persisted data.
 	if len(days) == 0 {
-		if c.lastMaintenance == DateIn(now, location) {
+		if c.lastMaintenance == today {
 			return nil
 		}
 		state, err := c.store.Snapshot(ctx, now)
 		if err != nil {
 			return err
 		}
-		if DateIn(state.UpdatedAt, location) == DateIn(now, location) {
-			c.lastMaintenance = DateIn(now, location)
+		if DateIn(state.UpdatedAt, location) == today {
+			c.lastMaintenance = today
 			return nil
 		}
 	}
@@ -119,7 +129,7 @@ func (c *Collector) Flush(ctx context.Context, now time.Time) error {
 	}
 	c.inflight = nil
 	c.inflightLocation = nil
-	c.lastMaintenance = DateIn(now, location)
+	c.lastMaintenance = today
 	return nil
 }
 func (c *Collector) Snapshot(ctx context.Context, now time.Time) (State, error) {

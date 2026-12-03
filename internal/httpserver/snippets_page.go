@@ -44,6 +44,8 @@ func (s *Server) adminSnippets(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a := snippetAccess(p)
+	r = s.bindSnippetRequest(r, a, false, false, false)
+	guard := content.SnippetReadGuard{Manage: a.Manage}
 	data := s.baseViewFor(w, "共享片段", "保存一份内容，明确更新它的引用。", "/admin/snippets/")
 	data.IsAdmin, data.BodyClass = true, "is-admin is-admin-snippets"
 	data.Admin = s.adminView("snippets", p, readOnly)
@@ -68,6 +70,7 @@ func (s *Server) adminSnippets(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			view.Current = record.Snippet
+			guard.Snippets = []content.Snippet{record.Snippet}
 			view.Body, view.Revisions = record.Current.ContentSource, record.History
 			if record.NextBefore > 0 {
 				view.HistoryNextURL = "/admin/snippets/?edit=" + strconv.FormatInt(id, 10) + "&before=" + strconv.FormatInt(record.NextBefore, 10)
@@ -86,6 +89,7 @@ func (s *Server) adminSnippets(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		view.Items, view.Total, view.Pages = list.Items, list.Total, max(1, (list.Total+23)/24)
+		guard.Snippets = list.Items
 		if page > 1 {
 			view.PreviousURL = "/admin/snippets/?page=" + strconv.Itoa(page-1)
 		}
@@ -94,5 +98,12 @@ func (s *Server) adminSnippets(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data.Snippets = view
-	s.render(w, 200, "admin-snippets", data)
+	access := func() error { return s.repository.CheckSnippetRead(r.Context(), guard, a) }
+	s.renderChecked(w, 200, "admin-snippets", data, r, func() bool {
+		if err := access(); err != nil {
+			s.snippetError(w, r, err)
+			return false
+		}
+		return true
+	}, access)
 }

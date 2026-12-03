@@ -82,6 +82,9 @@ func redirectFailure(err error) (int, string, string) {
 	}
 }
 func (s *Server) redirectAPIError(w http.ResponseWriter, r *http.Request, err error) {
+	if s.seriesRedirectWriteAccessError(w, r, err) {
+		return
+	}
 	status, code, message := redirectFailure(err)
 	if status == 500 {
 		slog.Error("SEO redirect operation", "error", err)
@@ -163,6 +166,7 @@ func (s *Server) adminRedirectSaveAPI(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	r = s.bindSeriesRedirectWrite(r, p, auth.CapabilitySettingsManage, r.Header.Get("X-CSRF-Token"))
 	if _, ok = s.strictAPIQuery(w, r, nil); !ok {
 		return
 	}
@@ -192,16 +196,24 @@ func (s *Server) adminRedirectSaveAPI(w http.ResponseWriter, r *http.Request) {
 	status := 200
 	if current.ID == 0 {
 		status = 201
-		w.Header().Set("Location", fmt.Sprintf("/api/v1/admin/redirects/%d", item.ID))
 	}
-	w.Header().Set("ETag", redirectETag(item))
-	writeJSON(w, status, redirectDTO(item))
+	writePrivateJSON(w, r, status, redirectDTO(item), func() {
+		if current.ID == 0 {
+			w.Header().Set("Location", fmt.Sprintf("/api/v1/admin/redirects/%d", item.ID))
+		}
+		w.Header().Set("ETag", redirectETag(item))
+	}, func() error { return content.CheckSeriesRedirectWrite(r.Context()) }, func(err error) {
+		if !s.seriesRedirectWriteAccessError(w, r, err) {
+			s.redirectAPIError(w, r, err)
+		}
+	})
 }
 func (s *Server) adminRedirectDeleteAPI(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.requireAdminJSONWrite(w, r, auth.CapabilitySettingsManage)
 	if !ok {
 		return
 	}
+	r = s.bindSeriesRedirectWrite(r, p, auth.CapabilitySettingsManage, r.Header.Get("X-CSRF-Token"))
 	if _, ok = s.strictAPIQuery(w, r, nil); !ok || !s.requireEmptyAPIBody(w, r) {
 		return
 	}
@@ -211,6 +223,9 @@ func (s *Server) adminRedirectDeleteAPI(w http.ResponseWriter, r *http.Request) 
 	}
 	if err := s.repository.DeleteRedirect(r.Context(), item.ID, content.Mutation{ExpectedVersion: item.Version, Actor: p.Username}); err != nil {
 		s.redirectAPIError(w, r, err)
+		return
+	}
+	if s.seriesRedirectWriteAccessError(w, r, nil) {
 		return
 	}
 	w.WriteHeader(204)
@@ -280,12 +295,17 @@ func (s *Server) renderSEO(w http.ResponseWriter, r *http.Request, status int, p
 	data.Admin.Notice, data.Admin.NoticeTone, data.Admin.FieldErrors = notice.Message, notice.Tone, fields
 	settings := s.siteSnapshot(r.Context()).Settings
 	data.Redirects = redirectPageView{Current: current, Editing: editing, Search: search, Total: list.Total, Page: page, Pages: max(1, (list.Total+29)/30), PreviousURL: redirectListURL(search, max(1, page-1)), NextURL: redirectListURL(search, page+1), Visible: settings.SEO.SearchEngineVisible, Sitemap: settings.SEO.SitemapEnabled}
-	for _, item := range list.Items {
-		post, err := s.repository.GetByID(r.Context(), item.PostID)
-		if err != nil {
-			s.renderError(w, 503, "目标内容暂时不可用")
-			return
-		}
+	postIDs := make([]int64, len(list.Items))
+	for i, item := range list.Items {
+		postIDs[i] = item.PostID
+	}
+	posts, err := s.repository.GetByIDs(r.Context(), postIDs)
+	if err != nil {
+		s.renderError(w, 503, "目标内容暂时不可用")
+		return
+	}
+	for i, item := range list.Items {
+		post := posts[i]
 		data.Redirects.Items = append(data.Redirects.Items, redirectRow{Redirect: item, Target: s.contentPath(post), Title: post.Title, Status: post.Status, Public: content.PublicAt(post, time.Now())})
 	}
 	s.render(w, status, "admin-seo", data)
@@ -326,6 +346,7 @@ func (s *Server) adminSEOSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, 403, "CSRF 校验失败")
 		return
 	}
+	r = s.bindSeriesRedirectWrite(r, p, auth.CapabilitySettingsManage, f.Get("csrf_token"))
 	id, e1 := strconv.ParseInt(f.Get("id"), 10, 64)
 	version, e2 := strconv.ParseInt(f.Get("version"), 10, 64)
 	if e1 != nil || e2 != nil || id < 0 || version < 0 || id == 0 && version != 0 || id > 0 && version < 1 {
@@ -341,7 +362,13 @@ func (s *Server) adminSEOSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 		err = s.repository.DeleteRedirect(r.Context(), id, content.Mutation{ExpectedVersion: version, Actor: p.Username})
 		if err == nil {
+			if s.seriesRedirectWriteAccessError(w, r, nil) {
+				return
+			}
 			http.Redirect(w, r, "/admin/seo/?notice=deleted", 303)
+			return
+		}
+		if s.seriesRedirectWriteAccessError(w, r, err) {
 			return
 		}
 		status, _, message := redirectFailure(err)
@@ -359,7 +386,13 @@ func (s *Server) adminSEOSubmit(w http.ResponseWriter, r *http.Request) {
 	current.PostID, _ = strconv.ParseInt(f.Get("post_id"), 10, 64)
 	_, err = s.repository.SaveRedirect(r.Context(), id, content.Mutation{ExpectedVersion: version, Actor: p.Username}, current.RedirectInput)
 	if err == nil {
+		if s.seriesRedirectWriteAccessError(w, r, nil) {
+			return
+		}
 		http.Redirect(w, r, "/admin/seo/?notice=saved", 303)
+		return
+	}
+	if s.seriesRedirectWriteAccessError(w, r, err) {
 		return
 	}
 	status, _, message := redirectFailure(err)

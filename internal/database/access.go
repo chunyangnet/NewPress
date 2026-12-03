@@ -30,6 +30,9 @@ func (r *UserRepository) IssueAccess(ctx context.Context, input auth.AccessToken
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(914014)`); err != nil {
 		return err
 	}
+	if err := checkUserWrite(ctx, r.pool, tx); err != nil {
+		return err
+	}
 	previous := []auth.AccessToken{}
 	rows, err := tx.Query(ctx, `SELECT `+accessColumns+` FROM np_account_access WHERE email=$1`, input.Email)
 	if err != nil {
@@ -70,10 +73,11 @@ func (r *UserRepository) IssueAccess(ctx context.Context, input auth.AccessToken
 	if err = insertAuthAudit(ctx, tx, auth.UserMutation{Actor: actor}, "user.access_issued", input.UserID, map[string]any{"kind": input.Kind}); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	return commitUserWrite(ctx, r.pool, tx)
 }
 
 func (r *UserRepository) LookupAccess(ctx context.Context, hash, kind string, now time.Time) (auth.AccessToken, error) {
+	started := time.Now()
 	t, err := scanAccess(r.pool.QueryRow(ctx, `SELECT `+accessColumns+` FROM np_account_access WHERE token_hash=$1`, hash))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return auth.AccessToken{}, auth.ErrAccessInvalid
@@ -81,7 +85,7 @@ func (r *UserRepository) LookupAccess(ctx context.Context, hash, kind string, no
 	if err != nil {
 		return auth.AccessToken{}, err
 	}
-	if !auth.AccessUsable(t, kind, now) {
+	if !auth.AccessUsable(t, kind, now.Add(time.Since(started))) {
 		return auth.AccessToken{}, auth.ErrAccessInvalid
 	}
 	if kind == auth.AccessRecover {
@@ -93,10 +97,14 @@ func (r *UserRepository) LookupAccess(ctx context.Context, hash, kind string, no
 			return auth.AccessToken{}, auth.ErrAccessInvalid
 		}
 	}
+	if !auth.AccessUsable(t, kind, now.Add(time.Since(started))) {
+		return auth.AccessToken{}, auth.ErrAccessInvalid
+	}
 	return t, nil
 }
 
 func (r *UserRepository) RedeemAccess(ctx context.Context, hash, kind string, input auth.UserInput, passwordHash string, now time.Time) (auth.User, error) {
+	started := time.Now()
 	if err := auth.ValidatePasswordHash(passwordHash); err != nil {
 		return auth.User{}, auth.ErrAccessInvalid
 	}
@@ -112,9 +120,10 @@ func (r *UserRepository) RedeemAccess(ctx context.Context, hash, kind string, in
 	if err != nil {
 		return auth.User{}, err
 	}
-	if !auth.AccessUsable(t, kind, now) {
+	if !auth.AccessUsable(t, kind, now.Add(time.Since(started))) {
 		return auth.User{}, auth.ErrAccessInvalid
 	}
+	ctx = auth.WithAccessDeadline(ctx, started.Add(t.ExpiresAt.Sub(now)))
 	now = now.UTC().Truncate(time.Second)
 	var id int64
 	action := "user.registered"
@@ -178,7 +187,7 @@ func (r *UserRepository) RedeemAccess(ctx context.Context, hash, kind string, in
 	if err = hydrateUserRoles(ctx, tx, users); err != nil {
 		return auth.User{}, err
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err = commitUserWrite(ctx, r.pool, tx); err != nil {
 		return auth.User{}, err
 	}
 	return users[0], nil
@@ -214,6 +223,9 @@ func (r *UserRepository) RevokeInvitation(ctx context.Context, hash, actor strin
 	if err != nil {
 		return err
 	}
+	if err := checkUserWrite(ctx, r.pool, tx); err != nil {
+		return err
+	}
 	if t.ConsumedAt != nil {
 		return nil
 	}
@@ -223,5 +235,5 @@ func (r *UserRepository) RevokeInvitation(ctx context.Context, hash, actor strin
 	if err = insertAuthAudit(ctx, tx, auth.UserMutation{Actor: actor}, "user.invitation_revoked", 0, map[string]any{"kind": auth.AccessInvite}); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	return commitUserWrite(ctx, r.pool, tx)
 }

@@ -258,12 +258,19 @@ func (s *Server) autoImage(ctx context.Context, j aijobs.Job, title, prompt stri
 	if !s.jobCapability(ctx, j, auth.CapabilityMediaWrite) {
 		return media.Item{}, aijobs.ErrActor
 	}
-	provider := s.aiSettings.Snapshot().DefaultImageProvider
-	c, err := s.aiSettings.ResolveImage(aieditor.Connection{ProviderID: provider})
+	settings, err := s.aiSettings.SnapshotContext(ctx)
+	if err != nil {
+		return media.Item{}, err
+	}
+	provider := settings.DefaultImageProvider
+	c, err := s.aiSettings.ResolveImageContext(ctx, aieditor.Connection{ProviderID: provider})
 	if err != nil {
 		return media.Item{}, aijobs.ErrModel
 	}
-	o := s.observeAI(provider, c, "image", j.UserID)
+	o, err := s.observeAI(ctx, provider, c, "image", j.UserID)
+	if err != nil {
+		return media.Item{}, err
+	}
 	o.record.Purpose = "pro_image"
 	defer o.finish(ctx)
 	imgs, err := s.aiImages.GenerateObserved(ctx, c, aieditor.ImageGeneration{Prompt: prompt, AspectRatio: "3:2"}, func(u aieditor.Usage, count int) { o.first(); o.record.Usage = u; o.record.Images = count })

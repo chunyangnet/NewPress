@@ -115,12 +115,12 @@ func (s *Server) pluginTaskCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slug := r.PathValue("slug")
-	manifest, _, _, err := s.plugins.Configuration(slug)
+	manifest, _, _, err := s.plugins.ConfigurationContext(r.Context(), slug)
 	if err != nil || len(manifest.Hooks["task.execute.v1"]) != 1 {
 		s.writeAPIError(w, r, 422, "plugins.task_hook", "插件未声明后台任务接口", nil)
 		return
 	}
-	epoch, err := s.plugins.CurrentTaskEpoch(slug)
+	epoch, err := s.plugins.CurrentTaskEpochContext(r.Context(), slug)
 	if err != nil {
 		if !errors.Is(err, plugin.ErrInactive) {
 			s.pluginTaskError(w, r, err)

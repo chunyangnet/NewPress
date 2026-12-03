@@ -168,6 +168,10 @@ func ValidateState(st State) error {
 	if validateCouponSet(st.Coupons, st.Catalog) != nil || st.CouponVersion < 0 {
 		return ErrInvalid
 	}
+	couponsByCode := make(map[string]Coupon, len(st.Coupons))
+	for _, coupon := range st.Coupons {
+		couponsByCode[coupon.Code] = coupon
+	}
 	requests := map[string]bool{}
 	tickets := map[string]bool{}
 	codes := map[string]bool{}
@@ -285,7 +289,7 @@ func ValidateState(st State) error {
 		}
 	}
 	for id, claim := range st.Claims {
-		coupon, exists := couponByCode(st, claim.Code)
+		coupon, exists := couponsByCode[normalizeCouponCode(claim.Code)]
 		if id != claim.ID || !strings.HasPrefix(id, "sc_") || !exists || claim.UserID < 1 || claim.ClaimedAt.IsZero() || !member(claim.Status, "available", "reserved", "used") || claim.Status == "available" && claim.OrderID != "" || claim.Status != "available" && claim.OrderID == "" {
 			return ErrInvalid
 		}

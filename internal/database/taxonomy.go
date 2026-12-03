@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -176,11 +177,17 @@ func (r *PostRepository) CreateTerm(ctx context.Context, input content.TermInput
 	if len(fields) > 0 {
 		return content.Term{}, &content.ValidationError{Fields: fields}
 	}
-	tx, err := r.pool.Begin(ctx)
+	if err := content.CheckTaxonomyWrite(ctx); err != nil {
+		return content.Term{}, err
+	}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return content.Term{}, fmt.Errorf("begin create term: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := lockTermTaxonomy(ctx, tx, normalized.Taxonomy, 0); err != nil {
+		return content.Term{}, err
+	}
 	if err := validateTermParent(ctx, tx, normalized.Taxonomy, normalized.ParentID, 0); err != nil {
 		return content.Term{}, err
 	}
@@ -196,7 +203,7 @@ func (r *PostRepository) CreateTerm(ctx context.Context, input content.TermInput
 	if err != nil {
 		return content.Term{}, fmt.Errorf("load created term: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := r.commitTaxonomy(ctx, tx); err != nil {
 		return content.Term{}, fmt.Errorf("commit create term: %w", err)
 	}
 	return term, nil
@@ -207,11 +214,17 @@ func (r *PostRepository) UpdateTerm(ctx context.Context, id int64, mutation cont
 	if len(fields) > 0 {
 		return content.Term{}, &content.ValidationError{Fields: fields}
 	}
-	tx, err := r.pool.Begin(ctx)
+	if err := content.CheckTaxonomyWrite(ctx); err != nil {
+		return content.Term{}, err
+	}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return content.Term{}, fmt.Errorf("begin update term: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := lockTermTaxonomy(ctx, tx, "", id); err != nil {
+		return content.Term{}, err
+	}
 	current, err := queryTermByID(ctx, tx, id, true)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return content.Term{}, content.ErrTermNotFound
@@ -219,7 +232,7 @@ func (r *PostRepository) UpdateTerm(ctx context.Context, id int64, mutation cont
 	if err != nil {
 		return content.Term{}, fmt.Errorf("lock term: %w", err)
 	}
-	if mutation.ExpectedVersion <= 0 || current.Version != mutation.ExpectedVersion {
+	if mutation.ExpectedVersion <= 0 || current.Version != mutation.ExpectedVersion || current.Version == math.MaxInt64 {
 		return content.Term{}, content.ErrTermVersionConflict
 	}
 	if current.Taxonomy != normalized.Taxonomy {
@@ -242,10 +255,12 @@ func (r *PostRepository) UpdateTerm(ctx context.Context, id int64, mutation cont
 		if _, err := tx.Exec(ctx, `
 			UPDATE np_posts post
 			SET metadata=jsonb_set(post.metadata,'{category}',to_jsonb($2::text),true)
-			WHERE EXISTS (
-				SELECT 1 FROM np_post_terms relation
-				WHERE relation.post_id=post.id AND relation.term_id=$1 AND relation.position=0
-			)`, id, normalized.Name); err != nil {
+			WHERE EXISTS (SELECT 1 FROM np_post_terms relation WHERE relation.post_id=post.id AND relation.term_id=$1)
+			AND $1=(SELECT relation.term_id FROM np_post_terms relation
+				JOIN np_terms linked ON linked.id=relation.term_id
+				JOIN np_taxonomies taxonomy ON taxonomy.id=linked.taxonomy_id
+				WHERE relation.post_id=post.id AND taxonomy.slug='category'
+				ORDER BY relation.position,linked.id LIMIT 1)`, id, normalized.Name); err != nil {
 			return content.Term{}, fmt.Errorf("refresh primary category metadata: %w", err)
 		}
 	}
@@ -253,18 +268,24 @@ func (r *PostRepository) UpdateTerm(ctx context.Context, id int64, mutation cont
 	if err != nil {
 		return content.Term{}, fmt.Errorf("load updated term: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := r.commitTaxonomy(ctx, tx); err != nil {
 		return content.Term{}, fmt.Errorf("commit update term: %w", err)
 	}
 	return term, nil
 }
 
 func (r *PostRepository) DeleteTerm(ctx context.Context, id int64, mutation content.TermMutation) error {
-	tx, err := r.pool.Begin(ctx)
+	if err := content.CheckTaxonomyWrite(ctx); err != nil {
+		return err
+	}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return fmt.Errorf("begin delete term: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := lockTermTaxonomy(ctx, tx, "", id); err != nil {
+		return err
+	}
 	term, err := queryTermByID(ctx, tx, id, true)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return content.ErrTermNotFound
@@ -277,6 +298,13 @@ func (r *PostRepository) DeleteTerm(ctx context.Context, id int64, mutation cont
 	}
 	if term.System {
 		return content.ErrTermProtected
+	}
+	var exhausted bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM np_terms WHERE parent_id=$1 AND version=$2)`, id, int64(math.MaxInt64)).Scan(&exhausted); err != nil {
+		return err
+	}
+	if exhausted {
+		return content.ErrTermVersionConflict
 	}
 	affected := make([]int64, 0)
 	rows, err := tx.Query(ctx, `SELECT post_id FROM np_post_terms WHERE term_id=$1`, id)
@@ -316,13 +344,13 @@ func (r *PostRepository) DeleteTerm(ctx context.Context, id int64, mutation cont
 			)
 			INSERT INTO np_post_terms(post_id,term_id,position)
 			SELECT post.id,default_category.id,0 FROM np_posts post CROSS JOIN default_category
-			WHERE post.type='post' AND NOT EXISTS (
+			WHERE post.id=ANY($1::bigint[]) AND post.type='post' AND NOT EXISTS (
 				SELECT 1 FROM np_post_terms relation
 				JOIN np_terms linked ON linked.id=relation.term_id
 				JOIN np_taxonomies taxonomy ON taxonomy.id=linked.taxonomy_id
 				WHERE relation.post_id=post.id AND taxonomy.slug='category'
 			)
-			ON CONFLICT (post_id,term_id) DO NOTHING`); err != nil {
+			ON CONFLICT (post_id,term_id) DO NOTHING`, affected); err != nil {
 			return fmt.Errorf("assign default category after deletion: %w", err)
 		}
 		if len(affected) > 0 {
@@ -340,7 +368,7 @@ func (r *PostRepository) DeleteTerm(ctx context.Context, id int64, mutation cont
 			}
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := r.commitTaxonomy(ctx, tx); err != nil {
 		return fmt.Errorf("commit delete term: %w", err)
 	}
 	return nil
@@ -351,10 +379,10 @@ func hydratePostTerms(ctx context.Context, querier rowsQuerier, posts []content.
 		return nil
 	}
 	ids := make([]int64, 0, len(posts))
-	indexes := make(map[int64]int, len(posts))
+	indexes := make(map[int64][]int, len(posts))
 	for index := range posts {
 		ids = append(ids, posts[index].ID)
-		indexes[posts[index].ID] = index
+		indexes[posts[index].ID] = append(indexes[posts[index].ID], index)
 		posts[index].Categories = nil
 		posts[index].Tags = nil
 	}
@@ -377,14 +405,16 @@ func hydratePostTerms(ctx context.Context, querier rowsQuerier, posts []content.
 			&term.Description, &term.System, &term.Version, &term.CreatedAt, &term.UpdatedAt); err != nil {
 			return err
 		}
-		index, ok := indexes[postID]
+		postIndexes, ok := indexes[postID]
 		if !ok {
 			continue
 		}
-		if term.Taxonomy == content.TaxonomyCategory {
-			posts[index].Categories = append(posts[index].Categories, term)
-		} else if term.Taxonomy == content.TaxonomyTag {
-			posts[index].Tags = append(posts[index].Tags, term)
+		for _, index := range postIndexes {
+			if term.Taxonomy == content.TaxonomyCategory {
+				posts[index].Categories = append(posts[index].Categories, term)
+			} else if term.Taxonomy == content.TaxonomyTag {
+				posts[index].Tags = append(posts[index].Tags, term)
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {

@@ -141,13 +141,22 @@ func TestCookieConsentCanBeDisabledInThemeSettings(t *testing.T) {
 		if home.Code != 200 || !strings.Contains(body, `data-site-integrations=`) {
 			t.Fatal("analytics configuration was lost")
 		}
-		for _, marker := range []string{`data-cookie-consent`, `data-cookie-open`, `data-consent-required="true"`, `cookie-consent.js`, `cookie-consent.css`, `href="/pages/privacy-policy/"`} {
+		for _, marker := range []string{`data-cookie-consent`, `data-cookie-open`, `data-consent-required="true"`, `chunnel-home-consent.js`, `-consent.css`, `href="/pages/privacy-policy/"`} {
 			if strings.Contains(body, marker) != enabled {
 				t.Errorf("enabled=%v: unexpected presence of %s", enabled, marker)
 			}
 		}
-		if enabled && strings.Index(body, "cookie-consent.js") > strings.Index(body, "data-site-integrations=") {
-			t.Fatal("consent controller must initialize before analytics")
+		if strings.Contains(body, "cookie-consent.js") {
+			t.Fatal("homepage must not download a second consent controller")
+		}
+		if enabled {
+			entry := regexp.MustCompile(`<script[^>]+chunnel-home-consent\.js[^>]*>`).FindString(body)
+			analytics := regexp.MustCompile(`<script[^>]+data-site-integrations=[^>]*>`).FindString(body)
+			if entry == "" || strings.Contains(entry, " defer") || strings.Contains(entry, " async") || !strings.Contains(analytics, " defer") {
+				t.Fatal("synchronous consent API must initialize before deferred analytics")
+			}
+		} else if !strings.Contains(body, "chunnel-home.js") {
+			t.Fatal("disabled consent must use the smaller homepage entry")
 		}
 	}
 }
@@ -166,7 +175,7 @@ func TestCookieConsentAcrossPublicPagesAndPreviewExclusion(t *testing.T) {
 	}
 	for _, path := range []string{"/admin/appearance/", "/admin/appearance/preview/?page=home", "/admin/appearance/preview/?page=article"} {
 		page := serveCookieRequest(handler, "GET", "https://example.test"+path, cookie, nil)
-		if page.Code != 200 || strings.Contains(page.Body.String(), `data-cookie-consent`) || strings.Contains(page.Body.String(), `cookie-consent.js`) {
+		if page.Code != 200 || strings.Contains(page.Body.String(), `data-cookie-consent`) || strings.Contains(page.Body.String(), `cookie-consent.js`) || strings.Contains(page.Body.String(), `-consent.js`) {
 			t.Errorf("unexpected consent UI on %s: %d", path, page.Code)
 		}
 	}
@@ -178,6 +187,46 @@ func TestCookieConsentAcrossPublicPagesAndPreviewExclusion(t *testing.T) {
 	}
 	if s.themes.SettingsSnapshot().Values["cookie_privacy_url"] != "" {
 		t.Fatal("default privacy link must not point to a nonexistent page")
+	}
+}
+
+func TestHomepageConsentBundleVariants(t *testing.T) {
+	server, handler, _, _, _, _ := newPersistentAdminTestServer(t)
+	entryPattern := regexp.MustCompile(`<script src="([^"]+)"[^>]*data-home-entry`)
+	for _, style := range []string{"classic", "liquid-glass"} {
+		for _, enabled := range []bool{false, true} {
+			values := server.themes.SettingsSnapshot().Values
+			values["visual_style"], values["cookie_consent_enabled"] = style, enabled
+			if _, fields, err := server.themes.SaveSettings(values); err != nil || len(fields) > 0 {
+				t.Fatal(fields, err)
+			}
+			page := serveCookieRequest(handler, http.MethodGet, "https://example.test/", nil, nil)
+			if page.Code != http.StatusOK {
+				t.Fatal(page.Code)
+			}
+			body := page.Body.String()
+			match := entryPattern.FindStringSubmatch(body)
+			suffix := ""
+			if style == "liquid-glass" {
+				suffix = "-glass"
+			}
+			if enabled {
+				suffix += "-consent"
+			}
+			if len(match) != 2 || !strings.Contains(match[1], "/chunnel-home"+suffix+".js?") {
+				t.Fatalf("style=%s consent=%t: unexpected homepage entry %v", style, enabled, match)
+			}
+			if strings.Contains(body, "/js/cookie-consent.js?") {
+				t.Fatal("duplicate Cookie controller")
+			}
+			script := serveCookieRequest(handler, http.MethodGet, "https://example.test"+html.UnescapeString(match[1]), nil, nil)
+			if script.Code != http.StatusOK || strings.Contains(script.Body.String(), "newpress_cookie_consent_v1") != enabled {
+				t.Fatalf("style=%s consent=%t: mismatched Cookie code", style, enabled)
+			}
+			if strings.Contains(body, "data-cookie-consent") != enabled {
+				t.Fatal("Cookie controls must follow the setting")
+			}
+		}
 	}
 }
 

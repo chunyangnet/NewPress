@@ -15,7 +15,7 @@ func (s *Server) editorMetadata(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	lease, err := s.aiProMaxLease()
+	lease, err := s.aiProMaxLeaseContext(r.Context())
 	if err != nil || !s.sameOriginPublicWrite(r) {
 		s.writeAPIError(w, r, 403, "ai.metadata_scope", "请在已启用插件的编辑器中操作", nil)
 		return
@@ -40,7 +40,7 @@ func (s *Server) editorMetadata(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	st, err := s.aiJobs.Snapshot()
+	st, err := s.aiJobs.SnapshotContext(r.Context())
 	if !s.recheckAIEditorTool(w, r, lease) {
 		return
 	}
@@ -48,7 +48,7 @@ func (s *Server) editorMetadata(w http.ResponseWriter, r *http.Request) {
 		s.queueError(w, err)
 		return
 	}
-	rules := s.defaultProRules(st.Rules, s.aiSettings.Snapshot())
+	rules := s.defaultProRules(st.Rules, s.aiSettingsSnapshotContext(r.Context()))
 	if input.Model != "" {
 		rules.Provider, rules.Model, _ = strings.Cut(input.Model, ":")
 	}

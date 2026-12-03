@@ -72,7 +72,11 @@ func (s *Server) publicNavigationContext(parent context.Context, path string) na
 	}
 	menus := make(map[int64]navigation.Menu, len(snapshot.Menus))
 	for _, menu := range snapshot.Menus {
-		menus[menu.ID] = s.publicNavigationMenu(menu)
+		filtered, err := s.publicNavigationMenuContext(ctx, menu)
+		if err != nil {
+			return navigationView{}
+		}
+		menus[menu.ID] = filtered
 	}
 	menuFor := func(location string) (navigation.Menu, bool) {
 		id := snapshot.Locations[location]
@@ -175,6 +179,11 @@ func exploreFallbackItems(items []navigationItemView) ([]navigationItemView, boo
 // launch. Keep operational links in the authenticated account menu, and omit
 // retired demos without rewriting the administrator's stored configuration.
 func (s *Server) publicNavigationMenu(menu navigation.Menu) navigation.Menu {
+	filtered, _ := s.publicNavigationMenuContext(context.Background(), menu)
+	return filtered
+}
+
+func (s *Server) publicNavigationMenuContext(ctx context.Context, menu navigation.Menu) (navigation.Menu, error) {
 	menu.Items = append([]navigation.Item(nil), menu.Items...)
 	for i := range menu.Items {
 		item := &menu.Items[i]
@@ -200,7 +209,11 @@ func (s *Server) publicNavigationMenu(menu navigation.Menu) navigation.Menu {
 		if targetPath == "/tools" || targetPath == "/tools/device-mockup" {
 			blocked[item.ID] = true
 		}
-		if !s.moduleEnabled(module.Owner(targetPath)) {
+		enabled, err := s.siteSettings.ModuleEnabledContext(ctx, module.Owner(targetPath))
+		if err != nil {
+			return navigation.Menu{}, err
+		}
+		if !enabled {
 			blocked[item.ID] = true
 		}
 		for _, prefix := range []string{"/components", "/market", "/admin", "/health", "/api"} {
@@ -226,7 +239,7 @@ func (s *Server) publicNavigationMenu(menu navigation.Menu) navigation.Menu {
 		}
 	}
 	menu.Items = items
-	return menu
+	return menu, ctx.Err()
 }
 
 func buildNavigationTree(menu navigation.Menu, currentPath string, aliases ...map[string]string) []navigationItemView {

@@ -1,4 +1,5 @@
 import { record } from './ledger-data';
+import { scanPreviewInline } from './markdown-preview-inline';
 import type { AIUsage } from './ai-usage-data';
 import type { WritingPrompt, WritingConnections, WritingPreference } from './ai-writing-data';
 type ThinkingState = 'idle'|'waiting'|'streaming'|'received'|'complete'|'unavailable'|'stopped'|'error';
@@ -32,15 +33,17 @@ export function splitDocument(value: unknown) {
 // It never mounts model-supplied HTML, links or images. Final insertion uses
 // the server's full Markdown renderer and content sanitizer.
 export function renderMarkdown(markdown: string) {
-  const inline = (text: string) => escapeText(text)
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
+  const inline = (text: string, depth = 0): string => depth >= 8 ? escapeText(text)
+    : scanPreviewInline(text, ['**', '*'], false).map(token => {
+      if (token.kind === 'code') return `<code>${escapeText(token.text)}</code>`;
+      if (token.kind === 'link') return inline(token.text, depth + 1);
+      if (token.kind !== 'marker') return escapeText(token.text);
+      const tag = token.marker === '**' ? 'strong' : 'em';
+      return `<${tag}>${inline(token.text, depth + 1)}</${tag}>`;
+    }).join('');
   const lines = String(markdown).replace(/\r\n?/g, '\n').split('\n'), output = [];
   let paragraph: string[] = [], list = '', code: string[] | null = null, fence = '';
-  const flushParagraph = () => { if (paragraph.length) output.push(`<p>${paragraph.map(inline).join('<br>')}</p>`); paragraph = []; };
+  const flushParagraph = () => { if (paragraph.length) output.push(`<p>${paragraph.map(line => inline(line)).join('<br>')}</p>`); paragraph = []; };
   const closeList = () => { if (list) output.push(`</${list}>`); list = ''; };
   for (const line of lines) {
     if (code !== null) {

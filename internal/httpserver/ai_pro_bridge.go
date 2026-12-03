@@ -66,7 +66,7 @@ func (s *Server) bridgeAccess(w http.ResponseWriter, r *http.Request) (aijobs.St
 		s.writeAPIError(w, r, 401, "ai.bridge_auth", "配对凭据无效", nil)
 		return aijobs.State{}, false
 	}
-	st, ok := s.automationState()
+	st, ok := s.automationStateContext(r.Context())
 	if !ok || !st.Rules.External {
 		s.writeAPIError(w, r, 404, "ai.bridge_disabled", "外部内容处理未启用", nil)
 		return st, false
@@ -97,7 +97,7 @@ func (s *Server) submitBridge(w http.ResponseWriter, r *http.Request) {
 	raw, _ := json.Marshal(in)
 	key := aiDigest(string(raw))
 	job := aijobs.Job{Topic: in.Title, Author: rules.Author, UserID: rules.UserID, Provider: rules.Provider, Model: rules.Model, Language: rules.Language, Priority: 2, Work: aijobs.WorkSpec{Kind: "external", Key: "external/" + key, Source: string(raw), Rules: rules}}
-	if err := s.aiJobs.AddWork(st.Epoch, []aijobs.Job{job}, time.Now()); err != nil {
+	if err := s.aiJobs.AddWorkContext(r.Context(), st.Epoch, []aijobs.Job{job}, time.Now()); err != nil {
 		s.writeAPIError(w, r, 409, "ai.queue_full", "外部处理队列暂时不可写", nil)
 		return
 	}
@@ -130,7 +130,7 @@ func (s *Server) acknowledgeBridge(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := s.aiJobs.AcknowledgeExternal(st.Epoch, r.PathValue("key"))
+	err := s.aiJobs.AcknowledgeExternalContext(r.Context(), st.Epoch, r.PathValue("key"))
 	if errors.Is(err, aijobs.ErrNotFound) {
 		s.writeAPIError(w, r, 404, "ai.ticket_missing", "任务记录不存在", nil)
 	} else if err != nil {
@@ -140,7 +140,7 @@ func (s *Server) acknowledgeBridge(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func (s *Server) externalEnrichment(ctx context.Context, j aijobs.Job) (string, error) {
-	state, err := s.aiJobs.Snapshot()
+	state, err := s.aiJobs.SnapshotContext(ctx)
 	if err != nil {
 		return "", err
 	}

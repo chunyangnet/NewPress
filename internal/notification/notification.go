@@ -135,6 +135,7 @@ type MailStatus struct {
 
 type Store interface {
 	Ready(context.Context) error
+	UnreadCount(context.Context, int64) (int, error)
 	Preferences(context.Context, int64) (Preferences, error)
 	SavePreferences(context.Context, Preferences, time.Time) (Preferences, error)
 	Unsubscribe(context.Context, int64, string, time.Time) error

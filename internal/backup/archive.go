@@ -145,7 +145,7 @@ func preflightZIP(file *os.File, size int64) (int, error) {
 		footer := tail[index:]
 		commentLength := int(binary.LittleEndian.Uint16(footer[20:]))
 		if index+22+commentLength != len(tail) {
-			continue
+			return 0, errors.New("backup ZIP end record or comment is ambiguous")
 		}
 		count := int(binary.LittleEndian.Uint16(footer[10:]))
 		directorySize := uint64(binary.LittleEndian.Uint32(footer[12:]))
@@ -156,6 +156,9 @@ func preflightZIP(file *os.File, size int64) (int, error) {
 			directorySize == 0 || directorySize > maxDirectoryBytes || directoryOffset == 0 ||
 			directoryOffset+directorySize != footerOffset {
 			return 0, errors.New("backup ZIP directory is oversized, ZIP64, multi-volume or inconsistent")
+		}
+		if err := packagefs.ValidateZIPCentralDirectory(file, int64(directoryOffset), int64(directorySize), count); err != nil {
+			return 0, fmt.Errorf("backup ZIP preflight: %w", err)
 		}
 		return count, nil
 	}
@@ -174,6 +177,9 @@ func (a *archive) verify(ctx context.Context, destination string) (string, error
 		}
 		defer root.Close()
 		for _, directory := range a.manifest.Directories {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
 			if err := root.MkdirAll(directory, 0o700); err != nil {
 				return "", err
 			}
@@ -197,6 +203,9 @@ func (a *archive) verify(ctx context.Context, destination string) (string, error
 			return "", err
 		}
 		for index := len(a.manifest.Directories) - 1; index >= 0; index-- {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
 			if err := syncDirectory(filepath.Join(destination, filepath.FromSlash(a.manifest.Directories[index]))); err != nil {
 				return "", err
 			}
@@ -265,6 +274,9 @@ func writeRootFile(root *os.Root, path string, payload []byte) error {
 }
 
 func writeArchive(ctx context.Context, output *os.File, roots []source, manifest Manifest) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	writer := zip.NewWriter(&limitedWriter{writer: output, remaining: MaxArchiveBytes})
 	payload, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -283,6 +295,9 @@ func writeArchive(ctx context.Context, output *os.File, roots []source, manifest
 		return err
 	}
 	for _, directory := range manifest.Directories {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		header := &zip.FileHeader{Name: directory + "/", Method: zip.Store, Modified: manifest.CreatedAt}
 		header.SetMode(os.ModeDir | 0o700)
 		if _, err := writer.CreateHeader(header); err != nil {

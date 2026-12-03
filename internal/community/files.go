@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -41,8 +40,8 @@ func allowedFileMIME(m string) bool {
 // Files stores private objects outside the public media namespace. Only the
 // circle HTTP gateway can serve them after checking the current membership.
 type Files struct {
-	mu        sync.Mutex
-	uploads   sync.Mutex
+	mu        storeRWMutex
+	uploads   storeRWMutex
 	uncertain string
 	root      string
 	memory    map[string][]byte
@@ -57,14 +56,10 @@ func attachmentID(slug, key string, user int64) string {
 // removes its unreferenced object; an ambiguous storage failure retains it and
 // admits only the same retry until recovery, bounding otherwise invisible files.
 func (f *Files) Upload(ctx context.Context, store Store, slug string, actor Actor, key string, version int64, name string, reader io.Reader, now time.Time) (Attachment, Result, error) {
-	if err := ctx.Err(); err != nil {
+	if err := f.uploads.LockContext(ctx); err != nil {
 		return Attachment{}, Result{}, err
 	}
-	f.uploads.Lock()
 	defer f.uploads.Unlock()
-	if err := ctx.Err(); err != nil {
-		return Attachment{}, Result{}, err
-	}
 	id := attachmentID(slug, key, actor.ID)
 	if f.uncertain != "" && f.uncertain != id {
 		return Attachment{}, Result{}, errors.New("community: an attachment commit needs retry or startup recovery")
@@ -74,7 +69,8 @@ func (f *Files) Upload(ctx context.Context, store Store, slug string, actor Acto
 		return Attachment{}, Result{}, err
 	}
 	result, err := store.Apply(ctx, slug, actor, Command{Action: "add_attachment", Key: key, Version: version, Attachment: &file}, now)
-	definite := err == nil || errors.Is(err, ErrInvalid) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrConflict) || errors.Is(err, ErrCapacity)
+	var rejected *WriteRejectedError
+	definite := err == nil || errors.As(err, &rejected) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrConflict) || errors.Is(err, ErrCapacity)
 	if !definite {
 		f.uncertain = id
 		return file, result, err
@@ -87,7 +83,7 @@ func (f *Files) Upload(ctx context.Context, store Store, slug string, actor Acto
 	if persisted, exists := AttachmentByID(current, file.ID); exists {
 		file = persisted
 	} else {
-		if removeErr := f.Remove(file.ID); removeErr != nil {
+		if removeErr := f.remove(ctx, file.ID); removeErr != nil {
 			f.uncertain = id
 			return file, result, errors.Join(err, removeErr)
 		}
@@ -158,14 +154,10 @@ func (f *Files) Stage(ctx context.Context, slug, key string, user int64, name st
 	}
 	digest := sha256.Sum256(data)
 	file := Attachment{ID: attachmentID(slug, key, user), Name: name, MIME: mime, Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:]), AuthorID: user}
-	if err = ctx.Err(); err != nil {
+	if err = f.mu.LockContext(ctx); err != nil {
 		return Attachment{}, err
 	}
-	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err = ctx.Err(); err != nil {
-		return Attachment{}, err
-	}
 	if f.root == "" {
 		if old, ok := f.memory[file.ID]; ok && !bytes.Equal(old, data) {
 			return Attachment{}, ErrConflict
@@ -240,10 +232,9 @@ func (f *Files) readLocked(ctx context.Context, id string) ([]byte, error) {
 	return data, err
 }
 func (f *Files) Read(ctx context.Context, file Attachment) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
+	if err := f.mu.LockContext(ctx); err != nil {
 		return nil, err
 	}
-	f.mu.Lock()
 	defer f.mu.Unlock()
 	data, err := f.readLocked(ctx, file.ID)
 	if err != nil {
@@ -277,10 +268,18 @@ func (r attachmentContextReader) Read(p []byte) (int, error) {
 	return n, err
 }
 func (f *Files) Remove(id string) error {
+	return f.remove(context.Background(), id)
+}
+
+// A cancelled cleanup leaves the object available for retry or reconciliation.
+// In particular, Upload retains its uncertainty marker until cleanup succeeds.
+func (f *Files) remove(ctx context.Context, id string) error {
 	if !fileIDPattern.MatchString(id) {
 		return ErrInvalid
 	}
-	f.mu.Lock()
+	if err := f.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer f.mu.Unlock()
 	if f.root == "" {
 		delete(f.memory, id)
@@ -292,21 +291,29 @@ func (f *Files) Remove(id string) error {
 	} else if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return os.Remove(target)
 }
 
 // RemoveUnreferenced coordinates with uploads before checking canonical
 // references, including reuse of a key after its receipt has expired.
 func (f *Files) RemoveUnreferenced(ctx context.Context, store Store, slug string, candidates []Attachment) error {
-	f.uploads.Lock()
+	if err := f.uploads.LockContext(ctx); err != nil {
+		return err
+	}
 	defer f.uploads.Unlock()
 	current, err := store.Get(ctx, slug)
 	if err != nil {
 		return err
 	}
 	for _, file := range candidates {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if _, exists := AttachmentByID(current, file.ID); !exists {
-			if err = f.Remove(file.ID); err != nil {
+			if err = f.remove(ctx, file.ID); err != nil {
 				return err
 			}
 		}
@@ -335,7 +342,9 @@ func (f *Files) ValidateStore(ctx context.Context, store Store) error {
 // Reconcile runs only at service startup, after fact recovery and while the data
 // directory is exclusively locked. Offline backup validation never calls it.
 func (f *Files) Reconcile(ctx context.Context, store Store) error {
-	f.uploads.Lock()
+	if err := f.uploads.LockContext(ctx); err != nil {
+		return err
+	}
 	defer f.uploads.Unlock()
 	if err := f.ValidateStore(ctx, store); err != nil {
 		return err
@@ -354,10 +363,15 @@ func (f *Files) Reconcile(ctx context.Context, store Store) error {
 			used[file.ID] = true
 		}
 	}
-	f.mu.Lock()
+	if err := f.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer f.mu.Unlock()
 	if f.root == "" {
 		for id := range f.memory {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if !used[id] {
 				delete(f.memory, id)
 			}
@@ -389,6 +403,9 @@ func (f *Files) Reconcile(ctx context.Context, store Store) error {
 				return err
 			}
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	f.uncertain = ""
 	return nil

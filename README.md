@@ -14,7 +14,7 @@
 <p align="center">使用 Go 构建的自托管内容管理系统</p>
 
 <p align="center">
-  <a href="internal/version/version.go"><img src="https://img.shields.io/badge/version-1.0.0--beta.4-c98232?style=flat-square" alt="源码版本 1.0.0-beta.4"></a>
+  <a href="internal/version/version.go"><img src="https://img.shields.io/badge/version-1.0.0--beta.5-c98232?style=flat-square" alt="源码版本 1.0.0-beta.5"></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.26.11-00ADD8?style=flat-square&amp;logo=go&amp;logoColor=white" alt="Go 工具链 1.26.11"></a>
   <a href="#部署"><img src="https://img.shields.io/badge/deploy-Docker%20%7C%20systemd-4176b8?style=flat-square&amp;logo=docker&amp;logoColor=white" alt="Docker Compose 与 systemd 部署"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-32825b?style=flat-square" alt="Apache-2.0 许可证"></a>
@@ -35,7 +35,7 @@
 NewPress 提供文章、页面、媒体库和管理后台，可用于博客、资源分享、社区及企业站点。标准 Docker 镜像与原生安装向导在新安装时仅预装并默认使用 Chunnel 主题，其他主题按需安装；源码目录还包含开发示例主题。内容可保存在本地文件或 PostgreSQL 中。
 
 > [!NOTE]
-> 当前源码版本为 `1.0.0-beta.4`，尚未发布稳定版。文件存储仅支持单进程写入；登录会话已持久化，有效期内重启可继续使用。会话与多实例边界见[说明](SESSION_PERSISTENCE.md)。
+> 当前源码版本为 `1.0.0-beta.5`，尚未发布稳定版。文件存储仅支持单进程写入；登录会话已持久化，有效期内重启可继续使用。会话与多实例边界见[说明](SESSION_PERSISTENCE.md)。
 
 | 功能 | 内容 |
 | --- | --- |
@@ -79,21 +79,21 @@ NewPress 提供文章、页面、媒体库和管理后台，可用于博客、�
 
 ### 一键安装预编译部署包
 
-安装器默认使用 `v1.0.0-beta.4`，根据 CPU 下载预编译部署包并校验 SHA-256。原生模式直接安装程序，Docker 模式下载并导入预构建镜像；服务器无需 Git、Go、Node.js 或 Buildx。包内容与手动启动方法见 [预编译包使用说明](BINARY_RELEASES.md)。
+安装器默认使用 `v1.0.0-beta.5`，根据 CPU 下载预编译部署包并校验 SHA-256。原生模式直接安装程序，Docker 模式下载并导入预构建镜像；服务器无需 Git、Go、Node.js 或 Buildx。包内容与手动启动方法见 [预编译包使用说明](BINARY_RELEASES.md)。
 
 服务器需要 Linux、Bash、curl、tar 和 sha256sum。Debian / Ubuntu 可先执行 `sudo apt-get update && sudo apt-get install -y curl ca-certificates tar coreutils`。以普通用户运行入口，安装系统服务时按需使用 sudo。
 
 **GitHub 入口：**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://raw.githubusercontent.com/chunyangnet/NewPress/v1.0.0-beta.4/install.sh && \
+curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://raw.githubusercontent.com/chunyangnet/NewPress/v1.0.0-beta.5/install.sh && \
 bash newpress-install.sh --source auto --dir ./newpress
 ```
 
 **Gitee 国内入口（安装器从 Gitee 下载，部署包自动测速 GitHub 加速站）：**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://gitee.com/chunyangnet_0/newpress/raw/v1.0.0-beta.4/install.sh && \
+curl --proto '=https' --proto-redir '=https' -fL --connect-timeout 10 --max-time 60 -o newpress-install.sh https://gitee.com/chunyangnet_0/newpress/raw/v1.0.0-beta.5/install.sh && \
 bash newpress-install.sh --source auto --dir ./newpress
 ```
 
@@ -253,11 +253,26 @@ NEWPRESS_PROXY_MODE=local
 
 外部代理指向 `http://127.0.0.1:8080`，保留 `Host`，按实际连接重建 `X-Forwarded-For` 和 `X-Forwarded-Proto`。远程代理使用 `NEWPRESS_PROXY_MODE=remote`，并填写 `NEWPRESS_EXTERNAL_PROXY_CIDRS` 的精确来源网段。
 
+评论来源显示 `172.30.30.128` 等内网地址时，可在“插件 → 评论来源 → 真实 IP 与代理”点击“检测并填入”，核对是自己管理的面板代理后保存；也可手动填写代理 IP。每行一个地址，保存后立即用于新评论，清空后沿用部署配置。检测只填入当前可信转发链中最近的内网节点，不会自动信任整个 Docker 网段；配置只影响评论来源，不改变登录及后台预览的代理信任规则。
+
+内置 NGINX 会保留 XFF 并追加实际对端，应用从右向左核对。旧部署如果仍用 `$remote_addr` 覆盖 XFF，须同步更新并重新加载内置 NGINX 配置；已被覆盖的访客地址无法通过后台设置恢复，检测结果会明确提示。面板代理也须传递访客 IP；没有 CDN 或其他上游时可设置 `proxy_set_header X-Forwarded-For $remote_addr;`。
+
+需要代理层还原地址，或希望同时影响登录限速等全站功能时，仍使用部署配置。1Panel / 宝塔的 NGINX 或 OpenResty 位于另一个容器时使用 `remote`；Docker 的 `local` 模式只信任 edge 网关和回环地址。只有确认下面的地址是内置 NGINX 实际看到的面板来源后，才可使用该示例：
+
+```dotenv
+NEWPRESS_PROXY_MODE=remote
+NEWPRESS_EXTERNAL_PROXY_CIDRS=172.30.30.128/32
+```
+
+将地址替换为实际固定来源，在原部署目录运行 `sudo bash scripts/deploy.sh deploy`，由脚本生成并应用内置 NGINX 的 `set_real_ip_from`、`real_ip_header X-Forwarded-For` 和 `real_ip_recursive on`。面板代理也须传递已经确认的访客 IP；没有 CDN 或其他上游时可设置 `proxy_set_header X-Forwarded-For $remote_addr;`。应用的 `NEWPRESS_TRUSTED_PROXY_CIDRS` 仍填写内置 NGINX 的地址；仅修改这一项无法恢复已被上游覆盖的访客 IP。自定义 `NEWPRESS_NGINX_CONFIG` 不会被脚本改写，需在该配置中设置相同的精确代理信任规则。配置生效后从正式域名核对公网 IP，修复只影响后续评论。
+
 已有原生服务若显式设置了 `NEWPRESS_TRUSTED_PROXY_CIDRS`，切换代理时也要同步修改；本机 IPv4 代理为 `127.0.0.1/32`。
 
 `NEWPRESS_PROXY_MODE` 由部署脚本处理。手动 Compose 使用的 [NGINX 模板](deploy/nginx.conf) 默认面向 HTTP 直连；外部 HTTPS 反代需自行适配代理头处理，可用 `NEWPRESS_NGINX_CONFIG` 指定独立配置。直接运行服务时，用 `NEWPRESS_TRUSTED_PROXY_CIDRS` 设置实际可信代理。
 
 修改环境文件后按下一节应用配置；域名解析、外部代理和防火墙规则也需与监听地址一致。
+
+登录来源校验接受浏览器确认且来源与请求 Host 一致的同源请求；否则仍严格比对 `Origin` 或 `Referer` 与 `NEWPRESS_PUBLIC_URL`。出现“登录来源未通过校验”时，核对浏览器最终访问的协议、域名和端口，以及环境配置是否已应用。反代应保留外部 Host（含非默认端口），透传 `Origin`、`Referer` 和 `Sec-Fetch-Site`，不要删除或伪造这些请求头。公开地址仍须正确配置，用于站点链接、OAuth 回调与 Cookie 安全设置。
 
 ## 更新与维护
 
@@ -416,7 +431,7 @@ Linux 向导默认使用 `auto` 策略，检测官方源和内置国内源，按
 <details>
 <summary>源码开发与检查</summary>
 
-修改前端需要 Node.js 22+。运行以下检查，完整贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)：
+修改前端需要 Node.js 22.22.3+（22.x）或 24.15.0+（24.x）；首页 CSS 构建工具使用这些受支持的 LTS 版本，服务器运行仍无需 Node.js。运行以下检查，完整贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)：
 
 ```sh
 npm ci --ignore-scripts

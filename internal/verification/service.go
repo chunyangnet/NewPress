@@ -20,7 +20,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/image/font"
@@ -65,10 +65,12 @@ type ticket struct {
 type Service struct {
 	Store      *Store
 	HTTP       *http.Client
-	mu         sync.Mutex
+	mu         serviceLock
 	challenges map[string]ticket
 	receipts   map[string]ticket
 	used       map[string]time.Time
+	// Count rendering work as occupied capacity before releasing the lock.
+	pendingChallenges atomic.Int64
 }
 
 func NewService(store *Store) *Service {
@@ -132,9 +134,60 @@ type Challenge struct {
 }
 
 func (s *Service) Challenge(c PublicConfig, source string) (Challenge, error) {
+	return s.ChallengeContext(context.Background(), c, source)
+}
+
+func (s *Service) ChallengeContext(ctx context.Context, c PublicConfig, source string) (Challenge, error) {
+	return s.challengeContext(ctx, c, source, renderLocalChallenge)
+}
+
+func (s *Service) challengeContext(ctx context.Context, c PublicConfig, source string, render func(context.Context) (string, string, error)) (Challenge, error) {
+	if err := ctx.Err(); err != nil {
+		return Challenge{}, err
+	}
 	if !c.Enabled || c.Provider != "local" {
 		return Challenge{}, ErrInvalid
 	}
+	if err := s.mu.LockContext(ctx); err != nil {
+		return Challenge{}, err
+	}
+	s.cleanLocked(time.Now())
+	if int64(len(s.challenges))+s.pendingChallenges.Load() >= 4096 {
+		s.mu.Unlock()
+		return Challenge{}, ErrUnavailable
+	}
+	s.pendingChallenges.Add(1)
+	s.mu.Unlock()
+	reserved := true
+	defer func() {
+		if reserved {
+			// Cleanup must not wait for a lock after the request is canceled.
+			s.pendingChallenges.Add(-1)
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return Challenge{}, err
+	}
+	answer, encoded, err := render(ctx)
+	if err != nil {
+		return Challenge{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Challenge{}, err
+	}
+	id := randomID()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return Challenge{}, err
+	}
+	defer s.mu.Unlock()
+	s.pendingChallenges.Add(-1)
+	reserved = false
+	s.challenges[hash(id)] = ticket{scene: c.Scene, source: source, revision: c.Revision, expires: time.Now().Add(2 * time.Minute), answer: sha256.Sum256([]byte(answer))}
+	return Challenge{ID: id, Image: encoded, ExpiresIn: 120}, nil
+}
+
+// Rendering has fixed image dimensions and runs outside the proof-store lock.
+func renderLocalChallenge(ctx context.Context) (string, string, error) {
 	answer := ""
 	for range 5 {
 		answer += strconv.Itoa(randomInt(10))
@@ -166,19 +219,15 @@ func (s *Service) Challenge(c PublicConfig, source string) (Challenge, error) {
 	for range 230 {
 		img.Set(randomInt(190), randomInt(60), color.RGBA{uint8(randomInt(130)), uint8(randomInt(130)), uint8(randomInt(130)), 255})
 	}
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
 	var b bytes.Buffer
 	if err := png.Encode(&b, img); err != nil {
-		return Challenge{}, err
+		return "", "", err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.cleanLocked(time.Now())
-	if len(s.challenges) >= 4096 {
-		return Challenge{}, ErrUnavailable
-	}
-	id := randomID()
-	s.challenges[hash(id)] = ticket{scene: c.Scene, source: source, revision: c.Revision, expires: time.Now().Add(2 * time.Minute), answer: sha256.Sum256([]byte(answer))}
-	return Challenge{ID: id, Image: "data:image/png;base64," + base64.StdEncoding.EncodeToString(b.Bytes()), ExpiresIn: 120}, nil
+	encoded := "data:image/png;base64," + base64.StdEncoding.EncodeToString(b.Bytes())
+	return answer, encoded, nil
 }
 
 func (s *Service) Verify(ctx context.Context, c PublicConfig, source, ip, hostname string, p Proof) (string, error) {

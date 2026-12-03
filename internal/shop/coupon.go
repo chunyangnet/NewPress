@@ -7,9 +7,22 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"newpress.local/newpress/internal/virtualcurrency"
 )
 
 var couponCodePattern = regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]{2,39}$`)
+
+// A database backend can bind eligibility reads to the connection that owns
+// the shop write. File and memory adapters check under their own update lock.
+func (s *Service) updateCheckout(ctx context.Context, fn func(context.Context, *State) error) error {
+	if b, ok := s.Backend.(interface {
+		UpdateCheckout(context.Context, func(context.Context, *State) error) error
+	}); ok {
+		return b.UpdateCheckout(ctx, fn)
+	}
+	return s.Backend.Update(ctx, func(st *State) error { return fn(ctx, st) })
+}
 
 type CouponOption struct {
 	Coupon
@@ -131,34 +144,27 @@ func (s *Service) SaveCoupons(ctx context.Context, version int64, coupons []Coup
 		if current.CouponVersion != version {
 			return ErrConflict
 		}
-		desired := map[string]Coupon{}
-		for _, c := range coupons {
-			desired[c.Code] = c
+		desired := make(map[string]*Coupon, len(coupons))
+		for i := range coupons {
+			desired[coupons[i].Code] = &coupons[i]
+		}
+		claimedCodes := make(map[string]bool, len(current.Coupons))
+		for _, claim := range current.Claims {
+			claimedCodes[claim.Code] = true
 		}
 		for _, old := range current.Coupons {
-			claimed := false
-			for _, claim := range current.Claims {
-				if claim.Code == old.Code {
-					claimed = true
-					break
-				}
-			}
-			updated, exists := desired[old.Code]
-			if claimed && (!exists || couponTerms(old) != couponTerms(updated)) {
+			updated := desired[old.Code]
+			if claimedCodes[old.Code] && (updated == nil || couponTerms(old) != couponTerms(*updated)) {
 				return ErrState
 			}
+			if updated != nil && updated.CreatedAt.IsZero() {
+				updated.CreatedAt = old.CreatedAt
+			}
 		}
+		now := s.now()
 		for i := range coupons {
 			if coupons[i].CreatedAt.IsZero() {
-				for _, old := range current.Coupons {
-					if old.Code == coupons[i].Code {
-						coupons[i].CreatedAt = old.CreatedAt
-						break
-					}
-				}
-				if coupons[i].CreatedAt.IsZero() {
-					coupons[i].CreatedAt = s.now()
-				}
+				coupons[i].CreatedAt = now
 			}
 		}
 		current.Coupons = append([]Coupon{}, coupons...)
@@ -234,41 +240,44 @@ func (s *Service) CouponList(ctx context.Context, user int64, homeOnly bool) ([]
 	if err != nil {
 		return nil, err
 	}
-	now := s.now()
+	return listCoupons(st, user, homeOnly, s.now()), nil
+}
+
+func listCoupons(st State, user int64, homeOnly bool, now time.Time) []CouponOption {
+	if len(st.Coupons) == 0 {
+		return []CouponOption{}
+	}
+	counts := make(map[string]couponClaimCount, len(st.Coupons))
+	for _, claim := range st.Claims {
+		count := counts[claim.Code]
+		count.total++
+		if user > 0 && claim.UserID == user {
+			count.userTotal++
+			if claim.Status == "available" {
+				count.userAvailable++
+			}
+		}
+		counts[claim.Code] = count
+	}
 	out := []CouponOption{}
 	for _, c := range st.Coupons {
 		if !c.Enabled || homeOnly && !c.Home || now.Before(c.StartsAt) || !now.Before(c.EndsAt) {
 			continue
 		}
-		count := 0
-		for _, claim := range st.Claims {
-			if claim.Code == c.Code {
-				count++
-			}
-		}
+		count := counts[c.Code]
 		remaining := 0
 		if c.ClaimLimit > 0 {
-			remaining = c.ClaimLimit - count
+			remaining = c.ClaimLimit - count.total
 			if remaining < 0 {
 				remaining = 0
 			}
 		}
-		userClaimCount, availableCount := 0, 0
-		if user > 0 {
-			for _, claim := range st.Claims {
-				if claim.Code == c.Code && claim.UserID == user {
-					userClaimCount++
-					if claim.Status == "available" {
-						availableCount++
-					}
-				}
-			}
-		}
+		userClaimCount, availableCount := count.userTotal, count.userAvailable
 		if c.ClaimLimit > 0 && remaining == 0 && userClaimCount == 0 {
 			continue
 		}
 		canClaim := user > 0 && userClaimCount < c.PerUserLimit && (c.ClaimLimit == 0 || remaining > 0)
-		out = append(out, CouponOption{Coupon: c, Claimed: availableCount > 0, CanClaim: canClaim, UserClaimCount: userClaimCount, AvailableCount: availableCount, ClaimCount: count, Remaining: remaining})
+		out = append(out, CouponOption{Coupon: c, Claimed: availableCount > 0, CanClaim: canClaim, UserClaimCount: userClaimCount, AvailableCount: availableCount, ClaimCount: count.total, Remaining: remaining})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Home != out[j].Home {
@@ -276,19 +285,51 @@ func (s *Service) CouponList(ctx context.Context, user int64, homeOnly bool) ([]
 		}
 		return out[i].Coupon.StartsAt.Before(out[j].Coupon.StartsAt)
 	})
-	return out, nil
+	return out
+}
+
+type couponClaimCount struct {
+	total, userTotal, userAvailable int
 }
 
 func (s *Service) ClaimCoupon(ctx context.Context, user int64, code string) (CouponClaim, error) {
+	return s.claimCoupon(ctx, user, code, "")
+}
+
+// ClaimRedemptionCoupon replays the original claim even after checkout consumes it.
+func (s *Service) ClaimRedemptionCoupon(ctx context.Context, user int64, code, receipt string) (CouponClaim, error) {
+	if !virtualcurrency.ValidRequestID(receipt) || user < 1 {
+		return CouponClaim{}, ErrInvalid
+	}
+	return s.claimCoupon(ctx, user, code, "sc_redeem_"+receipt)
+}
+
+func (s *Service) claimCoupon(ctx context.Context, user int64, code, receipt string) (CouponClaim, error) {
 	code = normalizeCouponCode(code)
 	var out CouponClaim
-	err := s.Backend.Update(ctx, func(st *State) error {
+	err := s.updateCheckout(ctx, func(ctx context.Context, st *State) error {
+		if receipt != "" {
+			if prior, ok := st.Claims[receipt]; ok {
+				if prior.UserID != user || prior.Code != code {
+					return ErrConflict
+				}
+				out = prior
+				return nil
+			}
+			if !st.Catalog.Enabled {
+				return ErrDisabled
+			}
+		}
 		c, ok := couponByCode(*st, code)
-		if !ok || !c.Enabled || s.now().Before(c.StartsAt) || !s.now().Before(c.EndsAt) {
+		if !ok || !c.Enabled {
 			return ErrNotFound
 		}
 		if err := couponUserRules(ctx, s, user, c); err != nil {
 			return err
+		}
+		now := s.now()
+		if now.Before(c.StartsAt) || !now.Before(c.EndsAt) {
+			return ErrNotFound
 		}
 		count, userCount := 0, 0
 		for _, claim := range st.Claims {
@@ -305,8 +346,11 @@ func (s *Service) ClaimCoupon(ctx context.Context, user int64, code string) (Cou
 		if st.Claims == nil {
 			st.Claims = map[string]CouponClaim{}
 		}
-		id := newID("sc_")
-		out = CouponClaim{ID: id, Code: code, UserID: user, Status: "available", ClaimedAt: s.now()}
+		id := receipt
+		if id == "" {
+			id = newID("sc_")
+		}
+		out = CouponClaim{ID: id, Code: code, UserID: user, Status: "available", ClaimedAt: now}
 		st.Claims[id] = out
 		return nil
 	})

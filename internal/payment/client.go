@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,12 +18,22 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"newpress.local/newpress/internal/safehttp"
 )
 
 const maxBody = 1 << 20
+
+// Providers are constructed for each order operation. Keep their connections
+// in one pool, while credentials and request headers remain per provider.
+var defaultPaymentTransport = sync.OnceValue(func() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = publicDial
+	return transport
+})
 
 type client struct {
 	config   Config
@@ -146,10 +157,7 @@ func New(config Config, supplied *http.Client) (Provider, error) {
 		return nil, ErrConfiguration
 	}
 	if supplied == nil {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.Proxy = nil
-		transport.DialContext = publicDial
-		supplied = &http.Client{Transport: transport, Timeout: 20 * time.Second}
+		supplied = &http.Client{Transport: defaultPaymentTransport(), Timeout: 20 * time.Second}
 	} else {
 		copy := *supplied
 		supplied = &copy
@@ -274,6 +282,9 @@ func (c *client) valid(r Request) error {
 	return nil
 }
 func (c *client) do(ctx context.Context, method, target, contentType string, body []byte, headers http.Header) ([]byte, http.Header, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 	if err != nil {
 		return nil, nil, ErrRequest
@@ -288,14 +299,35 @@ func (c *client) do(ctx context.Context, method, target, contentType string, bod
 	req.Header.Set("Accept", "application/json")
 	res, err := c.http.Do(req)
 	if err != nil {
-		return nil, nil, ErrResponse
+		return nil, nil, paymentRequestError(ctx, err)
 	}
 	defer res.Body.Close()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
-	if err != nil || len(data) > maxBody || res.StatusCode < 200 || res.StatusCode >= 300 {
+	if ctx.Err() != nil || err != nil {
+		return nil, nil, paymentRequestError(ctx, err)
+	}
+	if len(data) > maxBody || res.StatusCode < 200 || res.StatusCode >= 300 {
 		return nil, nil, ErrResponse
 	}
 	return data, res.Header, nil
+}
+
+// Return only safe sentinel errors: net/http's URL errors can contain merchant
+// credentials in legacy gateway query strings or provider response details.
+func paymentRequestError(ctx context.Context, err error) error {
+	if cause := ctx.Err(); cause != nil {
+		return cause
+	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return ErrResponse
 }
 func decode(data []byte, target any) error {
 	if len(data) > maxBody {

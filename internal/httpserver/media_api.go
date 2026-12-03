@@ -66,7 +66,11 @@ func (s *Server) adminMediaListAPI(writer http.ResponseWriter, request *http.Req
 		s.writeAPIError(writer, request, http.StatusBadRequest, "media.invalid_query", "媒体筛选条件不正确", nil)
 		return
 	}
-	result, err := s.media.List(query)
+	access := s.mediaReadAccess(request, principal)
+	result, err := s.media.ListContext(request.Context(), query)
+	if s.mediaReadAccessError(writer, request, access, err) {
+		return
+	}
 	if err != nil {
 		s.writeAPIError(writer, request, http.StatusInternalServerError, "media.unavailable", "媒体库暂时不可用", nil)
 		return
@@ -83,11 +87,11 @@ func (s *Server) adminMediaListAPI(writer http.ResponseWriter, request *http.Req
 	if page < pages {
 		pagination.Next = mediaAPIListURL(query, page+1)
 	}
-	writeJSON(writer, http.StatusOK, adminMediaListAPIResponse{
+	s.writeMediaReadJSON(writer, request, adminMediaListAPIResponse{
 		Items: items, Pagination: pagination, CanUpload: !readOnly && principal.Can(auth.CapabilityMediaWrite),
 		MaxUploadBytes: s.effectiveMaxUploadBytes(),
 		StatusCounts:   result.StatusCounts,
-	})
+	}, nil, access)
 }
 
 func mediaAPIListURL(query media.Query, page int) string {
@@ -105,17 +109,28 @@ func mediaAPIListURL(query media.Query, page int) string {
 }
 
 func (s *Server) adminMediaItemAPI(writer http.ResponseWriter, request *http.Request) {
-	if _, _, ok := s.requireAdminJSONReadCapability(writer, request, auth.CapabilityMediaRead); !ok {
+	principal, _, ok := s.requireAdminJSONReadCapability(writer, request, auth.CapabilityMediaRead)
+	if !ok {
 		return
 	}
 	if _, ok := s.strictAPIQuery(writer, request, map[string]bool{}); !ok {
 		return
 	}
-	item, ok := s.loadMediaAPIItem(writer, request)
-	if !ok {
+	id, err := positivePathID(request.PathValue("id"))
+	if err != nil {
+		s.writeAPIError(writer, request, http.StatusNotFound, "media.not_found", "媒体没有找到", nil)
 		return
 	}
-	writeMediaAPISuccess(writer, item)
+	access := s.mediaReadAccess(request, principal)
+	item, err := s.media.GetContext(request.Context(), id)
+	if s.mediaReadAccessError(writer, request, access, err) {
+		return
+	}
+	if err != nil {
+		s.handleMediaAPIError(writer, request, id, err)
+		return
+	}
+	s.writeMediaReadJSON(writer, request, mediaAPIItem(item), func() { writer.Header().Set("ETag", mediaAPIETag(item)) }, access)
 }
 
 func (s *Server) adminMediaUploadAPI(writer http.ResponseWriter, request *http.Request) {
@@ -132,8 +147,16 @@ func (s *Server) adminMediaUploadAPI(writer http.ResponseWriter, request *http.R
 		return
 	}
 	maximum := s.effectiveMaxUploadBytes()
+	request = request.WithContext(s.mediaMutationContext(request, request.Header.Get("X-CSRF-Token")))
 	request.Body = http.MaxBytesReader(writer, request.Body, maximum+(1<<20))
-	if err := request.ParseMultipartForm(512 << 10); err != nil {
+	parseErr := request.ParseMultipartForm(512 << 10)
+	if request.MultipartForm != nil {
+		defer request.MultipartForm.RemoveAll()
+	}
+	if s.mediaMutationAccessError(writer, request, nil) {
+		return
+	}
+	if err := parseErr; err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			s.writeAPIError(writer, request, http.StatusRequestEntityTooLarge, "media.too_large", "上传文件超过站点上限", nil)
@@ -142,17 +165,8 @@ func (s *Server) adminMediaUploadAPI(writer http.ResponseWriter, request *http.R
 		}
 		return
 	}
-	defer request.MultipartForm.RemoveAll()
 	if invalidMultipartMediaForm(request.MultipartForm.Value, request.MultipartForm.File) {
 		s.writeAPIError(writer, request, http.StatusBadRequest, "media.invalid_form", "上传字段未知、重复或缺失", nil)
-		return
-	}
-	request, ok = s.freshSessionRequest(writer, request)
-	if !ok {
-		return
-	}
-	principal, ok = s.requireAdminJSONWrite(writer, request, auth.CapabilityMediaWrite)
-	if !ok {
 		return
 	}
 	values := request.MultipartForm.Value
@@ -180,6 +194,9 @@ func (s *Server) adminMediaUploadAPI(writer http.ResponseWriter, request *http.R
 		Filename:     header.Filename, Title: values["title"][0], AltText: values["alt_text"][0],
 		Caption: values["caption"][0], UploadedBy: principal.Username,
 	}, maximum)
+	if s.mediaMutationAccessError(writer, request, err) {
+		return
+	}
 	switch {
 	case err == nil, errors.Is(err, media.ErrDuplicate):
 		status := http.StatusCreated
@@ -187,14 +204,17 @@ func (s *Server) adminMediaUploadAPI(writer http.ResponseWriter, request *http.R
 		if duplicate {
 			status = http.StatusOK
 		}
-		writer.Header().Set("Location", "/api/v1/admin/media/"+strconv.FormatInt(item.ID, 10))
-		writer.Header().Set("ETag", mediaAPIETag(item))
-		writeJSON(writer, status, struct {
+		s.writeMediaWorkJSON(writer, request, status, struct {
 			Item      adminMediaAPIItem `json:"item"`
 			Duplicate bool              `json:"duplicate"`
-		}{Item: mediaAPIItem(item), Duplicate: duplicate})
+		}{Item: mediaAPIItem(item), Duplicate: duplicate}, func() {
+			writer.Header().Set("Location", "/api/v1/admin/media/"+strconv.FormatInt(item.ID, 10))
+			writer.Header().Set("ETag", mediaAPIETag(item))
+		})
 	case errors.Is(err, media.ErrDuplicateTrash):
-		s.writeAPIError(writer, request, http.StatusConflict, "media.duplicate_trashed", "相同文件已在回收站中，请恢复后使用", map[string]any{"media_id": item.ID})
+		s.writeMediaWorkJSON(writer, request, http.StatusConflict, apiErrorEnvelope{Error: apiErrorBody{
+			Code: "media.duplicate_trashed", Message: "相同文件已在回收站中，请恢复后使用", RequestID: request.Header.Get("X-Request-ID"), Details: map[string]any{"media_id": item.ID},
+		}}, nil)
 	case errors.Is(err, media.ErrTooLarge):
 		s.writeAPIError(writer, request, http.StatusRequestEntityTooLarge, "media.too_large", "上传文件超过站点上限", nil)
 	case errors.Is(err, media.ErrUnsupportedType):

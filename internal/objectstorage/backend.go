@@ -10,9 +10,11 @@ import (
 )
 
 var (
-	ErrNotFound    = errors.New("远端对象不存在")
-	ErrUnsupported = errors.New("此存储不支持该操作")
-	ErrConflict    = errors.New("配置已被其他页面修改，请刷新后重试")
+	ErrNotFound      = errors.New("远端对象不存在")
+	ErrUnsupported   = errors.New("此存储不支持该操作")
+	ErrConflict      = errors.New("配置已被其他页面修改，请刷新后重试")
+	ErrTargetExists  = errors.New("目标文件已存在，请使用其他名称")
+	ErrSourceChanged = errors.New("来源文件已变化，已停止删除")
 )
 
 // Profile keeps endpoint credentials separate from the optional public CDN URL.
@@ -35,6 +37,9 @@ type Profile struct {
 	AllowPrivate   bool   `json:"allow_private"`
 	AllowHTTP      bool   `json:"allow_http"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
+	// Explicit conditional-operation contract for custom services, not a probe
+	// result. Known provider limitations take precedence over this declaration.
+	FileConditions string `json:"file_conditions,omitempty"`
 }
 
 // ObjectInfo describes immutable bytes. ETag is deliberately not a checksum:

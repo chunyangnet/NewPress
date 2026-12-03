@@ -94,6 +94,8 @@ func TestChunnelLoadsAndRenders(t *testing.T) {
 		t.Fatalf("load chunnel: %v", err)
 	}
 	page := testPage{PageTitle: "Test", Description: "Description", Now: time.Now(), ThemeValues: map[string]any{
+		// Exercise the consent bundle explicitly instead of relying on theme defaults.
+		"visual_style": "classic", "cookie_consent_enabled": true,
 		"floating_tools": true, "floating_top": true, "floating_notifications": true, "floating_search": true, "mobile_nav_enabled": true, "mobile_quick_action": true, "community_nav": true, "market_nav": true, "utility_nav": true, "search_enabled": true,
 		"hero_enabled": true, "hero_label": "主题设计", "hero_title": "让好内容穿过信息噪声", "hero_summary": "Description",
 		"quick_links_enabled": true, "collection_enabled": true, "community_module": true, "sidebar_enabled": true, "market_module": true,
@@ -124,7 +126,7 @@ func TestChunnelLoadsAndRenders(t *testing.T) {
 	if err := manager.Render(&output, "home", page); err != nil {
 		t.Fatalf("render chunnel: %v", err)
 	}
-	if body := output.String(); !strings.Contains(body, "让好内容") || !strings.Contains(body, "chunnel-home.css") {
+	if body := output.String(); !strings.Contains(body, "让好内容") || !strings.Contains(body, "chunnel-home-consent.css") {
 		t.Fatalf("unexpected rendered output: %.200s", body)
 	}
 	body := output.String()

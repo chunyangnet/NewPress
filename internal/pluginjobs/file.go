@@ -9,16 +9,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sync"
 
 	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/settingswrite"
 )
 
 // FileBackend is single-process storage. The application must hold its data
 // directory lock for the entire lifetime of this backend. An empty path gives
 // an isolated in-memory backend with the same transaction semantics.
 type FileBackend struct {
-	mu     sync.Mutex
+	mu     settingswrite.RWMutex
 	path   string
 	state  State
 	digest [32]byte
@@ -30,7 +30,7 @@ func NewFileBackend(path string) (*FileBackend, error) {
 	if path == "" {
 		return b, nil
 	}
-	body, exists, err := readStateFile(path)
+	body, exists, err := readStateFile(context.Background(), path)
 	if err != nil {
 		return nil, err
 	}
@@ -52,9 +52,9 @@ func NewFileBackend(path string) (*FileBackend, error) {
 	return b, nil
 }
 
-func readStateFile(path string) ([]byte, bool, error) {
+func readStateFile(ctx context.Context, path string) ([]byte, bool, error) {
 	var body bytes.Buffer
-	exists, err := readStateFileTo(context.Background(), path, &body)
+	exists, err := readStateFileTo(ctx, path, &body)
 	if err != nil {
 		return nil, false, err
 	}
@@ -186,13 +186,27 @@ func (b *FileBackend) Read(ctx context.Context) (State, error) {
 	return state, nil
 }
 func (b *FileBackend) Update(ctx context.Context, fn func(*State) error) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	return b.updateIf(ctx, nil, fn)
+}
+
+// The predicate borrows verified state under the same lock as the write. An
+// idle claim can return without copying or encoding the queue.
+func (b *FileBackend) updateIf(ctx context.Context, needed func(State) (bool, error), fn func(*State) error) error {
+	if err := b.mu.LockContext(ctx); err != nil {
 		return err
 	}
+	defer b.mu.Unlock()
 	if err := b.unchanged(ctx); err != nil {
 		return err
+	}
+	if needed != nil {
+		ok, err := needed(b.state)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ctx.Err()
+		}
 	}
 	next := cloneState(b.state)
 	if err := fn(&next); err != nil {

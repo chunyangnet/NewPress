@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,7 +18,14 @@ import (
 )
 
 func (m *Manager) persistLocked() error {
+	return m.persistLockedContext(context.Background())
+}
+
+func (m *Manager) persistLockedContext(ctx context.Context) error {
 	if m.root == "" {
+		if err := CheckWriteAccess(ctx); err != nil {
+			return err
+		}
 		m.snapshot = nil
 		return nil
 	}
@@ -27,7 +35,7 @@ func (m *Manager) persistLocked() error {
 		UpdatedAt: m.updatedAt.UTC(), Items: items,
 	}
 	doc.Revision = libraryRevision(doc.NextID, doc.Items)
-	if err := writeDocument(m.indexPath, doc); err != nil {
+	if err := writeDocumentContext(ctx, m.indexPath, doc); err != nil {
 		return err
 	}
 	// Persistence already computed the sorted items and revision. Publish the
@@ -139,6 +147,10 @@ func loadDocument(path string) (document, error) {
 }
 
 func writeDocument(path string, doc document) error {
+	return writeDocumentContext(context.Background(), path, doc)
+}
+
+func writeDocumentContext(ctx context.Context, path string, doc document) error {
 	directory := filepath.Dir(path)
 	if err := packagefs.MkdirAllNoSymlink(directory, 0o750); err != nil {
 		return fmt.Errorf("create media library directory: %w", err)
@@ -172,6 +184,9 @@ func writeDocument(path string, doc document) error {
 	}
 	if err := temporary.Close(); err != nil {
 		return fmt.Errorf("close temporary media library: %w", err)
+	}
+	if err := CheckWriteAccess(ctx); err != nil {
+		return err
 	}
 	if err := replaceFile(temporaryPath, path); err != nil {
 		return err

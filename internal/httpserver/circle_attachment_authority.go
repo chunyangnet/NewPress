@@ -21,11 +21,18 @@ func (s *Server) circleUploadActor(ctx context.Context, r *http.Request) (commun
 	if !s.auth.CheckCSRF(p, r.Header.Get("X-CSRF-Token")) {
 		return community.Actor{}, auth.ErrSessionForbidden
 	}
+	if !s.config.CommunityEnabled || !s.moduleEnabled("community") {
+		return community.Actor{}, errCircleWriteDisabled
+	}
 	return community.Actor{ID: p.UserID, Admin: p.Can(auth.CapabilitySettingsManage)}, nil
 }
 
 func (s *Server) circleAttachmentError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+		panic(http.ErrAbortHandler)
+	case errors.Is(err, errCircleWriteDisabled):
+		s.writeAPIError(w, r, http.StatusNotFound, "module.disabled", "圈子功能已暂停", nil)
 	case errors.Is(err, auth.ErrSessionNotFound):
 		s.writeAPIError(w, r, http.StatusUnauthorized, "auth.authentication_required", "请先登录后继续", nil)
 	case errors.Is(err, auth.ErrSessionForbidden):
@@ -53,6 +60,13 @@ func (s *circleAttachmentUploadStore) Apply(ctx context.Context, slug string, _ 
 		s.authErr = err
 		return community.Result{}, community.ErrForbidden
 	}
+	ctx = community.WithWriteActor(ctx, func(bound context.Context) (community.Actor, error) {
+		current, err := s.actor(bound)
+		if err != nil {
+			s.authErr = err
+		}
+		return current, err
+	})
 	return s.Store.Apply(ctx, slug, actor, cmd, now)
 }
 
@@ -68,6 +82,9 @@ func (s *Server) circleAttachmentAccess(r *http.Request, slug string, original c
 	}
 	if err != nil {
 		return err
+	}
+	if !s.config.CommunityEnabled || !s.moduleEnabled("community") {
+		return errCircleWriteDisabled
 	}
 	file, ok := community.AttachmentByID(c, original.ID)
 	actor := community.Actor{ID: p.UserID, Admin: p.Can(auth.CapabilitySettingsManage)}

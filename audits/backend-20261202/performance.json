@@ -1,0 +1,2576 @@
+{
+  "httpSample": {
+    "server": "Go 1.26.11 Windows amd64; file storage; Chunnel default theme, synthetic built-in seed, analytics disabled",
+    "fixturePosts": 9,
+    "transport": "127.0.0.1 HTTP/1.1, one reused connection per client, identity encoding; measured until last byte; no browser, proxy, or TLS",
+    "warmupPerRoute": 1,
+    "paths": {
+      "home": "/",
+      "post": "/posts/welcome-to-newpress",
+      "search": "/api/v1/posts?q=NewPress&limit=10"
+    },
+    "binarySHA256": "a4b434170cd6af829d30c86a7afcbeb140de1c37770221c6b3a3e088ce3091ff",
+    "samples": [
+      {
+        "concurrency": 1,
+        "requests": 90,
+        "seconds": 0.4355,
+        "requestsPerSecond": 206.64,
+        "byRoute": {
+          "home": {
+            "n": 30,
+            "p50ms": 6.1,
+            "p95ms": 9.831,
+            "maxms": 10.845
+          },
+          "post": {
+            "n": 30,
+            "p50ms": 7.239,
+            "p95ms": 9.382,
+            "maxms": 9.893
+          },
+          "search": {
+            "n": 30,
+            "p50ms": 0.631,
+            "p95ms": 1.128,
+            "maxms": 1.247
+          }
+        },
+        "rows": [
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.87
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 8.192
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.643
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.101
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 8.045
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.747
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.106
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.412
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.744
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.195
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.765
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 1.247
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 8.152
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.991
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.694
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.771
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 8.047
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.73
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.21
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.598
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.665
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.306
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.76
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 1.077
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.608
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.774
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.795
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.315
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.722
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.683
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.198
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.186
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.769
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 10.845
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.202
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.581
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.039
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 6.189
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.444
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 5.595
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 6.143
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.616
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 5.397
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 5.941
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.423
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 5.004
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 8.508
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.618
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 5.35
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 6.044
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.497
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 5.533
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 6.124
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.516
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 5.763
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 6.375
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.616
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 5.884
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 9.382
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.55
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 5.635
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 6.07
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.427
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 5.153
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 5.793
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.443
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 5.093
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 6.138
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.477
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 5.197
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 5.952
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 1.128
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 9.831
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.277
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.676
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.17
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 6.867
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.648
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 5.944
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 6.676
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.537
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.114
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 6.379
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.457
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 5.49
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 9.893
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.75
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.086
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.775
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.541
+          }
+        ]
+      },
+      {
+        "concurrency": 4,
+        "requests": 180,
+        "seconds": 0.3177,
+        "requestsPerSecond": 566.52,
+        "byRoute": {
+          "home": {
+            "n": 60,
+            "p50ms": 9.261,
+            "p95ms": 13.075,
+            "maxms": 32.723
+          },
+          "post": {
+            "n": 60,
+            "p50ms": 10.061,
+            "p95ms": 13.019,
+            "maxms": 15.319
+          },
+          "search": {
+            "n": 60,
+            "p50ms": 0.651,
+            "p95ms": 1.174,
+            "maxms": 2.027
+          }
+        },
+        "rows": [
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.423
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 12.18
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 1.065
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 10.605
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 12.978
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.699
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 13.524
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 8.983
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.686
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 10.939
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 8.827
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.835
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 10.393
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 9.069
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.509
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 9.616
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 8.531
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.613
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.284
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 10.59
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.543
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.458
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 12.633
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.729
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.809
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 12.473
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.811
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.932
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 13.269
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.838
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.949
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 12.083
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.547
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.49
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 10.97
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.696
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.382
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 11.983
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.629
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.337
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 12.33
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.558
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.327
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 10.761
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.612
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 8.138
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.529
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 9.535
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 13.019
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.992
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 8.126
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 15.319
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.765
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.921
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.291
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 1.587
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 9.118
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 8.766
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.711
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 9.18
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 9.547
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.49
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 9.779
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 10.084
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.686
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 9.905
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.719
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.577
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 9.492
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 10.795
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.842
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 9.341
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 9.106
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.71
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 8.929
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 9.232
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.644
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.57
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 11.337
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.62
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.347
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 11.37
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.575
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.133
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 12.702
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.575
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.373
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 11.509
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.649
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 5.994
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 1.174
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.642
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 12.093
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 1.268
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 13.075
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 14.964
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 2.027
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 10.313
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.993
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.753
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 10.311
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 9.715
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.606
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 9.457
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 9.305
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.518
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 9.745
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 9.228
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.703
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 11.943
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 8.29
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.536
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 11.462
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 8.567
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.951
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 9.917
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 9.117
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.742
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 10.724
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 10.227
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.606
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 11.155
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.745
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.774
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 10.52
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.482
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.895
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 10.711
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.366
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.623
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 11.571
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.074
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.525
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 10.025
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.369
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 32.723
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 11.398
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.59
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 14.733
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 9.046
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.536
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 10.007
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 9.157
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.746
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 11.003
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 8.576
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.547
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 10.144
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 8.873
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.563
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 9.5
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 8.924
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.741
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.248
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 11.935
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.848
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.051
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 11.551
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.759
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.348
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 13.007
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.654
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.446
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 11.961
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.592
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 7.616
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 10.603
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.469
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.934
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 12.691
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.676
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.406
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 11.602
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.513
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.219
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 10.039
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.496
+          },
+          {
+            "route": "home",
+            "http": 200,
+            "bytes": 96098,
+            "ms": 6.397
+          },
+          {
+            "route": "post",
+            "http": 200,
+            "bytes": 77930,
+            "ms": 7.559
+          },
+          {
+            "route": "search",
+            "http": 200,
+            "bytes": 5899,
+            "ms": 0.607
+          }
+        ]
+      }
+    ]
+  },
+  "browserSample": {
+    "server": "NewPress HTTP handler in TestFeatureControlsBrowserFixture, isolated temporary stores, Chunnel, with homepage enabled and synthetic posts",
+    "routeSelection": "Actual homepage article link followed with a click. Subsequent navigations use the same URLs.",
+    "transport": "Loopback HTTP with desktop headless Chrome, single context and default caching. No CPU or network throttling. Milliseconds since navigation start.",
+    "protocol": "First navigation and 5 subsequent navigations per route. The medians use only the 5 repeats; a cold origin or browser cache is not simulated between them. FCP is the first contentful paint, not LCP or INP.",
+    "fixtureSHA256": "95782acc51c2760c313e8af642680549b849370544f75cb5515e03f17a7eb11b",
+    "rows": [
+      {
+        "page": "home",
+        "sample": "first",
+        "path": "/",
+        "http": 200,
+        "ttfbMs": 10.899999998509884,
+        "domContentLoadedMs": 240.30000000074506,
+        "loadMs": 336.80000000074506,
+        "firstContentfulPaintMs": 1196,
+        "width": 1280,
+        "height": 720,
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+      },
+      {
+        "page": "post",
+        "sample": "first",
+        "path": "/posts/home-browser-0",
+        "http": 200,
+        "ttfbMs": 12.600000001490116,
+        "domContentLoadedMs": 164.30000000074506,
+        "loadMs": 179.10000000149012,
+        "firstContentfulPaintMs": 228,
+        "width": 1280,
+        "height": 720,
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+      },
+      {
+        "page": "home",
+        "sample": "repeat",
+        "path": "/",
+        "http": 200,
+        "ttfbMs": 10.900000002235174,
+        "domContentLoadedMs": 134.69999999925494,
+        "loadMs": 149.19999999925494,
+        "firstContentfulPaintMs": 168,
+        "width": 1280,
+        "height": 720,
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+      },
+      {
+        "page": "post",
+        "sample": "repeat",
+        "path": "/posts/home-browser-0",
+        "http": 200,
+        "ttfbMs": 6.100000001490116,
+        "domContentLoadedMs": 111.30000000074506,
+        "loadMs": 126.5,
+        "firstContentfulPaintMs": 136,
+        "width": 1280,
+        "height": 720,
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+      },
+      {
+        "page": "home",
+        "sample": "repeat",
+        "path": "/",
+        "http": 200,
+        "ttfbMs": 7.199999999254942,
+        "domContentLoadedMs": 77,
+        "loadMs": 100.10000000149012,
+        "firstContentfulPaintMs": 120,
+        "width": 1280,
+        "height": 720,
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+      },
+      {
+        "page": "post",
+        "sample": "repeat",
+        "path": "/posts/home-browser-0",
+        "http": 200,
+        "ttfbMs": 6.100000001490116,
+        "domContentLoadedMs": 83.60000000149012,
+        "loadMs": 97.60000000149012,
+        "firstContentfulPaintMs": 80,
+        "width": 1280,
+        "height": 720,
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+      },
+      {
+        "page": "home",
+        "sample": "repeat",
+        "path": "/",
+        "http": 200,
+        "ttfbMs": 6.5,
+        "domContentLoadedMs": 64.5,
+        "loadMs": 83.30000000074506,
+        "firstContentfulPaintMs": 96,
+        "width": 1280,
+        "height": 720,
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+      },
+      {
+        "page": "post",
+        "sample": "repeat",
+        "path": "/posts/home-browser-0",
+        "http": 200,
+        "ttfbMs": 6.100000001490116,
+        "domContentLoadedMs": 81.39999999850988,
+        "loadMs": 97.30000000074506,
+        "firstContentfulPaintMs": 108,
+        "width": 1280,
+        "height": 720,
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+      },
+      {
+        "page": "home",
+        "sample": "repeat",
+        "path": "/",
+        "http": 200,
+        "ttfbMs": 6.5,
+        "domContentLoadedMs": 64.89999999850988,
+        "loadMs": 85.39999999850988,
+        "firstContentfulPaintMs": 100,
+        "width": 1280,
+        "height": 720,
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+      },
+      {
+        "page": "post",
+        "sample": "repeat",
+        "path": "/posts/home-browser-0",
+        "http": 200,
+        "ttfbMs": 5.400000002235174,
+        "domContentLoadedMs": 82.30000000074506,
+        "loadMs": 97.10000000149012,
+        "firstContentfulPaintMs": 108,
+        "width": 1280,
+        "height": 720,
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+      },
+      {
+        "page": "home",
+        "sample": "repeat",
+        "path": "/",
+        "http": 200,
+        "ttfbMs": 14,
+        "domContentLoadedMs": 77.90000000223517,
+        "loadMs": 97.19999999925494,
+        "firstContentfulPaintMs": 108,
+        "width": 1280,
+        "height": 720,
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+      },
+      {
+        "page": "post",
+        "sample": "repeat",
+        "path": "/posts/home-browser-0",
+        "http": 200,
+        "ttfbMs": 6,
+        "domContentLoadedMs": 70.90000000223517,
+        "loadMs": 84.5,
+        "firstContentfulPaintMs": 96,
+        "width": 1280,
+        "height": 720,
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+      }
+    ],
+    "repeatMedians": {
+      "home": {
+        "ttfbMs": 7.2,
+        "domContentLoadedMs": 77,
+        "loadMs": 97.2,
+        "firstContentfulPaintMs": 108
+      },
+      "post": {
+        "ttfbMs": 6.1,
+        "domContentLoadedMs": 82.3,
+        "loadMs": 97.3,
+        "firstContentfulPaintMs": 108
+      }
+    },
+    "readOnlyAfterNavigation": {
+      "account_unchanged": true,
+      "comments_and_community_checked": false,
+      "content_unchanged": true,
+      "interactions_checked": false,
+      "progression_checked": true,
+      "revisions_unchanged": true,
+      "settings_unchanged_except_fixture_style": true,
+      "wallet_all_accounts_ledgers_receipts_orders_unchanged": false
+    }
+  },
+  "authorListPostgreSQL": {
+    "postgres": 180007,
+    "fixture_posts": 20000,
+    "authors": 200,
+    "identical_rows": 20,
+    "index_bytes": 827392,
+    "query": "SELECT p.id,p.slug FROM np_posts p WHERE p.author_id=%s ORDER BY p.updated_at DESC,p.id DESC LIMIT 20",
+    "before": [
+      {
+        "Plan": {
+          "Node Type": "Limit",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 729.66,
+          "Total Cost": 729.71,
+          "Plan Rows": 20,
+          "Plan Width": 32,
+          "Actual Startup Time": 0.908,
+          "Actual Total Time": 0.911,
+          "Actual Rows": 20.0,
+          "Actual Loops": 1,
+          "Disabled": false,
+          "Shared Hit Blocks": 477,
+          "Shared Read Blocks": 0,
+          "Shared Dirtied Blocks": 0,
+          "Shared Written Blocks": 0,
+          "Local Hit Blocks": 0,
+          "Local Read Blocks": 0,
+          "Local Dirtied Blocks": 0,
+          "Local Written Blocks": 0,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 0,
+          "Plans": [
+            {
+              "Node Type": "Sort",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 729.66,
+              "Total Cost": 729.91,
+              "Plan Rows": 100,
+              "Plan Width": 32,
+              "Actual Startup Time": 0.908,
+              "Actual Total Time": 0.909,
+              "Actual Rows": 20.0,
+              "Actual Loops": 1,
+              "Disabled": false,
+              "Sort Key": [
+                "updated_at DESC",
+                "id DESC"
+              ],
+              "Sort Method": "top-N heapsort",
+              "Sort Space Used": 27,
+              "Sort Space Type": "Memory",
+              "Shared Hit Blocks": 477,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0,
+              "Plans": [
+                {
+                  "Node Type": "Seq Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Relation Name": "np_posts",
+                  "Alias": "p",
+                  "Startup Cost": 0.0,
+                  "Total Cost": 727.0,
+                  "Plan Rows": 100,
+                  "Plan Width": 32,
+                  "Actual Startup Time": 0.016,
+                  "Actual Total Time": 0.889,
+                  "Actual Rows": 100.0,
+                  "Actual Loops": 1,
+                  "Disabled": false,
+                  "Filter": "(author_id = '1'::smallint)",
+                  "Rows Removed by Filter": 19900,
+                  "Shared Hit Blocks": 477,
+                  "Shared Read Blocks": 0,
+                  "Shared Dirtied Blocks": 0,
+                  "Shared Written Blocks": 0,
+                  "Local Hit Blocks": 0,
+                  "Local Read Blocks": 0,
+                  "Local Dirtied Blocks": 0,
+                  "Local Written Blocks": 0,
+                  "Temp Read Blocks": 0,
+                  "Temp Written Blocks": 0
+                }
+              ]
+            }
+          ]
+        },
+        "Planning": {
+          "Shared Hit Blocks": 0,
+          "Shared Read Blocks": 0,
+          "Shared Dirtied Blocks": 0,
+          "Shared Written Blocks": 0,
+          "Local Hit Blocks": 0,
+          "Local Read Blocks": 0,
+          "Local Dirtied Blocks": 0,
+          "Local Written Blocks": 0,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 0
+        },
+        "Planning Time": 0.061,
+        "Triggers": [],
+        "Execution Time": 0.92
+      },
+      {
+        "Plan": {
+          "Node Type": "Limit",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 729.66,
+          "Total Cost": 729.71,
+          "Plan Rows": 20,
+          "Plan Width": 32,
+          "Actual Startup Time": 0.815,
+          "Actual Total Time": 0.817,
+          "Actual Rows": 20.0,
+          "Actual Loops": 1,
+          "Disabled": false,
+          "Shared Hit Blocks": 477,
+          "Shared Read Blocks": 0,
+          "Shared Dirtied Blocks": 0,
+          "Shared Written Blocks": 0,
+          "Local Hit Blocks": 0,
+          "Local Read Blocks": 0,
+          "Local Dirtied Blocks": 0,
+          "Local Written Blocks": 0,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 0,
+          "Plans": [
+            {
+              "Node Type": "Sort",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 729.66,
+              "Total Cost": 729.91,
+              "Plan Rows": 100,
+              "Plan Width": 32,
+              "Actual Startup Time": 0.814,
+              "Actual Total Time": 0.816,
+              "Actual Rows": 20.0,
+              "Actual Loops": 1,
+              "Disabled": false,
+              "Sort Key": [
+                "updated_at DESC",
+                "id DESC"
+              ],
+              "Sort Method": "top-N heapsort",
+              "Sort Space Used": 27,
+              "Sort Space Type": "Memory",
+              "Shared Hit Blocks": 477,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0,
+              "Plans": [
+                {
+                  "Node Type": "Seq Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Relation Name": "np_posts",
+                  "Alias": "p",
+                  "Startup Cost": 0.0,
+                  "Total Cost": 727.0,
+                  "Plan Rows": 100,
+                  "Plan Width": 32,
+                  "Actual Startup Time": 0.013,
+                  "Actual Total Time": 0.797,
+                  "Actual Rows": 100.0,
+                  "Actual Loops": 1,
+                  "Disabled": false,
+                  "Filter": "(author_id = '1'::smallint)",
+                  "Rows Removed by Filter": 19900,
+                  "Shared Hit Blocks": 477,
+                  "Shared Read Blocks": 0,
+                  "Shared Dirtied Blocks": 0,
+                  "Shared Written Blocks": 0,
+                  "Local Hit Blocks": 0,
+                  "Local Read Blocks": 0,
+                  "Local Dirtied Blocks": 0,
+                  "Local Written Blocks": 0,
+                  "Temp Read Blocks": 0,
+                  "Temp Written Blocks": 0
+                }
+              ]
+            }
+          ]
+        },
+        "Planning": {
+          "Shared Hit Blocks": 0,
+          "Shared Read Blocks": 0,
+          "Shared Dirtied Blocks": 0,
+          "Shared Written Blocks": 0,
+          "Local Hit Blocks": 0,
+          "Local Read Blocks": 0,
+          "Local Dirtied Blocks": 0,
+          "Local Written Blocks": 0,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 0
+        },
+        "Planning Time": 0.05,
+        "Triggers": [],
+        "Execution Time": 0.824
+      },
+      {
+        "Plan": {
+          "Node Type": "Limit",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 729.66,
+          "Total Cost": 729.71,
+          "Plan Rows": 20,
+          "Plan Width": 32,
+          "Actual Startup Time": 0.782,
+          "Actual Total Time": 0.783,
+          "Actual Rows": 20.0,
+          "Actual Loops": 1,
+          "Disabled": false,
+          "Shared Hit Blocks": 477,
+          "Shared Read Blocks": 0,
+          "Shared Dirtied Blocks": 0,
+          "Shared Written Blocks": 0,
+          "Local Hit Blocks": 0,
+          "Local Read Blocks": 0,
+          "Local Dirtied Blocks": 0,
+          "Local Written Blocks": 0,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 0,
+          "Plans": [
+            {
+              "Node Type": "Sort",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 729.66,
+              "Total Cost": 729.91,
+              "Plan Rows": 100,
+              "Plan Width": 32,
+              "Actual Startup Time": 0.781,
+              "Actual Total Time": 0.782,
+              "Actual Rows": 20.0,
+              "Actual Loops": 1,
+              "Disabled": false,
+              "Sort Key": [
+                "updated_at DESC",
+                "id DESC"
+              ],
+              "Sort Method": "top-N heapsort",
+              "Sort Space Used": 27,
+              "Sort Space Type": "Memory",
+              "Shared Hit Blocks": 477,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0,
+              "Plans": [
+                {
+                  "Node Type": "Seq Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Relation Name": "np_posts",
+                  "Alias": "p",
+                  "Startup Cost": 0.0,
+                  "Total Cost": 727.0,
+                  "Plan Rows": 100,
+                  "Plan Width": 32,
+                  "Actual Startup Time": 0.013,
+                  "Actual Total Time": 0.763,
+                  "Actual Rows": 100.0,
+                  "Actual Loops": 1,
+                  "Disabled": false,
+                  "Filter": "(author_id = '1'::smallint)",
+                  "Rows Removed by Filter": 19900,
+                  "Shared Hit Blocks": 477,
+                  "Shared Read Blocks": 0,
+                  "Shared Dirtied Blocks": 0,
+                  "Shared Written Blocks": 0,
+                  "Local Hit Blocks": 0,
+                  "Local Read Blocks": 0,
+                  "Local Dirtied Blocks": 0,
+                  "Local Written Blocks": 0,
+                  "Temp Read Blocks": 0,
+                  "Temp Written Blocks": 0
+                }
+              ]
+            }
+          ]
+        },
+        "Planning": {
+          "Shared Hit Blocks": 0,
+          "Shared Read Blocks": 0,
+          "Shared Dirtied Blocks": 0,
+          "Shared Written Blocks": 0,
+          "Local Hit Blocks": 0,
+          "Local Read Blocks": 0,
+          "Local Dirtied Blocks": 0,
+          "Local Written Blocks": 0,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 0
+        },
+        "Planning Time": 0.046,
+        "Triggers": [],
+        "Execution Time": 0.792
+      }
+    ],
+    "after": [
+      {
+        "Plan": {
+          "Node Type": "Limit",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 0.29,
+          "Total Cost": 74.23,
+          "Plan Rows": 20,
+          "Plan Width": 32,
+          "Actual Startup Time": 0.007,
+          "Actual Total Time": 0.015,
+          "Actual Rows": 20.0,
+          "Actual Loops": 1,
+          "Disabled": false,
+          "Shared Hit Blocks": 22,
+          "Shared Read Blocks": 0,
+          "Shared Dirtied Blocks": 0,
+          "Shared Written Blocks": 0,
+          "Local Hit Blocks": 0,
+          "Local Read Blocks": 0,
+          "Local Dirtied Blocks": 0,
+          "Local Written Blocks": 0,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 0,
+          "Plans": [
+            {
+              "Node Type": "Index Scan",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Scan Direction": "Forward",
+              "Index Name": "np_posts_author_updated_idx",
+              "Relation Name": "np_posts",
+              "Alias": "p",
+              "Startup Cost": 0.29,
+              "Total Cost": 369.99,
+              "Plan Rows": 100,
+              "Plan Width": 32,
+              "Actual Startup Time": 0.006,
+              "Actual Total Time": 0.013,
+              "Actual Rows": 20.0,
+              "Actual Loops": 1,
+              "Disabled": false,
+              "Index Cond": "(author_id = '1'::smallint)",
+              "Rows Removed by Index Recheck": 0,
+              "Index Searches": 1,
+              "Shared Hit Blocks": 22,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0
+            }
+          ]
+        },
+        "Planning": {
+          "Shared Hit Blocks": 0,
+          "Shared Read Blocks": 0,
+          "Shared Dirtied Blocks": 0,
+          "Shared Written Blocks": 0,
+          "Local Hit Blocks": 0,
+          "Local Read Blocks": 0,
+          "Local Dirtied Blocks": 0,
+          "Local Written Blocks": 0,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 0
+        },
+        "Planning Time": 0.063,
+        "Triggers": [],
+        "Execution Time": 0.021
+      },
+      {
+        "Plan": {
+          "Node Type": "Limit",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 0.29,
+          "Total Cost": 74.23,
+          "Plan Rows": 20,
+          "Plan Width": 32,
+          "Actual Startup Time": 0.005,
+          "Actual Total Time": 0.012,
+          "Actual Rows": 20.0,
+          "Actual Loops": 1,
+          "Disabled": false,
+          "Shared Hit Blocks": 22,
+          "Shared Read Blocks": 0,
+          "Shared Dirtied Blocks": 0,
+          "Shared Written Blocks": 0,
+          "Local Hit Blocks": 0,
+          "Local Read Blocks": 0,
+          "Local Dirtied Blocks": 0,
+          "Local Written Blocks": 0,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 0,
+          "Plans": [
+            {
+              "Node Type": "Index Scan",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Scan Direction": "Forward",
+              "Index Name": "np_posts_author_updated_idx",
+              "Relation Name": "np_posts",
+              "Alias": "p",
+              "Startup Cost": 0.29,
+              "Total Cost": 369.99,
+              "Plan Rows": 100,
+              "Plan Width": 32,
+              "Actual Startup Time": 0.005,
+              "Actual Total Time": 0.01,
+              "Actual Rows": 20.0,
+              "Actual Loops": 1,
+              "Disabled": false,
+              "Index Cond": "(author_id = '1'::smallint)",
+              "Rows Removed by Index Recheck": 0,
+              "Index Searches": 1,
+              "Shared Hit Blocks": 22,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0
+            }
+          ]
+        },
+        "Planning": {
+          "Shared Hit Blocks": 0,
+          "Shared Read Blocks": 0,
+          "Shared Dirtied Blocks": 0,
+          "Shared Written Blocks": 0,
+          "Local Hit Blocks": 0,
+          "Local Read Blocks": 0,
+          "Local Dirtied Blocks": 0,
+          "Local Written Blocks": 0,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 0
+        },
+        "Planning Time": 0.047,
+        "Triggers": [],
+        "Execution Time": 0.017
+      },
+      {
+        "Plan": {
+          "Node Type": "Limit",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 0.29,
+          "Total Cost": 74.23,
+          "Plan Rows": 20,
+          "Plan Width": 32,
+          "Actual Startup Time": 0.005,
+          "Actual Total Time": 0.011,
+          "Actual Rows": 20.0,
+          "Actual Loops": 1,
+          "Disabled": false,
+          "Shared Hit Blocks": 22,
+          "Shared Read Blocks": 0,
+          "Shared Dirtied Blocks": 0,
+          "Shared Written Blocks": 0,
+          "Local Hit Blocks": 0,
+          "Local Read Blocks": 0,
+          "Local Dirtied Blocks": 0,
+          "Local Written Blocks": 0,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 0,
+          "Plans": [
+            {
+              "Node Type": "Index Scan",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Scan Direction": "Forward",
+              "Index Name": "np_posts_author_updated_idx",
+              "Relation Name": "np_posts",
+              "Alias": "p",
+              "Startup Cost": 0.29,
+              "Total Cost": 369.99,
+              "Plan Rows": 100,
+              "Plan Width": 32,
+              "Actual Startup Time": 0.005,
+              "Actual Total Time": 0.009,
+              "Actual Rows": 20.0,
+              "Actual Loops": 1,
+              "Disabled": false,
+              "Index Cond": "(author_id = '1'::smallint)",
+              "Rows Removed by Index Recheck": 0,
+              "Index Searches": 1,
+              "Shared Hit Blocks": 22,
+              "Shared Read Blocks": 0,
+              "Shared Dirtied Blocks": 0,
+              "Shared Written Blocks": 0,
+              "Local Hit Blocks": 0,
+              "Local Read Blocks": 0,
+              "Local Dirtied Blocks": 0,
+              "Local Written Blocks": 0,
+              "Temp Read Blocks": 0,
+              "Temp Written Blocks": 0
+            }
+          ]
+        },
+        "Planning": {
+          "Shared Hit Blocks": 0,
+          "Shared Read Blocks": 0,
+          "Shared Dirtied Blocks": 0,
+          "Shared Written Blocks": 0,
+          "Local Hit Blocks": 0,
+          "Local Read Blocks": 0,
+          "Local Dirtied Blocks": 0,
+          "Local Written Blocks": 0,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 0
+        },
+        "Planning Time": 0.042,
+        "Triggers": [],
+        "Execution Time": 0.016
+      }
+    ]
+  },
+  "smtp": {
+    "fixture": "Windows amd64, 3 runs, 16 KiB message body; local formatter only",
+    "before": [
+      {
+        "name": "BenchmarkFormatMessageFullBody",
+        "ns/op": 312118.0,
+        "B/op": 3563696,
+        "allocs/op": 294
+      },
+      {
+        "name": "BenchmarkFormatMessageFullBody",
+        "ns/op": 309222.0,
+        "B/op": 3563696,
+        "allocs/op": 294
+      },
+      {
+        "name": "BenchmarkFormatMessageFullBody",
+        "ns/op": 295338.0,
+        "B/op": 3563696,
+        "allocs/op": 294
+      }
+    ],
+    "after": [
+      {
+        "name": "BenchmarkFormatMessageFullBody",
+        "ns/op": 15756.0,
+        "B/op": 74160,
+        "allocs/op": 7
+      },
+      {
+        "name": "BenchmarkFormatMessageFullBody",
+        "ns/op": 15774.0,
+        "B/op": 74160,
+        "allocs/op": 7
+      },
+      {
+        "name": "BenchmarkFormatMessageFullBody",
+        "ns/op": 15368.0,
+        "B/op": 74160,
+        "allocs/op": 7
+      }
+    ]
+  },
+  "couponList": {
+    "fixture": "250 coupons and 10,000 claims; Windows amd64; one CPU",
+    "before": [
+      {
+        "name": "BenchmarkShopCouponListDense",
+        "ns/op": 48305043.0,
+        "B/op": 196680,
+        "allocs/op": 12
+      },
+      {
+        "name": "BenchmarkShopCouponListDense",
+        "ns/op": 49820871.0,
+        "B/op": 196680,
+        "allocs/op": 12
+      },
+      {
+        "name": "BenchmarkShopCouponListDense",
+        "ns/op": 47194200.0,
+        "B/op": 196680,
+        "allocs/op": 12
+      }
+    ],
+    "after": [
+      {
+        "name": "BenchmarkShopCouponListDense",
+        "ns/op": 467141.0,
+        "B/op": 218480,
+        "allocs/op": 15
+      },
+      {
+        "name": "BenchmarkShopCouponListDense",
+        "ns/op": 417568.0,
+        "B/op": 218480,
+        "allocs/op": 15
+      },
+      {
+        "name": "BenchmarkShopCouponListDense",
+        "ns/op": 397431.0,
+        "B/op": 218480,
+        "allocs/op": 15
+      }
+    ]
+  },
+  "fanoutReceipt": {
+    "caller": "ObservePluginActivity",
+    "fixture": "512 active records with 2048-byte payload strings, 512 archived records, one frozen subscription. Local file storage on Windows, 5 runs of 12 iterations per sub-benchmark.",
+    "beforeReceiptSHA256": "6163d80a4a2b8cd22f3f0f9521746dd4f04e3594fcc32ffacf9c8910579032ff",
+    "afterReceiptSHA256": "5a22b2eba6020320fd97400a185324a4d3f820ffdf1ba4926849429020e6e1b3",
+    "cancellation": "A fallback store returned its snapshot just after cancelling the caller. The old lookup returned found=true with a nil error. The new read discards that snapshot and reports context.Canceled.",
+    "functional": "20 top-level package tests passed, including active and archived replay, recipient isolation, maintenance, and cancellation. The fixture uses the actual file backend for the benchmark. The cancellation test uses a controlled backend.",
+    "cost": "File integrity still reads and hashes all snapshot bytes. The figures describe the receipt lookup only and do not measure a complete outbox delivery.",
+    "medians": {
+      "fanout-benchmark-before.txt": {
+        "hit": {
+          "nsPerOp": 1896000,
+          "bytesPerOp": 1663077,
+          "allocsPerOp": 1716
+        },
+        "miss": {
+          "nsPerOp": 2409483,
+          "bytesPerOp": 1663040,
+          "allocsPerOp": 1715
+        }
+      },
+      "fanout-benchmark-after.txt": {
+        "hit": {
+          "nsPerOp": 1625042,
+          "bytesPerOp": 144936,
+          "allocsPerOp": 166
+        },
+        "miss": {
+          "nsPerOp": 1577958,
+          "bytesPerOp": 144872,
+          "allocsPerOp": 165
+        }
+      }
+    }
+  },
+  "memoryObjectOpen": {
+    "sizeBytes": 1048576,
+    "before": [
+      {
+        "name": "BenchmarkOpenMemoryObjectSnapshot-32",
+        "ns/op": 107320.0,
+        "B/op": 1048769,
+        "allocs/op": 3
+      }
+    ],
+    "after": [
+      {
+        "name": "BenchmarkOpenMemoryObjectSnapshot-32",
+        "ns/op": 490.0,
+        "B/op": 56,
+        "allocs/op": 2
+      }
+    ]
+  }
+}

@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strings"
@@ -11,13 +12,13 @@ type homeSlide struct {
 	Title, Summary, Image, URL string
 }
 
-func (s *Server) homeEntryCards(values map[string]any) []homeLink {
+func (s *Server) homeEntryCards(ctx context.Context, values map[string]any) []homeLink {
 	var result []homeLink
 	for i := 1; i <= 4; i++ {
 		prefix := fmt.Sprintf("home_entry_%d_", i)
 		title := strings.TrimSpace(homeString(values, prefix+"title", ""))
 		link := strings.TrimSpace(homeString(values, prefix+"url", ""))
-		if title == "" || link == "" || !s.moduleURLAvailable(link) {
+		if title == "" || link == "" || !s.moduleURLAvailableContext(ctx, link) {
 			continue
 		}
 		result = append(result, homeLink{Title: title, URL: link, Icon: homeString(values, prefix+"icon", "compass")})
@@ -25,7 +26,7 @@ func (s *Server) homeEntryCards(values map[string]any) []homeLink {
 	return result
 }
 
-func (s *Server) homeCreativeContent(values map[string]any) ([]homeSlide, []homeLink) {
+func (s *Server) homeCreativeContent(ctx context.Context, values map[string]any) ([]homeSlide, []homeLink) {
 	var slides []homeSlide
 	for i := 1; i <= 4; i++ {
 		prefix := fmt.Sprintf("home_slide_%d_", i)
@@ -35,7 +36,7 @@ func (s *Server) homeCreativeContent(values map[string]any) ([]homeSlide, []home
 			continue
 		}
 		link := homeString(values, prefix+"url", "")
-		if !s.moduleURLAvailable(link) {
+		if !s.moduleURLAvailableContext(ctx, link) {
 			link = ""
 		}
 		slides = append(slides, homeSlide{Index: len(slides) + 1, Title: title, Summary: homeString(values, prefix+"summary", ""), Image: image, URL: link})

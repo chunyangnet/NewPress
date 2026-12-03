@@ -39,26 +39,76 @@ for (const name of selected) {
       const next = sample(); stable = next === previous ? stable + 1 : 0; previous = next;
     }
   });
-  let late;
+  let late, previewCSSFails = true;
+  await page.route('**/chunnel-home-search*.css?**', route => previewCSSFails
+    ? route.fulfill({ status: 503, body: '' }) : route.continue());
   await page.route('**/api/v1/posts?**', async route => {
     const term = new URL(route.request().url()).searchParams.get('q');
     if (!term) return route.continue();
     queries.push(term);
-    const fulfill = () => route.fulfill({ contentType: 'application/json', body: JSON.stringify({
-      items: [{ slug: 'browser-story', title: term + '：前端交互验收', author_name: '验收' }], total: 1,
-    }) });
+    const items = term === '手机预览' ? Array.from({ length: 5 }, (_, i) => ({ slug: 'browser-story-' + i, title: '手机预览 · 第 ' + (i + 1) + ' 篇文章', author_name: '验收' }))
+      : [{ slug: 'browser-story', title: term + '：前端交互验收', author_name: '验收' }];
+    const fulfill = () => route.fulfill({ json: { items, total: items.length } });
     if (term === '迟到') { late = fulfill; return; }
     if (term === '失败') return route.fulfill({ status: 503, contentType: 'application/json', body: '{}' });
     return fulfill();
   });
   try {
     assert.equal((await context.request.post(fixture.url + '/fixture/style/classic')).status(), 204);
+    for (const outcome of ['success', 'failure']) {
+      const detached = await context.newPage();
+      try {
+        let pending;
+        detached.on('pageerror', error => errors.push(error.message));
+        await detached.route('**/cookie-dialog.css*', route => { pending = route; });
+        await detached.goto(fixture.url + '/'); await detached.waitForLoadState('networkidle');
+        const opener = detached.locator('[data-cookie-consent] [data-cookie-open]');
+        await opener.click();
+        const deadline = Date.now() + 12000;
+        while (!pending) { if (Date.now() > deadline) throw Error('Detached Cookie control did not request CSS'); await detached.waitForTimeout(25); }
+        await opener.evaluate(node => { window.detachedCookieOpener = node; node.remove(); });
+        if (outcome === 'success') await pending.continue();
+        else await pending.fulfill({ status: 503, body: '' });
+        await detached.locator('[data-home-feature-status]').waitFor({ state: 'hidden' });
+        assert.equal(await detached.evaluate(() => window.detachedCookieOpener.hasAttribute('aria-busy')), false);
+        assert.equal(await detached.locator('[data-cookie-dialog]').evaluate(node => node.open), false);
+      } finally { await detached.close(); }
+    }
+    check('Removed Cookie controls release busy state and loading feedback after both stylesheet success and failure.');
     await visit('/');
-    assert.deepEqual(await page.evaluate(() => [typeof window.ChunnelScroll.keep, typeof window.ChunnelColorMode.set]), ['function', 'function']);
+    assert.deepEqual(await page.evaluate(() => [typeof window.ChunnelScroll, typeof window.ChunnelColorMode.set]), ['undefined', 'function']);
     assert.equal(scripts.some(path => /chunnel-home-(search|features)\.js/.test(path)), false);
     assert.equal(await page.locator('[data-cookie-consent]').isVisible(), true);
     assert.equal(await page.evaluate(() => window.NewPressCookieConsent.allowsAnalytics()), false);
     check('Initial classic homepage initializes shared controls without downloading interactive features or quick search.');
+
+    let cookieCSS = 'fail', pendingCookie, cookieRequests = 0;
+    await page.route('**/cookie-dialog.css*', route => {
+      cookieRequests++;
+      if (cookieCSS === 'fail') return route.fulfill({ status: 503, body: '' });
+      if (cookieCSS === 'hold') { pendingCookie = route; return; }
+      return route.continue();
+    });
+    assert.equal(cookieRequests, 0);
+    await page.locator('[data-cookie-consent] [data-cookie-open]').click();
+    await page.locator('[data-home-feature-status]').getByText('加载失败，请重试。').waitFor();
+    assert.equal(await page.locator('[data-cookie-dialog]').evaluate(node => node.open), false);
+    assert.equal(await page.evaluate(() => !!window.ChunnelHomeFeaturesReady || window.NewPressCookieConsent.allowsAnalytics()), false);
+    cookieCSS = 'hold';
+    await page.locator('[data-home-feature-status] button').first().click();
+    const cookieDeadline = Date.now() + 12000;
+    while (!pendingCookie) { if (Date.now() > cookieDeadline) throw Error('Cookie CSS retry was not requested'); await page.waitForTimeout(25); }
+    assert.equal(new URL(pendingCookie.request().url()).searchParams.get('_chunnel_retry'), '1');
+    await page.keyboard.press('Escape');
+    await pendingCookie.continue(); await page.waitForLoadState('networkidle');
+    assert.equal(await page.locator('[data-cookie-dialog]').evaluate(node => node.open), false);
+    cookieCSS = 'pass';
+    await page.locator('[data-cookie-consent] [data-cookie-open]').click();
+    await page.locator('[data-cookie-dialog][open]').waitFor();
+    assert.equal(cookieRequests, 2);
+    assert.equal(await page.evaluate(() => !!window.ChunnelHomeFeaturesReady), false);
+    await page.keyboard.press('Escape'); await page.locator('[data-cookie-dialog][open]').waitFor({ state: 'hidden' });
+    check('Cookie dialog CSS failure retries independently; Escape cancels late opening and consent remains unchanged.');
 
     await page.locator('[data-cookie-consent] [data-cookie-reject]').click();
     await page.reload(); await page.waitForLoadState('networkidle');
@@ -79,7 +129,16 @@ for (const name of selected) {
     await page.evaluate(() => scrollTo(0, 0)); await settled();
     await page.keyboard.press('/');
     const input = page.locator('[data-search-input]');
+    await page.locator('[data-home-search-status]').getByText('预览失败，可回车搜索。').waitFor();
+    assert.equal(await page.evaluate(() => window.ChunnelSearchReady), undefined);
+    await input.fill('保留关键词');
+    assert.equal(await page.locator('[data-search-box]').getAttribute('action'), '/explore/');
+    previewCSSFails = false;
+    await page.locator('[data-home-search-status] button').click();
     await page.waitForFunction(() => window.ChunnelSearchReady === true);
+    assert.equal(await input.inputValue(), '保留关键词');
+    await input.fill('');
+    check('Failed preview CSS keeps the keyword and native search; retry initializes results only after stylesheet recovery.');
     const requestsBefore = queries.length;
     await input.evaluate(node => {
       node.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
@@ -120,7 +179,40 @@ for (const name of selected) {
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('[data-nav-toggle]').getAttribute('aria-expanded'), 'false');
     assert.equal((await context.request.post(fixture.url + '/fixture/style/liquid-glass')).status(), 204);
+    await page.evaluate(() => localStorage.removeItem('newpress_cookie_consent_v1'));
+    await context.clearCookies({name: 'newpress_cookie_consent_v1'});
     await visit('/'); await page.locator('.mobile-bottom-nav .nav-lens').waitFor();
+    // Check a full suggestion list on a short screen while the consent choices are visible.
+    const surface = [];
+    await page.setViewportSize({ width: 390, height: 640 });
+    await page.locator('.header-search-toggle').click();
+    await input.fill('手机预览');
+    await page.waitForFunction(() => document.querySelectorAll('.search-preview-result').length === 5);
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(theme => window.ChunnelColorMode.set(theme), theme);
+      await settled();
+      const result = await page.locator('.search-preview').evaluate(panel => {
+        const css = getComputedStyle(panel), ctx = document.createElement('canvas').getContext('2d');
+        ctx.fillStyle = css.backgroundColor; ctx.fillRect(0, 0, 1, 1);
+        const cookie = document.querySelector('[data-cookie-consent]');
+        return { color: css.backgroundColor, alpha: ctx.getImageData(0, 0, 1, 1).data[3], bottom: panel.getBoundingClientRect().bottom,
+          bannerTop: cookie && !cookie.hidden ? cookie.getBoundingClientRect().top : null, scrollable: panel.scrollHeight > panel.clientHeight };
+      });
+      surface.push({theme, ...result});
+      await page.screenshot({path: resolve(directory, `${name}-glass-search-${theme}.png`)});
+    }
+    await writeFile(resolve(directory, name + '-search-surface.json'), JSON.stringify(surface, null, 2) + '\n');
+    for (const row of surface) {
+      assert.equal(row.alpha, 255, `${row.theme} suggestions need an opaque reading surface`);
+      assert.ok(row.bannerTop !== null && row.bottom <= row.bannerTop, JSON.stringify(row));
+      assert.ok(row.scrollable);
+    }
+    await page.locator('.search-preview-footer a').scrollIntoViewIfNeeded();
+    await page.locator('.search-preview-footer a').click({trial:true});
+    await page.keyboard.press('Escape');
+    await page.locator('[data-cookie-consent] [data-cookie-reject]').click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    check('Short glass phone retains an opaque light/dark search list and a reachable full-search link above consent.');
     await page.evaluate(() => {
       window.__navActivations = [];
       document.addEventListener('click', event => {
@@ -138,6 +230,29 @@ for (const name of selected) {
     assert.equal(await page.locator('.mobile-bottom-nav').evaluate(node => node.classList.contains('is-dragging')), false);
     check('Classic mobile menu closes by keyboard; glass drag activates once and releases its capture.');
 
+    // The same pointer source is also bundled into the ordinary public shell.
+    await visit('/explore/'); await page.locator('.mobile-bottom-nav .nav-lens').waitFor();
+    await page.evaluate(() => {
+      window.__navActivations = [];
+      document.addEventListener('click', event => {
+        const target = event.target instanceof Element && event.target.closest('.mobile-bottom-nav a');
+        if (target) { window.__navActivations.push(target.getAttribute('href')); event.preventDefault(); }
+      }, true);
+    });
+    const publicLinks = page.locator('.mobile-bottom-nav a:not(.mobile-create)');
+    const publicFirst = await publicLinks.nth(0).boundingBox(), publicSecond = await publicLinks.nth(1).boundingBox();
+    assert.ok(publicFirst && publicSecond);
+    await page.mouse.move(publicFirst.x + publicFirst.width / 2, publicFirst.y + publicFirst.height / 2); await page.mouse.down();
+    await page.mouse.move(publicSecond.x + publicSecond.width / 2, publicSecond.y + publicSecond.height / 2, { steps: 6 }); await page.mouse.up();
+    assert.equal(await page.evaluate(() => window.__navActivations.length), 1);
+    assert.equal(await page.locator('.mobile-bottom-nav').evaluate(node => node.classList.contains('is-dragging')), false);
+    await publicLinks.first().focus(); await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => window.__navActivations.length), 2);
+    check('Explore uses the shared generated glass shell: one drag activation, released capture and an independent keyboard activation.');
+    await visit('/'); await page.locator('.mobile-bottom-nav .nav-lens').waitFor();
+
+    await page.locator('#latest .home-view-switch a:not([aria-current])').first().click();
+    await page.waitForFunction(() => window.ChunnelScroll && !document.querySelector('#latest').hasAttribute('aria-busy'));
     await page.evaluate(() => scrollTo(0, 400));
     const kept = await page.evaluate(() => {
       const before = scrollY;

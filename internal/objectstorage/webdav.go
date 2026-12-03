@@ -117,6 +117,9 @@ func (b *webDAVBackend) ensureDirectories(ctx context.Context, key string) error
 		if cached {
 			continue
 		}
+		if err := checkFileAccess(ctx); err != nil {
+			return err
+		}
 		u, err := b.objectURL(directory)
 		if err != nil {
 			return err
@@ -159,8 +162,8 @@ func (b *webDAVBackend) Put(ctx context.Context, key string, body io.ReadSeeker,
 	if err != nil {
 		return err
 	}
-	if body == nil || info.Size < 0 {
-		return errors.New("WebDAV 上传数据或长度无效")
+	if err := validateUploadBody(body, info); err != nil {
+		return err
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := b.ensureDirectories(ctx, key); err != nil {
@@ -180,6 +183,9 @@ func (b *webDAVBackend) Put(ctx context.Context, key string, body io.ReadSeeker,
 			req.Body = http.NoBody
 		}
 		req.Header.Set("Content-Type", info.ContentType)
+		if err := checkFileAccess(ctx); err != nil {
+			return err
+		}
 		resp, err := b.client.Do(req)
 		if err != nil {
 			return davRequestError(ctx, err)
@@ -358,7 +364,13 @@ func (b *webDAVBackend) Open(ctx context.Context, key string) (io.ReadCloser, Ob
 		}
 		switch resp.StatusCode {
 		case http.StatusOK:
-			return resp.Body, ObjectInfo{Size: resp.ContentLength, ContentType: resp.Header.Get("Content-Type"), ETag: resp.Header.Get("ETag")}, nil
+			etag := resp.Header.Get("ETag")
+			if redirects != 0 {
+				// The signed download target is a different resource; its ETag
+				// cannot authorize a conditional DELETE of the original DAV URI.
+				etag = ""
+			}
+			return resp.Body, ObjectInfo{Size: resp.ContentLength, ContentType: resp.Header.Get("Content-Type"), ETag: etag}, nil
 		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 			target, err := resp.Location()
 			closeDAVResponse(resp)

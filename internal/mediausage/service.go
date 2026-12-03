@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"newpress.local/newpress/internal/assetref"
@@ -17,6 +16,7 @@ import (
 	"newpress.local/newpress/internal/content"
 	"newpress.local/newpress/internal/media"
 	"newpress.local/newpress/internal/navigation"
+	"newpress.local/newpress/internal/settingswrite"
 	"newpress.local/newpress/internal/site"
 	"newpress.local/newpress/internal/theme"
 )
@@ -38,7 +38,7 @@ const (
 )
 
 type Service struct {
-	gate       sync.RWMutex
+	gate       storeRWMutex
 	library    *media.Manager
 	content    content.Repository
 	navigation navigation.Store
@@ -89,13 +89,11 @@ type Report struct {
 
 func New(library *media.Manager, posts content.Repository, menus navigation.Store, settings *site.Manager, themes *theme.Manager, publicURL string) *Service {
 	s := &Service{library: library, content: posts, navigation: menus, settings: settings, themes: themes, resolver: assetref.New(publicURL)}
-	settings.SetSaveGuard(func(candidate site.Settings) (func(), map[string]string, error) {
-		release, fields := s.hold(s.siteFields(candidate))
-		return release, fields, nil
+	settings.SetSaveGuardContext(func(ctx context.Context, candidate site.Settings) (func(), map[string]string, error) {
+		return s.holdContext(ctx, s.siteFields(candidate))
 	})
-	themes.SetSaveGuard(func(candidate map[string]any) (func(), map[string]string, error) {
-		release, fields := s.hold(s.resolver.Values(candidate))
-		return release, fields, nil
+	themes.SetSaveGuardContext(func(ctx context.Context, candidate map[string]any) (func(), map[string]string, error) {
+		return s.holdContext(ctx, s.resolver.Values(candidate))
 	})
 	return s
 }
@@ -120,14 +118,28 @@ func (s *Service) HoldValues(values map[string]any) (func(), map[string]string) 
 	return s.hold(s.resolver.Values(values))
 }
 
+func (s *Service) HoldValuesContext(ctx context.Context, values map[string]any) (func(), map[string]string, error) {
+	return s.holdContext(ctx, s.resolver.Values(values))
+}
+
 // HoldAvatar prevents a deletion racing a profile write. Callers must release
 // the lease after the persistent user update, including on failure.
 func (s *Service) HoldAvatar(id int64) (func(), error) {
-	s.gate.RLock()
+	return s.HoldAvatarContext(context.Background(), id)
+}
+
+func (s *Service) HoldAvatarContext(ctx context.Context, id int64) (func(), error) {
+	if err := s.gate.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	if id == 0 {
 		return s.gate.RUnlock, nil
 	}
-	item, err := s.library.Get(id)
+	item, err := s.library.GetContext(ctx, id)
+	if ctx.Err() != nil {
+		s.gate.RUnlock()
+		return nil, ctx.Err()
+	}
 	if err != nil || item.Status() != media.StatusActive || item.Kind != media.KindImage {
 		s.gate.RUnlock()
 		return nil, media.ErrInvalidInput
@@ -136,20 +148,42 @@ func (s *Service) HoldAvatar(id int64) (func(), error) {
 }
 
 func (s *Service) hold(fields assetref.Fields) (func(), map[string]string) {
-	s.gate.RLock()
-	return s.gate.RUnlock, s.validate(fields)
+	release, invalid, _ := s.holdContext(context.Background(), fields)
+	return release, invalid
 }
 
-// validate runs under a resource lease. A deletion that wins first causes a
+func (s *Service) holdContext(ctx context.Context, fields assetref.Fields) (func(), map[string]string, error) {
+	if err := s.gate.RLockContext(ctx); err != nil {
+		return nil, nil, err
+	}
+	if err := settingswrite.Check(ctx); err != nil {
+		s.gate.RUnlock()
+		return nil, nil, err
+	}
+	invalid, err := s.validateContext(ctx, fields)
+	if err != nil {
+		s.gate.RUnlock()
+		return nil, nil, err
+	}
+	return s.gate.RUnlock, invalid, nil
+}
+
+// validateContext runs under a resource lease. A deletion that wins first causes a
 // stale writer to fail validation; a writer that wins first blocks deletion.
-func (s *Service) validate(fields assetref.Fields) map[string]string {
+func (s *Service) validateContext(ctx context.Context, fields assetref.Fields) (map[string]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	invalid := make(map[string]string)
 	checked := make(map[string]bool)
 	for field, links := range fields {
 		for _, link := range links {
 			valid, exists := checked[link.Path]
 			if !exists {
-				item, err := s.library.Get(link.ID)
+				item, err := s.library.GetContext(ctx, link.ID)
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
 				valid = err == nil && item.Status() == media.StatusActive && item.PublicURL == link.Path
 				checked[link.Path] = valid
 			}
@@ -158,18 +192,26 @@ func (s *Service) validate(fields assetref.Fields) map[string]string {
 			}
 		}
 	}
-	return invalid
+	return invalid, ctx.Err()
 }
 
 func (s *Service) siteFields(settings site.Settings) assetref.Fields {
-	return s.resolver.Values(map[string]any{
+	fields := s.resolver.Values(map[string]any{
 		"site_icon_url":        settings.Identity.IconURL,
 		"social_default_image": settings.Identity.SocialDefaultImage,
 	})
+	if footer := settings.IntegrationValues().FooterHTML; footer != "" {
+		fields["footer_html"] = s.resolver.HTML(footer, "/")
+	}
+	return fields
 }
 
 func (s *Service) Report(ctx context.Context, item media.Item, access Access, offset int) (Report, error) {
-	s.gate.RLock()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := s.gate.RLockContext(ctx); err != nil {
+		return Report{}, err
+	}
 	defer s.gate.RUnlock()
 	return s.report(ctx, item, access, offset)
 }
@@ -219,7 +261,7 @@ func (s *Service) report(ctx context.Context, item media.Item, access Access, of
 		return Report{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	for _, field := range s.siteFields(s.settings.Snapshot().Settings).Matching(item.PublicURL) {
-		title := map[string]string{"site_icon_url": "站点图标", "social_default_image": "默认分享图片"}[field]
+		title := map[string]string{"site_icon_url": "站点图标", "social_default_image": "默认分享图片", "footer_html": "页脚补充内容"}[field]
 		add(Reference{Source: SourceSite, Title: title, Fields: []string{field}}, access.Settings)
 	}
 	themeSettings := s.themes.SettingsSnapshot()
@@ -275,6 +317,9 @@ func (s *Service) report(ctx context.Context, item media.Item, access Access, of
 			add(reference, access.Settings)
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return Report{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
 	report.HasMore = report.Visible > report.Offset+len(report.Items)
 	report.CheckedAt = time.Now().UTC()
 	return report, nil
@@ -289,16 +334,28 @@ func (s *Service) Trash(ctx context.Context, id, expectedVersion int64) error {
 }
 
 func (s *Service) Restore(ctx context.Context, id, expectedVersion int64) error {
-	s.gate.Lock()
+	if err := s.gate.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.gate.Unlock()
 	_, err := s.library.Restore(ctx, id, expectedVersion)
 	return err
 }
 
-func (s *Service) remove(ctx context.Context, id, expectedVersion int64, permanently bool) error {
-	s.gate.Lock()
+func (s *Service) remove(ctx context.Context, id, expectedVersion int64, permanently bool) (err error) {
+	defer func() {
+		if !errors.Is(err, ErrUnavailable) && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			err = fmt.Errorf("%w: %w", ErrUnavailable, err)
+		}
+	}()
+	if err := s.gate.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.gate.Unlock()
-	item, err := s.library.Get(id)
+	if err := media.CheckWriteAccess(ctx); err != nil {
+		return err
+	}
+	item, err := s.library.GetContext(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -322,9 +379,9 @@ func (s *Service) remove(ctx context.Context, id, expectedVersion int64, permane
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	if permanently {
-		return s.library.Delete(id, expectedVersion)
+		return s.library.DeleteContext(ctx, id, expectedVersion)
 	}
-	_, err = s.library.Trash(id, expectedVersion)
+	_, err = s.library.TrashContext(ctx, id, expectedVersion)
 	return err
 }
 

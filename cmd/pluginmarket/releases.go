@@ -3,7 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
+	"io"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -26,13 +26,17 @@ func decorateReleases(catalog *plugin.Catalog, channel string, compatible bool, 
 		if err != nil {
 			return err
 		}
-		f.Close()
-		if info.Size() > 16000 {
+		const maxNotesBytes = 16000
+		defer f.Close()
+		if info.Size() > maxNotesBytes {
 			return errors.New("release notes exceed 16000 bytes")
 		}
-		data, err := os.ReadFile(notesFile)
+		data, err := io.ReadAll(io.LimitReader(f, maxNotesBytes+1))
 		if err != nil {
 			return err
+		}
+		if len(data) > maxNotesBytes {
+			return errors.New("release notes exceed 16000 bytes")
 		}
 		notes = strings.TrimSpace(string(data))
 	}

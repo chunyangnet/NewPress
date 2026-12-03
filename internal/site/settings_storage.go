@@ -2,6 +2,7 @@ package site
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/settingswrite"
 )
 
 type document struct {
@@ -61,7 +63,7 @@ func validateStoredDocument(doc document) (Settings, time.Time, error) {
 }
 
 func decodeDocument(reader io.Reader) (document, error) {
-	limited := &io.LimitedReader{R: reader, N: maxDocumentBytes + 1}
+	limited := &io.LimitedReader{R: reader, N: MaxDocumentBytes + 1}
 	payload, err := io.ReadAll(limited)
 	if err != nil {
 		return document{}, err
@@ -69,8 +71,8 @@ func decodeDocument(reader io.Reader) (document, error) {
 	if len(payload) == 0 {
 		return document{}, errors.New("JSON document is empty")
 	}
-	if int64(len(payload)) > maxDocumentBytes {
-		return document{}, fmt.Errorf("JSON document exceeds %d bytes", maxDocumentBytes)
+	if int64(len(payload)) > MaxDocumentBytes {
+		return document{}, fmt.Errorf("JSON document exceeds %d bytes", MaxDocumentBytes)
 	}
 	if err := validateUniqueJSONObject(payload); err != nil {
 		return document{}, err
@@ -135,6 +137,13 @@ func decodeDocument(reader io.Reader) (document, error) {
 }
 
 func writeDocument(path string, doc document) error {
+	return writeDocumentContext(context.Background(), path, doc)
+}
+
+func writeDocumentContext(ctx context.Context, path string, doc document) error {
+	if err := settingswrite.Check(ctx); err != nil {
+		return err
+	}
 	encoded, err := encodeDocument(doc)
 	if err != nil {
 		return err
@@ -164,6 +173,9 @@ func writeDocument(path string, doc document) error {
 	if err := temporary.Close(); err != nil {
 		return fmt.Errorf("close temporary site settings: %w", err)
 	}
+	if err := settingswrite.Check(ctx); err != nil {
+		return err
+	}
 	if err := replaceFile(temporaryPath, path); err != nil {
 		return err
 	}
@@ -183,8 +195,8 @@ func encodeDocument(doc document) ([]byte, error) {
 	if err := encoder.Encode(doc); err != nil {
 		return nil, fmt.Errorf("encode site settings: %w", err)
 	}
-	if encoded.Len() > maxDocumentBytes {
-		return nil, fmt.Errorf("site settings document exceeds %d bytes", maxDocumentBytes)
+	if encoded.Len() > MaxDocumentBytes {
+		return nil, fmt.Errorf("site settings document exceeds %d bytes", MaxDocumentBytes)
 	}
 	return encoded.Bytes(), nil
 }

@@ -229,21 +229,25 @@ func (s *Service) RecoverWallet(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	attempted := false
 	for _, p := range st.WalletPayments {
 		if err = ctx.Err(); err != nil {
 			return err
 		}
 		if p.Status == "pending" || p.Status == "paid" {
 			if _, ok := st.Receipts[p.ID]; !ok {
+				attempted = true
 				if e := s.finishWallet(ctx, p, false); e != nil && !errors.Is(e, ErrState) {
 					return e
 				}
 			}
 		}
 	}
-	st, err = s.Backend.Read(ctx)
-	if err != nil {
-		return err
+	if attempted {
+		st, err = s.Backend.Read(ctx)
+		if err != nil {
+			return err
+		}
 	}
 	// Summarize receipts once; scanning the entire ledger for every refunded
 	// order would make the recurring recovery grow quadratically.

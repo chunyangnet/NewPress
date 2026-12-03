@@ -115,13 +115,17 @@ func ReferralAttribution(owner User, hash string, p ReferralPolicy, now time.Tim
 	if !p.Enabled || owner.Status != UserStatusActive {
 		return d, ReferralData{}, codeField("invitation_code", "邀请码已失效或邀请人已停用")
 	}
+	match := -1
 	for i, c := range d.Codes {
-		if RegistrationCodeHash(c.Code) != hash {
-			continue
+		if RegistrationCodeHash(c.Code) == hash {
+			if match != -1 {
+				return d, ReferralData{}, codeField("invitation_code", "邀请码归属不明确，请联系邀请人")
+			}
+			match = i
 		}
-		if RegistrationCodeStatus(c, now) != "active" {
-			break
-		}
+	}
+	if match >= 0 && RegistrationCodeStatus(d.Codes[match], now) == "active" {
+		i, c := match, d.Codes[match]
 		d.Codes[i].Used++
 		d.Codes[i].Version++
 		d.Codes[i].LastUsedAt = &now
@@ -139,6 +143,12 @@ type ReferralStore interface {
 	GenerateReferral(context.Context, int64, ReferralPolicy, time.Time) (ReferralData, error)
 	SetReferralCode(context.Context, int64, string, bool) error
 	ReferralUsers(context.Context, int64) ([]User, error)
+}
+
+// ReferralCounter avoids loading private account records just to display a
+// count. Older adapters can retain ReferralStore while adopting this projection.
+type ReferralCounter interface {
+	CountReferralUsers(context.Context, int64) (int, error)
 }
 
 func (m *Manager) GenerateReferral(ctx context.Context, id int64, p ReferralPolicy) (ReferralData, error) {
@@ -161,4 +171,15 @@ func (m *Manager) ReferralUsers(ctx context.Context, id int64) ([]User, error) {
 		return nil, ErrUserStoreNotAvailable
 	}
 	return s.ReferralUsers(ctx, id)
+}
+
+func (m *Manager) CountReferralUsers(ctx context.Context, id int64) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if counter, ok := m.users.(ReferralCounter); ok {
+		return counter.CountReferralUsers(ctx, id)
+	}
+	users, err := m.ReferralUsers(ctx, id)
+	return len(users), err
 }

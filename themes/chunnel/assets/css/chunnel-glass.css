@@ -162,6 +162,8 @@ html[data-style="liquid-glass"] :is(
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
   backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
 }
+/* The search panel sits over both text and pictures, even inside filtered headers. */
+html[data-style="liquid-glass"] .search-preview { --glass-overlay: var(--paper); --glass-blur: 0px; }
 html[data-style="liquid-glass"] :is(.modal-backdrop, .drawer-backdrop) { background: rgb(23 37 61 / 24%); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
 html[data-style="liquid-glass"] dialog.ui-drawer > section { top: 12px; right: 12px; bottom: 12px; }
 html[data-style="liquid-glass"] .floating-tools { padding: 5px; border-radius: 999px; }
@@ -250,7 +252,7 @@ html[data-style="liquid-glass"] .admin-login-submit { border-radius: var(--contr
   html[data-style="liquid-glass"] .site-footer { background: var(--paper); }
 }
 @media (prefers-reduced-motion: reduce) {
-  html[data-style="liquid-glass"] *, html[data-style="liquid-glass"] *::before, html[data-style="liquid-glass"] *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  html[data-style="liquid-glass"] *, html[data-style="liquid-glass"] *::before, html[data-style="liquid-glass"] *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
 }
 .theme-motion-minimal .mobile-bottom-nav .is-target > span, .theme-force-reduced-motion .mobile-bottom-nav .is-target > span { transform: none; }
 @media (prefers-reduced-motion: reduce) {

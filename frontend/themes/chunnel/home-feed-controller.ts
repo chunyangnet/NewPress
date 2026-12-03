@@ -6,7 +6,8 @@ export function createHomeFeed() {
   // Keep the previous results visible while a new view is fetched.
   const feedPanel = $('#latest');
   let feedRequest: AbortController | null = null;
-  let feedLocation = location.pathname + location.search;
+  let feedLocation = location.pathname + location.search + location.hash;
+  let resumeLocation: string | undefined;
   let feedScrollTimer: ReturnType<typeof setTimeout> | undefined;
   let badgeStyles: Promise<void> | null | undefined;
   const ensureBadgeStyles = (doc: Document, next: HTMLElement): Promise<void> => {
@@ -76,7 +77,7 @@ export function createHomeFeed() {
         const focusGroup = focusHref && active?.closest('nav')?.getAttribute('aria-label');
         panel.className = next.className;
         panel.innerHTML = next.innerHTML;
-        feedLocation = location.pathname + location.search;
+        feedLocation = location.pathname + location.search + location.hash;
         document.title = doc.title;
         window.ChunnelHome?.refreshFeed();
         // Replacing the list removes the keyboard's current control. Restore it
@@ -97,7 +98,9 @@ export function createHomeFeed() {
       if (scroll) placeFeed();
     } catch (error) {
       if (feedRequest !== request || request.signal.aborted && !deadline.timedOut) return;
-      if (mode === 'none') history.replaceState(history.state, '', feedLocation);
+      // A later click can replace a pending history visit. On failure, the
+      // address must still describe the old list that remains on screen.
+      if (location.pathname + location.search !== feedLocation.split('#')[0]) history.replaceState(history.state, '', feedLocation);
       window.ChunnelScroll?.error(panel, deadline.timedOut ? '加载超时，已保留当前列表，请再次点击重试。' : '内容加载失败，已保留当前列表，请再次点击重试。');
     } finally {
       deadline.dispose();
@@ -126,6 +129,7 @@ export function createHomeFeed() {
       history.pushState({ ...history.state }, '', target);
     }
     window.ChunnelScroll.keep(() => {
+      panel.querySelector('[data-navigation-error]')?.remove();
       feed.classList.toggle('home-feed-list', view === 'list');
       feed.classList.toggle('home-feed-grid', view === 'grid');
       panel.querySelectorAll<HTMLAnchorElement>('.home-view-switch a').forEach(link => {
@@ -138,7 +142,7 @@ export function createHomeFeed() {
         link.href = next.href;
       });
     }, traversal ? { top } : {});
-    feedLocation = location.pathname + location.search;
+    feedLocation = location.pathname + location.search + location.hash;
     rememberFeedScroll();
     history.scrollRestoration = 'auto';
     return true;
@@ -162,14 +166,24 @@ export function createHomeFeed() {
       if (!feedRequest) feedScrollTimer = setTimeout(rememberFeedScroll, 150);
     }, { passive: true });
     window.addEventListener('popstate', () => {
-      if (location.pathname === '/' && (feedRequest || feedLocation !== location.pathname + location.search)) {
+      if (location.pathname === '/' && (feedRequest || feedLocation.split('#')[0] !== location.pathname + location.search)) {
         if (applyFeedView(location.href, { traversal: true })) return;
         loadFeed(location.href, { history: 'none', scroll: false });
       }
     });
-    const suspend = () => { clearTimeout(feedScrollTimer); feedRequest?.abort(); feedRequest = null; $('#latest')?.removeAttribute('aria-busy'); history.scrollRestoration = 'auto'; };
+    const suspend = () => {
+      if (feedRequest && location.pathname + location.search !== feedLocation.split('#')[0]) {
+        resumeLocation = feedLocation;
+        try { history.replaceState(history.state, '', resumeLocation); } catch { /* Retry when this document is active again. */ }
+      }
+      clearTimeout(feedScrollTimer); feedRequest?.abort(); feedRequest = null; $('#latest')?.removeAttribute('aria-busy'); history.scrollRestoration = 'auto';
+    };
     window.addEventListener('pagehide', suspend);
-    window.addEventListener('pageshow', event => { if (event.persisted) suspend(); });
+    window.addEventListener('pageshow', event => {
+      if (!event.persisted) return;
+      suspend();
+      if (resumeLocation) { history.replaceState(history.state, '', resumeLocation); resumeLocation = undefined; }
+    });
   }
 
   window.ChunnelHomeFeedReady = true;

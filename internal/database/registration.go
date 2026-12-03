@@ -85,8 +85,18 @@ func (r *UserRepository) BindRegistration(ctx context.Context, id, version int64
 	if err = insertAuthAudit(ctx, tx, auth.UserMutation{Actor: "self-service"}, "user.identity_bound", id, map[string]any{"version": version + 1}); err != nil {
 		return auth.User{}, err
 	}
-	if err = tx.Commit(ctx); err != nil {
+	// Return the committed projection without a second pool acquisition after
+	// commit. Projection failures must still roll back the account mutation.
+	updated, err := queryAuthUserByID(ctx, tx, id, false)
+	if err != nil {
 		return auth.User{}, err
 	}
-	return r.GetUser(ctx, id)
+	users := []auth.User{updated}
+	if err = hydrateUserRoles(ctx, tx, users); err != nil {
+		return auth.User{}, err
+	}
+	if err = commitUserWrite(ctx, r.pool, tx); err != nil {
+		return auth.User{}, err
+	}
+	return users[0], nil
 }

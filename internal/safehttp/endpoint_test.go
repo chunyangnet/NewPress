@@ -118,3 +118,25 @@ func TestApprovedEndpointRetainsTLSVerification(t *testing.T) {
 		t.Fatal("TLS verification bypassed")
 	}
 }
+
+func TestApprovedEndpointClosesRejectedBody(t *testing.T) {
+	client, err := EndpointClient("https://provider.example/v1", time.Second, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"https://provider.example/admin", "https://another.example/v1/models", "http://provider.example/v1/models"} {
+		t.Run(target, func(t *testing.T) {
+			body := &closeProbe{Reader: strings.NewReader("request data")}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, target, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.Do(req); err == nil {
+				t.Fatal("request escaped the approved endpoint")
+			}
+			if !body.closed {
+				t.Error("rejected request left its body open")
+			}
+		})
+	}
+}

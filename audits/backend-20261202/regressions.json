@@ -1,0 +1,769 @@
+{
+  "scope": "精选回归。每项包含触发条件、结果、测试或实现路径，以及原始本地运行摘要。通过和跳过按实际日志保留。完整命令与自动检查另见 verification.json。",
+  "cases": [
+    {
+      "id": "checkout",
+      "focus": "支付回执归属与退款对账",
+      "result": "四个受控场景修前均失败。修复后四项通过，重开持久化文件仍一致，正常并发结算回归通过。",
+      "sourceFiles": [
+        "internal/commerce/service.go",
+        "internal/commerce/checkout_result_test.go"
+      ],
+      "observations": [
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/checkout-result-before.txt",
+          "sha256": "201e260add293b0bc4acc9fa022601a3389676faba8576efb49da282ad9bd16e",
+          "assertions": [
+            "checkout_result_test.go:79: an obsolete reply altered the current receipt or lease",
+            "checkout_result_test.go:71: current order not returned: payment provider returned an invalid response",
+            "checkout_result_test.go:83: checkout completion altered the verified refund outcome",
+            "checkout_result_test.go:71: current order not returned: payment provider returned an invalid response",
+            "--- FAIL: TestCheckoutResponsePreservesCurrentOrder (0.24s)",
+            "--- FAIL: TestCheckoutResponsePreservesCurrentOrder/newer-receipt (0.08s)",
+            "--- FAIL: TestCheckoutResponsePreservesCurrentOrder/newer-lease (0.05s)",
+            "--- FAIL: TestCheckoutResponsePreservesCurrentOrder/verified-refund (0.06s)",
+            "--- FAIL: TestCheckoutResponsePreservesCurrentOrder/verified-refund-after-provider-error (0.05s)",
+            "FAIL\tnewpress.local/newpress/internal/commerce\t5.829s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/checkout-result-after.txt",
+          "sha256": "6473b44ea7f2c6297517f50a73dde7483f7a77f40a64cdfc1cebccca08ec4cc9",
+          "assertions": [
+            "--- PASS: TestCheckoutResponsePreservesCurrentOrder (0.26s)",
+            "--- PASS: TestCheckoutResponsePreservesCurrentOrder/newer-receipt (0.08s)",
+            "--- PASS: TestCheckoutResponsePreservesCurrentOrder/newer-lease (0.06s)",
+            "--- PASS: TestCheckoutResponsePreservesCurrentOrder/verified-refund (0.06s)",
+            "--- PASS: TestCheckoutResponsePreservesCurrentOrder/verified-refund-after-provider-error (0.06s)",
+            "--- PASS: TestCommerceConcurrentCheckoutAndCallbacksCreditOnce (0.25s)",
+            "ok  \tnewpress.local/newpress/internal/commerce\t6.088s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/checkout-result-packages.txt",
+          "sha256": "f4f49623d89e1828c6bcd369526f598af2f588e5bab27c762219d25f6934fa66",
+          "assertions": [
+            "ok  \tnewpress.local/newpress/internal/commerce\t27.915s",
+            "ok  \tnewpress.local/newpress/internal/payment\t0.665s",
+            "ok  \tnewpress.local/newpress/internal/shop\t7.653s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/checkout-result-race.txt",
+          "sha256": "4ebc1123af37e161b85e9ffb523f80d6906776d28d748b8844f3c254fd6e4c66",
+          "assertions": [
+            "ok  \tnewpress.local/newpress/internal/commerce\t7.358s"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "users",
+      "focus": "并发用户列表与角色",
+      "result": "在 PostgreSQL 17.12 的两个独立连接间安排更新。两个指定交错修前失败、修后通过。",
+      "sourceFiles": [
+        "internal/database/users.go",
+        "internal/database/users_read_snapshot_integration_test.go"
+      ],
+      "observations": [
+        {
+          "localArtifact": "output/audit-database-comparison-20261202/users-before.txt",
+          "sha256": "0f5a5735b9202d92b24ed8cce227f8d25af327d089b371d78ecabee10867ee4e",
+          "assertions": [
+            "users_read_snapshot_integration_test.go:50: snapshot total=1 rows=0, want 1 and 1",
+            "users_read_snapshot_integration_test.go:59: snapshot status counts=map[suspended:1], role counts=map[author:1]; want map[active:1], map[subscriber:1]",
+            "users_read_snapshot_integration_test.go:55: snapshot row id=1 version=1 status=active subscriber=false author=true",
+            "users_read_snapshot_integration_test.go:59: snapshot status counts=map[suspended:1], role counts=map[author:1]; want map[active:1], map[subscriber:1]",
+            "--- FAIL: TestPostgreSQLUserListSnapshot (3.05s)",
+            "--- FAIL: TestPostgreSQLUserListSnapshot/after_count (1.54s)",
+            "--- FAIL: TestPostgreSQLUserListSnapshot/after_page (1.51s)",
+            "FAIL\tnewpress.local/newpress/internal/database\t8.784s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-database-comparison-20261202/users-after.txt",
+          "sha256": "6e1c0173ca27febe9a7554c1a009922b965689d329224c5fda399310415ce5b6",
+          "assertions": [
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/users/bad_byte/scoped_false (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/users/bad_byte/scoped_true (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/users/truncated/scoped_false (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/users/truncated/scoped_true (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/users/surrogate/scoped_false (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/users/surrogate/scoped_true (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/users/embedded/scoped_false (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/users/embedded/scoped_true (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/comments/bad_byte/scoped_false (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/comments/bad_byte/scoped_true (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/comments/truncated/scoped_false (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/comments/truncated/scoped_true (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/comments/surrogate/scoped_false (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/comments/surrogate/scoped_true (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/comments/embedded/scoped_false (0.00s)",
+            "--- PASS: TestIdentitySearchRejectsMalformedUTF8BeforeDatabase/comments/embedded/scoped_true (0.00s)",
+            "--- PASS: TestPostgreSQLAccountProfiles (1.35s)",
+            "--- PASS: TestPostgreSQLUserAccountEditor (0.16s)",
+            "--- PASS: TestPostgreSQLUserListSnapshot (1.91s)",
+            "--- PASS: TestPostgreSQLUserListSnapshot/after_count (1.02s)",
+            "--- PASS: TestPostgreSQLUserListSnapshot/after_page (0.89s)",
+            "ok  \tnewpress.local/newpress/internal/database\t20.370s"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "snapshots",
+      "focus": "审计、私信、修订与导航的读取版本",
+      "result": "六个指定并发场景修前失败、修后通过。已修改的读取入口在同一事务取数。",
+      "sourceFiles": [
+        "internal/database/audit.go",
+        "internal/database/messaging.go",
+        "internal/database/posts_revisions.go",
+        "internal/database/navigation.go"
+      ],
+      "observations": [
+        {
+          "localArtifact": "output/audit-database-comparison-20261202/before.txt",
+          "sha256": "fa5881669b9b6d769bbb907632bbe48cddc762a4de84d56c965897c9ab33931f",
+          "assertions": [
+            "aggregate_read_snapshot_integration_test.go:47: snapshot total=0 rows=1 err=<nil>",
+            "aggregate_read_snapshot_integration_test.go:72: snapshot readThrough=0 rows=1 err=<nil>",
+            "aggregate_read_snapshot_integration_test.go:90: snapshot versions=0 err=<nil>",
+            "aggregate_read_snapshot_integration_test.go:126: snapshot id=1 locations=[] err=<nil>",
+            "aggregate_read_snapshot_integration_test.go:126: snapshot id=1 locations=[] err=<nil>",
+            "aggregate_read_snapshot_integration_test.go:126: snapshot id=0 locations=[] err=navigation menu not found",
+            "--- FAIL: TestPostgreSQLAggregateReadSnapshot (7.05s)",
+            "--- FAIL: TestPostgreSQLAggregateReadSnapshot/audit (1.13s)",
+            "--- FAIL: TestPostgreSQLAggregateReadSnapshot/messages (1.07s)",
+            "--- FAIL: TestPostgreSQLAggregateReadSnapshot/post_revisions (1.18s)",
+            "--- FAIL: TestPostgreSQLAggregateReadSnapshot/navigation_list (1.22s)",
+            "--- FAIL: TestPostgreSQLAggregateReadSnapshot/navigation_get (1.27s)",
+            "--- FAIL: TestPostgreSQLAggregateReadSnapshot/navigation_location (1.18s)",
+            "FAIL\tnewpress.local/newpress/internal/database\t12.498s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-database-comparison-20261202/after.txt",
+          "sha256": "2dbb13032141acc959039ee51cfcf9a2985930759b233088545acb416d674dec",
+          "assertions": [
+            "--- PASS: TestPostgreSQLAggregateReadSnapshot (6.69s)",
+            "--- PASS: TestPostgreSQLAggregateReadSnapshot/audit (1.01s)",
+            "--- PASS: TestPostgreSQLAggregateReadSnapshot/messages (1.04s)",
+            "--- PASS: TestPostgreSQLAggregateReadSnapshot/post_revisions (1.06s)",
+            "--- PASS: TestPostgreSQLAggregateReadSnapshot/navigation_list (1.28s)",
+            "--- PASS: TestPostgreSQLAggregateReadSnapshot/navigation_get (1.13s)",
+            "--- PASS: TestPostgreSQLAggregateReadSnapshot/navigation_location (1.17s)",
+            "--- PASS: TestPostgreSQLMediaSnapshots (0.88s)",
+            "--- PASS: TestPostgreSQLMessagingReadReceiptsSurviveClockRollback (3.04s)",
+            "--- PASS: TestPostgreSQLMessagingReadReceiptsSurviveClockRollback/conversation (0.97s)",
+            "--- PASS: TestPostgreSQLMessagingReadReceiptsSurviveClockRollback/read (1.03s)",
+            "--- PASS: TestPostgreSQLMessagingReadReceiptsSurviveClockRollback/read_all (1.04s)",
+            "--- PASS: TestNavigationReplaceAllKeepsPostgreSQLAtomicContract (0.00s)",
+            "--- PASS: TestPostgreSQLPluginTaskAuthorityScopedClaimsPreserveUnmatchedWork (1.10s)",
+            "--- PASS: TestPostgreSQLProgressionRecoveryWithSingleConnection (1.58s)",
+            "--- PASS: TestPostgreSQLPublishedChronologyAndDefaultPinPriority (1.03s)",
+            "--- PASS: TestPostgreSQLUnreadCounts (1.11s)",
+            "--- PASS: TestAuditReaderSQLProjectsOnlySafeColumns (0.00s)",
+            "ok  \tnewpress.local/newpress/internal/database\t20.933s"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "oauth-seed",
+      "focus": "OAuth 账号回执、首次初始化与事务回滚",
+      "result": "PostgreSQL 18.7 上的测试分别覆盖其他事务修改昵称、重复绑定保留角色，以及首版修订写入失败后的重试和同名用户。",
+      "sourceFiles": [
+        "internal/database/oauth_bindings.go",
+        "internal/database/seed.go",
+        "internal/database/committed_result_integration_test.go"
+      ],
+      "observations": [
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/committed-result-before.txt",
+          "sha256": "eb56bf00bd3cf2dc5f2d5996133d1edabf287fcdb2e4b0af96b948eadc9672d9",
+          "assertions": [
+            "committed_result_integration_test.go:30: binding response has version 3, name \"After\", roles 1",
+            "committed_result_integration_test.go:38: unchanged binding has version 3, roles 0, err=<nil>",
+            "--- FAIL: TestPostgreSQLBindingReturnsCommittedUser (0.71s)",
+            "committed_result_integration_test.go:56: failed seed left 9 posts and 1 system users",
+            "committed_result_integration_test.go:72: after retry: 9 posts, 0 revisions, 0 attributed and hydrated, want 9 each",
+            "--- FAIL: TestPostgreSQLSeedRollbackAndRetry (0.69s)",
+            "FAIL\tnewpress.local/newpress/internal/database\t6.920s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/committed-result-after.txt",
+          "sha256": "6c005a105234b3d10c8f4e84760f7b599dee52b9abb1f06e80b2933a57b63a2c",
+          "assertions": [
+            "--- PASS: TestPostgreSQLAggregateReadSnapshot (6.85s)",
+            "--- PASS: TestPostgreSQLAggregateReadSnapshot/audit (1.04s)",
+            "--- PASS: TestPostgreSQLAggregateReadSnapshot/messages (1.50s)",
+            "--- PASS: TestPostgreSQLAggregateReadSnapshot/post_revisions (1.27s)",
+            "--- PASS: TestPostgreSQLAggregateReadSnapshot/navigation_list (1.07s)",
+            "--- PASS: TestPostgreSQLAggregateReadSnapshot/navigation_get (0.87s)",
+            "--- PASS: TestPostgreSQLAggregateReadSnapshot/navigation_location (1.09s)",
+            "--- PASS: TestPostgreSQLBindingReturnsCommittedUser (1.18s)",
+            "--- PASS: TestPostgreSQLSeedRollbackAndRetry (1.10s)",
+            "--- PASS: TestPostgreSQLSeedPreservesExistingAccount (1.11s)",
+            "ok  \tnewpress.local/newpress/internal/database\t15.796s"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cancel",
+      "focus": "内容仓库等待写锁时取消",
+      "result": "内存和文件各七种入口。修前十二个叶子失败，取消后的内存创建留下额外文章。修后十四项通过，整个包和定向竞争检测通过。",
+      "sourceFiles": [
+        "internal/content/memory.go",
+        "internal/content/file.go"
+      ],
+      "observations": [
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/content-lock-before.txt",
+          "sha256": "74bd5d29e4a87ece38721014f6298a9a34c7175535e31ac59fe0328106b19d71",
+          "assertions": [
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock (0.02s)",
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory (0.00s)",
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory/media-snapshots (0.00s)",
+            "request_lock_test.go:59: canceled request is still waiting for the writer",
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory/import-preview (0.00s)",
+            "request_lock_test.go:59: canceled request is still waiting for the writer",
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory/import-apply (0.00s)",
+            "request_lock_test.go:59: canceled request is still waiting for the writer",
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory/read-post (0.00s)",
+            "request_lock_test.go:59: canceled request is still waiting for the writer",
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory/create-post (0.00s)",
+            "request_lock_test.go:59: canceled request is still waiting for the writer",
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory/post-state (0.00s)",
+            "request_lock_test.go:59: canceled request is still waiting for the writer",
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory/autosave-state (0.00s)",
+            "request_lock_test.go:59: canceled request is still waiting for the writer",
+            "request_lock_test.go:67: canceled request changed content: total=1, err=<nil>",
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock/file (0.02s)",
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock/file/read-post (0.00s)",
+            "request_lock_test.go:59: canceled request is still waiting for the writer",
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock/file/post-state (0.00s)",
+            "request_lock_test.go:59: canceled request is still waiting for the writer",
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock/file/autosave-state (0.00s)",
+            "request_lock_test.go:59: canceled request is still waiting for the writer",
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock/file/media-snapshots (0.00s)",
+            "request_lock_test.go:59: canceled request is still waiting for the writer",
+            "--- FAIL: TestCanceledContentRequestReturnsWhileWriterHoldsLock/file/import-preview (0.00s)",
+            "request_lock_test.go:59: canceled request is still waiting for the writer",
+            "FAIL\tnewpress.local/newpress/internal/content\t5.587s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/content-lock-after.txt",
+          "sha256": "405a97d3636a8419b3ac61aaacbbc3cbdf5d4a40c76d46dfb562e64eefa4529a",
+          "assertions": [
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock (0.02s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory (0.00s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory/read-post (0.00s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory/create-post (0.00s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory/post-state (0.00s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory/autosave-state (0.00s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory/media-snapshots (0.00s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory/import-preview (0.00s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/memory/import-apply (0.00s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/file (0.02s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/file/post-state (0.00s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/file/autosave-state (0.00s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/file/media-snapshots (0.00s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/file/import-preview (0.00s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/file/import-apply (0.00s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/file/read-post (0.00s)",
+            "--- PASS: TestCanceledContentRequestReturnsWhileWriterHoldsLock/file/create-post (0.00s)",
+            "ok  \tnewpress.local/newpress/internal/content\t5.622s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/content-full.txt",
+          "sha256": "2b13fa897524ed8584089ab9047844a91ca0cbf0feb2094489ddffc057b7c002",
+          "assertions": [
+            "ok  \tnewpress.local/newpress/internal/content\t34.289s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/content-lock-race.txt",
+          "sha256": "a09d9e62b6a36e8fe0dbcdd270a65fe215d509aaee05e402b3335fb5f0a1a027",
+          "assertions": [
+            "ok  \tnewpress.local/newpress/internal/content\t6.708s"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "operations",
+      "focus": "备份提示、真实服务存储类型和恢复",
+      "result": "对站点文件、另一个文件、内存三种包装检查页面和 JSON，另在启动的文件站点登录核对页面及报告，验证文件备份可恢复。",
+      "sourceFiles": [
+        "internal/httpserver/tools_admin.go",
+        "internal/httpserver/system_status.go",
+        "internal/httpserver/tools_storage_test.go"
+      ],
+      "observations": [
+        {
+          "localArtifact": "output/audit-http-operations-20261202/tools-storage-before.txt",
+          "sha256": "65284eae0c6eda60e4a9db3eb4bdffd34b7802409a6c4cc0be373d364e0a3cb9",
+          "assertions": [
+            "tools_storage_test.go:53: tools displays \"newpress backup create site-backup.zip\" = false, want true",
+            "tools_storage_test.go:53: tools displays \"newpress backup inspect site-backup.zip\" = false, want true",
+            "tools_storage_test.go:53: tools displays \"newpress backup restore site-backup.zip\" = false, want true",
+            "tools_storage_test.go:57: volatile content warning = true, want false",
+            "tools_storage_test.go:68: support report storage = local/memory, want local/json_file",
+            "tools_storage_test.go:73: persistence check = warning, want pass",
+            "tools_storage_test.go:57: volatile content warning = true, want false",
+            "tools_storage_test.go:68: support report storage = local/memory, want local/json_file",
+            "tools_storage_test.go:73: persistence check = warning, want pass",
+            "--- FAIL: TestToolsReportContentStorageThroughProductionWrappers (1.71s)",
+            "--- FAIL: TestToolsReportContentStorageThroughProductionWrappers/site-file (0.21s)",
+            "--- PASS: TestToolsReportContentStorageThroughProductionWrappers/memory (0.03s)",
+            "--- FAIL: TestToolsReportContentStorageThroughProductionWrappers/separate-file (0.04s)",
+            "FAIL\tnewpress.local/newpress/internal/httpserver\t7.440s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-http-operations-20261202/tools-storage-after.txt",
+          "sha256": "556deb5ddf2cef755cffb2fba895d7d8fca28072253730e3fe53a4c93aafee00",
+          "assertions": [
+            "--- PASS: TestSystemStatusPageAPIAndPermissions (0.91s)",
+            "--- PASS: TestAdminToolsSupportReportIsPrettyNoStoreAndSecretFree (0.69s)",
+            "--- PASS: TestToolsReportContentStorageThroughProductionWrappers (0.72s)",
+            "--- PASS: TestToolsReportContentStorageThroughProductionWrappers/site-file (0.04s)",
+            "--- PASS: TestToolsReportContentStorageThroughProductionWrappers/memory (0.03s)",
+            "--- PASS: TestToolsReportContentStorageThroughProductionWrappers/separate-file (0.04s)",
+            "ok  \tnewpress.local/newpress/internal/httpserver\t8.051s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-http-operations-20261202/tools-backup-roundtrip.txt",
+          "sha256": "4ed7b248aea8dbad3eab4c5abb6489d38f82bfcca429849d894ea2633ffde758",
+          "assertions": [
+            "--- PASS: TestFullLocalBackupRestorePreservesStateAndNextIdentity (1.50s)",
+            "ok  \tnewpress.local/newpress/internal/backup\t7.193s"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "archive",
+      "focus": "取消中的归档与恢复",
+      "result": "取消后曾继续写临时 ZIP 和创建目录。修后按目录项检查取消。",
+      "sourceFiles": [
+        "internal/backup/archive.go"
+      ],
+      "observations": [
+        {
+          "localArtifact": "output/audit-backup-comparison-20261202/archive-before.txt",
+          "sha256": "e3b9c5231b966501c27719fff98f66d7d4a3f2ea5a6a9019c829490ee6d2fe18",
+          "assertions": [
+            "archive_cancellation_test.go:41: canceled extraction created 3 entries: <nil>",
+            "archive_cancellation_test.go:58: canceled archive wrote 8192 bytes to staging",
+            "--- FAIL: TestCancelledArchiveOperationsSkipDirectoryTree (0.60s)",
+            "--- FAIL: TestCancelledArchiveOperationsSkipDirectoryTree/extract (0.05s)",
+            "--- FAIL: TestCancelledArchiveOperationsSkipDirectoryTree/create (0.00s)",
+            "FAIL\tnewpress.local/newpress/internal/backup\t15.339s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-backup-comparison-20261202/archive-after.txt",
+          "sha256": "22be62ff9ab70d757c44d9e21b67646add5aae981437a8fa361c0be4e8d227ec",
+          "assertions": [
+            "--- PASS: TestBackupRestoresIndependentAnnouncements (0.52s)",
+            "--- PASS: TestCancelledArchiveOperationsSkipDirectoryTree (0.49s)",
+            "--- PASS: TestCancelledArchiveOperationsSkipDirectoryTree/extract (0.00s)",
+            "--- PASS: TestCancelledArchiveOperationsSkipDirectoryTree/create (0.00s)",
+            "--- PASS: TestFullLocalBackupRestorePreservesStateAndNextIdentity (1.44s)",
+            "--- PASS: TestBackupOfInitializedEmptySiteDoesNotSeedMissingStores (0.48s)",
+            "--- PASS: TestCreateRefusesLiveProcessesOverwriteAndPartialSources (4.58s)",
+            "--- PASS: TestArchiveCorruptionIsRejectedBeforeDestinationPublication (5.26s)",
+            "--- PASS: TestArchiveCorruptionIsRejectedBeforeDestinationPublication/duplicate_manifest_field (0.05s)",
+            "--- PASS: TestArchiveCorruptionIsRejectedBeforeDestinationPublication/checksum (0.36s)",
+            "--- PASS: TestArchiveCorruptionIsRejectedBeforeDestinationPublication/traversal (0.04s)",
+            "--- PASS: TestArchiveCorruptionIsRejectedBeforeDestinationPublication/duplicate (0.04s)",
+            "--- PASS: TestArchiveCorruptionIsRejectedBeforeDestinationPublication/symlink (0.04s)",
+            "--- PASS: TestArchiveCorruptionIsRejectedBeforeDestinationPublication/absolute (0.05s)",
+            "--- PASS: TestArchiveCorruptionIsRejectedBeforeDestinationPublication/case_collision (0.05s)",
+            "--- PASS: TestArchiveCorruptionIsRejectedBeforeDestinationPublication/missing (0.05s)",
+            "--- PASS: TestArchiveCorruptionIsRejectedBeforeDestinationPublication/unknown_manifest_field (0.05s)",
+            "--- PASS: TestArchiveCorruptionIsRejectedBeforeDestinationPublication/truncated (0.01s)",
+            "--- PASS: TestArchiveCorruptionIsRejectedBeforeDestinationPublication/directory_limit (0.01s)",
+            "--- PASS: TestArchiveCorruptionIsRejectedBeforeDestinationPublication/count_limit (0.01s)",
+            "--- PASS: TestRestoreLoadsDomainFactsBeyondArchiveDigests (6.74s)",
+            "--- PASS: TestRestoreLoadsDomainFactsBeyondArchiveDigests/data/content.json (0.59s)",
+            "--- PASS: TestRestoreLoadsDomainFactsBeyondArchiveDigests/data/community.json (0.04s)",
+            "--- PASS: TestRestoreLoadsDomainFactsBeyondArchiveDigests/data/community-files/82413a9e4161f982296e55b4da80cb2c1a3e0164511cd48137ec2a61ccc3fd43 (0.74s)",
+            "--- PASS: TestRestoreLoadsDomainFactsBeyondArchiveDigests/data/media/objects/9a/9a73edb861514d2714ec9e7e40371dee1f4600581718abad13c2da7afde56040-media-library.png (0.95s)",
+            "--- PASS: TestRestorePreservesExistingSiteAndCancellationCleansUp (1.46s)",
+            "backup_test.go:907: OS does not permit symbolic links: symlink <temp>\\TestBackupRefusesLinkedSourceAndRestoreDestination3471453343\\002 <temp>\\TestBackupRefusesLinkedSourceAndRestoreDestination3471453343\\001\\site\\data\\linked-directory: A required privilege is not held by the client.",
+            "--- PASS: TestChildThemeBackupRestore (2.59s)",
+            "--- PASS: TestBackupRestoresCommentSubmissionReceipts (5.91s)",
+            "--- PASS: TestCommerceBackupRestoresEncryptedConfigAndRequiresOriginalKey (2.86s)",
+            "--- PASS: TestBackupRestoresExactRecoveryMetadata (2.33s)",
+            "--- PASS: TestBackupRejectsDamagedDirectoryEntries (1.77s)",
+            "--- PASS: TestBackupRejectsDamagedDirectoryEntries/checksum (0.03s)",
+            "--- PASS: TestBackupRejectsDamagedDirectoryEntries/local_header (0.03s)",
+            "--- PASS: TestBackupRejectsDamagedDirectoryEntries/stored_payload (0.03s)",
+            "--- PASS: TestBackupRejectsDamagedDirectoryEntries/deflate_stream (0.03s)",
+            "--- PASS: TestBackupRejectsDamagedDirectoryEntries/descriptor (0.05s)",
+            "--- PASS: TestBackupRestoresFeedbackSettingsContentAndReceipts (2.27s)",
+            "--- PASS: TestRestoreRejectsAliasedIntegerKeysBeyondArchiveDigests (5.81s)",
+            "--- PASS: TestRestoreRejectsAliasedIntegerKeysBeyondArchiveDigests/preferences (0.68s)",
+            "--- PASS: TestRestoreRejectsAliasedIntegerKeysBeyondArchiveDigests/posts (0.63s)",
+            "--- PASS: TestBackupRestoresLinkDirectories (2.38s)",
+            "--- PASS: TestBackupRestoresNavigationReceiptsIncludingDeletedMenu (5.87s)",
+            "--- PASS: TestBackupRestoredNavigationBranchesRejectStaleRegistryRevision (4.65s)",
+            "--- PASS: TestBackupRestoredNavigationBranchesRejectStaleRegistryRevision/badge (1.42s)",
+            "--- PASS: TestBackupRestoredNavigationBranchesRejectStaleRegistryRevision/metadata (1.41s)",
+            "--- PASS: TestBackupRestoresPluginArchivesAndCancelsOutstandingFanouts (6.04s)",
+            "--- PASS: TestBackupRestoresPluginQuarantinesAndPreservesOriginalEvidence (9.30s)",
+            "--- PASS: TestBackupRestoresReviewedPluginReissueProvenance (5.84s)",
+            "--- PASS: TestBackupRestoresPluginTasksWithoutResuming (5.79s)",
+            "--- PASS: TestBackupRestoresOfficialPluginSettingsAndPrivateRecords (2.80s)",
+            "--- PASS: TestPostgresBackupCreatesVerifiedRecoverableBundle (8.35s)",
+            "--- PASS: TestBackupRestoresMembershipPaymentAndExperience (5.78s)",
+            "--- PASS: TestBackupRestoresCommunityIdentity (5.63s)",
+            "--- PASS: TestBackupExcludesSessionsAndTheirUncommittedSnapshots (5.64s)",
+            "--- PASS: TestBackupRejectsImportedSessionStateAndKeepsLookalikes (0.00s)",
+            "--- PASS: TestShopBackupRestoresReservedAndDeliveredCodes (2.03s)",
+            "--- PASS: TestBackupRestoresSnippetDraftAndCreationReceipt (1.93s)",
+            "--- PASS: TestBackupRestoresRepairedSnippetEvidenceAndRefusesUnresolved (2.67s)",
+            "--- PASS: TestBackupRestoresSnippetReferencesAndReceipts (2.15s)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "health",
+      "focus": "就绪探针",
+      "result": "健康检查曾把重定向后的正常页面当作就绪。修后拒绝重定向且未访问目标页。",
+      "sourceFiles": [
+        "cmd/newpress/main.go"
+      ],
+      "observations": [
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/healthcheck-before.txt",
+          "sha256": "56642459c01e7f5ecff9b27ae481efdfe7a5e6af063e75b36f23ede2326931ec",
+          "assertions": [
+            "--- FAIL: TestHealthcheckRequiresDirectHealthyEndpoint (0.00s)",
+            "healthcheck_response_test.go:29: redirected readiness probe: err=<nil>, followed=1",
+            "FAIL\tnewpress.local/newpress/cmd/newpress\t5.553s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/healthcheck-after.txt",
+          "sha256": "ea92a18f74ddf7c303560d4fd968bed4008da2abaf78092ce1567e5e788ea96a",
+          "assertions": [
+            "ok  \tnewpress.local/newpress/cmd/newpress\t6.876s"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "media-use",
+      "focus": "页脚中的媒体使用情况",
+      "result": "页脚引用进入媒体占用检查。有权限的账号可以定位字段，受限账号只得到隐藏引用数。",
+      "sourceFiles": [
+        "internal/mediausage/service.go",
+        "internal/mediausage/site_footer_reference_test.go"
+      ],
+      "observations": [
+        {
+          "localArtifact": "output/audit-domain-b-20261202/footer-preview-fixtures-before.txt",
+          "sha256": "324ef61d84fc571487a83cc869f2dd6233d963b154af47296d9e205e8ef4fbb5",
+          "assertions": [
+            "--- FAIL: TestSiteFooterProtectsLibraryReferences (0.58s)",
+            "site_footer_reference_test.go:22: footer usage: mediausage.Report{Items:[]mediausage.Reference{}, Total:0, Visible:0, Hidden:0, Counts:map[string]int{}, Offset:0, Limit:20, HasMore:false, CheckedAt:time.Date(2026, time.December, 2, 6, 44, 57, 9223000, time.UTC)}, <nil>",
+            "site_footer_reference_test.go:26: hidden footer usage: mediausage.Report{Items:[]mediausage.Reference{}, Total:0, Visible:0, Hidden:0, Counts:map[string]int{}, Offset:0, Limit:20, HasMore:false, CheckedAt:time.Date(2026, time.December, 2, 6, 44, 57, 10341300, time.UTC)}, <nil>",
+            "site_footer_reference_test.go:29: trash while in footer: <nil>",
+            "FAIL\tnewpress.local/newpress/internal/mediausage\t12.071s",
+            "--- FAIL: TestPreviewMembershipDiagnostics (0.00s)",
+            "preview_membership_diagnostics_test.go:24: invalid tier errors = 2, paused multiplier warnings = 0",
+            "FAIL\tnewpress.local/newpress/internal/progression\t11.485s",
+            "--- FAIL: TestFixturesKeepArticleAndRichDiscussionDistinct (0.00s)",
+            "fixtures_comments_test.go:10: unexpected discussion for article: []presentation.Comment{presentation.Comment{Badges:[]presentation.IdentityBadge(nil), Support:presentation.CommentSupport{Supported:false, Label:\"\"}, ID:1, ParentID:0, AuthorName:\"读者\", ContentHTML:\"<p>示例评论</p>\", Avatar:\"\", Depth:0, CreatedAt:time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC), EditedAt:time.Date(1, time.January, 1, 0",
+            "fixtures_comments_test.go:10: unexpected discussion for login-required: []presentation.Comment{presentation.Comment{Badges:[]presentation.IdentityBadge(nil), Support:presentation.CommentSupport{Supported:false, Label:\"\"}, ID:1, ParentID:0, AuthorName:\"读者\", ContentHTML:\"<p>示例评论</p>\", Avatar:\"\", Depth:0, CreatedAt:time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC), EditedAt:time.Date(1, time.Januar",
+            "FAIL\tnewpress.local/newpress/internal/presentation\t0.375s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-domain-b-20261202/footer-preview-fixtures-after.txt",
+          "sha256": "f18d092d348c4e7b069886d479ab852b3078da1c3fdae5e44f930aaf7388135b",
+          "assertions": [
+            "--- PASS: TestSettingsNavigationAndMissingMediaWrites (0.65s)",
+            "--- PASS: TestSiteFooterProtectsLibraryReferences (0.52s)",
+            "ok  \tnewpress.local/newpress/internal/mediausage\t13.125s",
+            "--- PASS: TestPreviewMembershipDiagnostics (0.00s)",
+            "--- PASS: TestSettingsPreviewExplainsNumbersWithoutMutation (0.02s)",
+            "--- PASS: TestSettingsPreviewExplainsCurrencyPrecisionAndWarnings (0.00s)",
+            "ok  \tnewpress.local/newpress/internal/progression\t11.962s",
+            "--- PASS: TestFixturesKeepArticleAndRichDiscussionDistinct (0.00s)",
+            "ok  \tnewpress.local/newpress/internal/presentation\t0.370s",
+            "--- PASS: TestChildThemeFixtures (0.04s)",
+            "ok  \tnewpress.local/newpress/cmd/themecheck\t6.429s"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "permalink",
+      "focus": "RSS、文章组件与后台列表链接",
+      "result": "同一请求使用同一永久链接设置。按 ID 访问的链接在相应测试夹具中保持一致。",
+      "sourceFiles": [
+        "internal/httpserver/article_widgets_test.go",
+        "internal/httpserver/content_api_test.go",
+        "internal/httpserver/feed_public_test.go"
+      ],
+      "observations": [
+        {
+          "localArtifact": "output/audit-http-pages-20261202/widgets-before.txt",
+          "sha256": "f6f26495ffbe0b002f409f69fe3307eb0879e37cdc435fb73cfefac5c3575167",
+          "assertions": [
+            "article_widgets_test.go:311: 0 cards link to the captured path \"/posts/id/1\", want 2",
+            "article_widgets_test.go:323: picker response 200: [{ID:1 Title:Snapshot widget article Excerpt:公开摘要 CoverURL: AuthorName:NewPress Category:未分类 Permalink:/posts/snapshot-widget-article}], want one item at \"/posts/id/1\"",
+            "--- FAIL: TestArticleWidgetsUseCapturedPermalinks (0.56s)",
+            "--- FAIL: TestArticleWidgetsUseCapturedPermalinks/repeated_cards (0.00s)",
+            "--- FAIL: TestArticleWidgetsUseCapturedPermalinks/picker (0.00s)",
+            "FAIL\tnewpress.local/newpress/internal/httpserver\t6.256s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-http-pages-20261202/widgets-after.txt",
+          "sha256": "76f57e863fcaa2fb69d78a4f949fe105d807c8ab5593acb64742714ae3edc3fb",
+          "assertions": [
+            "--- PASS: TestArticleWidgetsResolveCurrentPublicMetadataAndHideWithdrawnPosts (0.57s)",
+            "--- PASS: TestArticleWidgetsBoundRepeatedExpansionAndOutputBytes (0.04s)",
+            "--- PASS: TestArticleWidgetsBoundAndDeduplicateLookupsPreserveUnrelatedSource (0.00s)",
+            "--- PASS: TestArticleWidgetsUseCapturedPermalinks (0.55s)",
+            "--- PASS: TestArticleWidgetsUseCapturedPermalinks/repeated_cards (0.00s)",
+            "--- PASS: TestArticleWidgetsUseCapturedPermalinks/picker (0.00s)",
+            "ok  \tnewpress.local/newpress/internal/httpserver\t6.738s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-http-pages-20261202/admin-api-before.txt",
+          "sha256": "bfebe61b174a66023a61c91949dd2dafbb1c4b43c0e8985928a7f93a31558644",
+          "assertions": [
+            "content_api_test.go:118: article 2 permalink = \"/posts/second-list-item\", want \"/posts/id/2\"",
+            "content_api_test.go:118: article 1 permalink = \"/posts/first-list-item\", want \"/posts/id/1\"",
+            "--- FAIL: TestAdminContentListUsesRequestPermalinks (0.47s)",
+            "FAIL\tnewpress.local/newpress/internal/httpserver\t6.030s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-http-pages-20261202/admin-api-after.txt",
+          "sha256": "72bf09a2cff5fe10202546b802af01a9c7d480d67ad1165940a09dde059152aa",
+          "assertions": [
+            "--- PASS: TestAdminContentAPIAuthenticationSessionAndReadDTOs (0.48s)",
+            "--- PASS: TestAdminContentListUsesRequestPermalinks (0.50s)",
+            "--- PASS: TestContentAuthorityListScopeIncludesCounts (0.00s)",
+            "--- PASS: TestContentAuthorityListScopeIncludesCounts//api/v1/admin/contents/empty=true (0.89s)",
+            "--- PASS: TestContentAuthorityListScopeIncludesCounts//api/v1/admin/contents/empty=false (0.89s)",
+            "--- PASS: TestContentAuthorityListScopeIncludesCounts//admin/content//empty=false (1.03s)",
+            "--- PASS: TestContentAuthorityListScopeIncludesCounts//admin/content//empty=true (1.03s)",
+            "--- PASS: TestContentAuthorityListBatchBoundary (0.00s)",
+            "--- PASS: TestContentAuthorityListBatchBoundary/transfer (0.77s)",
+            "--- PASS: TestContentAuthorityListBatchBoundary/allowed (0.77s)",
+            "--- PASS: TestContentAuthorityListBatchBoundary/logout (0.79s)",
+            "ok  \tnewpress.local/newpress/internal/httpserver\t8.413s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-http-pages-20261202/rss-before.txt",
+          "sha256": "a48d627c7c0dcb2006a823b2fe374f8ec69c18395fa57393f06f4586e85ebc80",
+          "assertions": [
+            "feed_public_test.go:241: link \"https://example.test/posts/second-feed-article\" does not use captured permalink settings",
+            "--- FAIL: TestRSSUsesCapturedPermalinkSettings (1.13s)",
+            "FAIL\tnewpress.local/newpress/internal/httpserver\t6.909s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-http-pages-20261202/rss-after.txt",
+          "sha256": "a82b77a7217ba81d982ba3a5c16cef5e9165546042c2ced97681235046fbc9d0",
+          "assertions": [
+            "--- PASS: TestRSSLatestArticlesAreNotDisplacedByOldPinnedPosts (1.09s)",
+            "--- PASS: TestRSSPublicProjectionFilteringAndStableIdentity (1.04s)",
+            "--- PASS: TestRSSBoundsConditionsAndSettings (1.56s)",
+            "--- PASS: TestRSSRepositoryFailure (1.39s)",
+            "--- PASS: TestRSSUsesCapturedPermalinkSettings (1.45s)",
+            "ok  \tnewpress.local/newpress/internal/httpserver\t12.200s"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "search-banner",
+      "focus": "只有新版搜索栏可见时的精选文章",
+      "result": "复查保留首次失败，包含推荐读取的构建通过。其他样式未增加推荐查询。",
+      "sourceFiles": [
+        "internal/httpserver/home.go",
+        "internal/httpserver/home_performance_test.go"
+      ],
+      "observations": [
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/http-final-drift-original.jsonl",
+          "sha256": "737eb9ecdaac810795960f2fecd229f46d33390109418fca8b6d108d9726b1e4",
+          "outcomes": {
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?view=list": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?sort=published": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?page=2": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?category=one": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?q=article": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?sort=updated": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?sort=oldest": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections": "fail",
+            "(package)": "fail"
+          },
+          "assertions": [
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections// (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?view=list (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?sort=published (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?page=2 (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?category=one (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?q=article (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?sort=updated (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?sort=oldest (0.00s)",
+            "home_performance_test.go:114: renewed search banner has featured posts = false",
+            "--- FAIL: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections (0.51s)"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/http-final-drift-recheck.jsonl",
+          "sha256": "33824a14f065d86ae4098c47e7c7c5ecc990241727d045ae4e7593c5d4cc33fb",
+          "outcomes": {
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?view=list": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?sort=published": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?page=2": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?category=one": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?q=article": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?sort=updated": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?sort=oldest": "pass",
+            "TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections": "pass",
+            "(package)": "pass"
+          },
+          "assertions": [
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections// (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?view=list (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?sort=published (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?page=2 (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?category=one (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?q=article (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?sort=updated (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections//?sort=oldest (0.00s)",
+            "--- PASS: TestHomeSharesRecentQueryWithoutChangingPaginationOrSelections (0.74s)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shop",
+      "focus": "优惠券预留、回收与单连接池",
+      "result": "实库验证商城事务内的资格校验及持锁时的变化，领域和 HTTP 路径验证退款与再次使用。",
+      "sourceFiles": [
+        "internal/shop/coupon.go",
+        "internal/shop/service.go",
+        "internal/database/shop.go"
+      ],
+      "observations": [
+        {
+          "localArtifact": "output/audit-shop-checkout-20261202/postgres-tests.txt",
+          "sha256": "3beaffac9ad8ebb68a32d9c25719c0f3d2eb9b9b966d4b5c05e5c2eb2e360f78",
+          "assertions": [
+            "--- PASS: TestPostgreSQLShopCouponSingleConnection (1.50s)",
+            "--- PASS: TestPostgreSQLShopConcurrentReservationAndReceiptRecovery (1.48s)",
+            "ok  \tnewpress.local/newpress/internal/database\t20.411s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-shop-checkout-20261202/shop-final.txt",
+          "sha256": "1b3da8c9e87a09f03b3e91802e5939098fedb8f41e8602153d5f8eb02d3eadaa",
+          "assertions": [
+            "ok  \tnewpress.local/newpress/internal/shop\t10.419s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-shop-checkout-20261202/http-tests.txt",
+          "sha256": "16d704e78b4d7fd47f7a9328d24e53d8bcb9a0f386dda9e8c82862e26738d680",
+          "assertions": [
+            "ok  \tnewpress.local/newpress/internal/httpserver\t18.324s"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "config",
+      "focus": "公共地址与工具服务地址的配置验证",
+      "result": "解析后的零长度端口和多余的查询或片段分隔符曾通过检查。配置和邮件包回归通过。",
+      "sourceFiles": [
+        "internal/config/config.go"
+      ],
+      "observations": [
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/config-before.txt",
+          "sha256": "1eb8c0deaf7cd9627b2e75a4470856d89f03b900f5a56b95b56454604ff39f3b",
+          "assertions": [
+            "--- FAIL: TestDatabaseSecretFileHasABound (0.01s)",
+            "config_test.go:399: oversized secret file must fail at startup",
+            "--- FAIL: TestDeviceMockupWorkerOrigin (0.03s)",
+            "--- FAIL: TestDeviceMockupWorkerOrigin/http://127.0.0.1:4173? (0.00s)",
+            "device_mockup_test.go:37: unsafe worker URL accepted: <nil>",
+            "--- FAIL: TestDeviceMockupWorkerOrigin/http://127.0.0.1:4173/# (0.00s)",
+            "device_mockup_test.go:37: unsafe worker URL accepted: <nil>",
+            "--- FAIL: TestDeviceMockupWorkerOrigin/http://127.0.0.1: (0.00s)",
+            "device_mockup_test.go:37: unsafe worker URL accepted: <nil>",
+            "--- FAIL: TestPublicURLRejectsEmptyQueryFragmentOrPort (0.00s)",
+            "public_url_security_test.go:21: accepted malformed origin \"https://site.test?\" as \"https://site.test?\"",
+            "public_url_security_test.go:21: accepted malformed origin \"https://site.test/#\" as \"https://site.test\"",
+            "public_url_security_test.go:21: accepted malformed origin \"https://site.test:\" as \"https://site.test:\"",
+            "public_url_security_test.go:21: accepted malformed origin \"http://[::1]:\" as \"http://[::1]:\"",
+            "FAIL\tnewpress.local/newpress/internal/config\t6.194s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/config-mail-tests.txt",
+          "sha256": "ceb252c9504ed62bfb4f16897b380e69c9123b3feda921e7c1ec26c907a059b6",
+          "assertions": [
+            "ok  \tnewpress.local/newpress/internal/config\t1.100s",
+            "ok  \tnewpress.local/newpress/internal/maildelivery\t0.939s"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "migration",
+      "focus": "迁移记录完整性",
+      "result": "在持迁移锁的连接上批读迁移摘要。记录校验和、隔离 schema 和独立应用新索引的用例通过。",
+      "sourceFiles": [
+        "internal/database/database.go",
+        "migrations/0074_author_post_list.sql"
+      ],
+      "observations": [
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/migration-after.txt",
+          "sha256": "b76fc3d46c64815f9e2d0c68c1dfacc13478065a87e7fffc571ae0173c90ac9b",
+          "assertions": [
+            "--- PASS: TestPostgreSQLMigrationsIsolateSchemaConstraints (1.69s)",
+            "--- PASS: TestPostgreSQLMigrationsEnforceRecordedChecksums (0.79s)",
+            "--- PASS: TestPostgreSQLMigrationsDoNotReuseFallbackSchema (2.20s)",
+            "ok  \tnewpress.local/newpress/internal/database\t12.848s"
+          ]
+        },
+        {
+          "localArtifact": "output/audit-backend-sweep-20261202/migration-with-index.txt",
+          "sha256": "453888c0e12254c247fcf835514bdbf87fd3cf9aeb640a7f562afbac36e2f359",
+          "assertions": [
+            "--- PASS: TestPostgreSQLMigrationsIsolateSchemaConstraints (1.76s)",
+            "--- PASS: TestPostgreSQLMigrationsEnforceRecordedChecksums (0.89s)",
+            "--- PASS: TestPostgreSQLMigrationsDoNotReuseFallbackSchema (2.06s)",
+            "ok  \tnewpress.local/newpress/internal/database\t10.387s"
+          ]
+        }
+      ]
+    }
+  ]
+}

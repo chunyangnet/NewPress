@@ -269,3 +269,21 @@ func TestSiteTimeZeroIsEmptyAndNilLocationIsUTC(t *testing.T) {
 		t.Fatalf("nil location must use UTC: %q", got)
 	}
 }
+
+// Formatting outside captureSiteTime must use the calling request for the
+// settings read. siteSnapshot aborts rendering if that request has ended.
+func TestSiteTimeFallbackHonorsRequestCancellation(t *testing.T) {
+	manager, err := site.NewManager("", site.DefaultSettings("Time", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{siteSettings: manager}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	defer func() {
+		if recovered := recover(); recovered != http.ErrAbortHandler {
+			t.Errorf("expected rendering to abort for the cancelled request, got %v", recovered)
+		}
+	}()
+	s.dateTimeLabel(time.Now(), ctx)
+}

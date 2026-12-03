@@ -250,16 +250,24 @@ func (r *MemoryRepository) PreviewSnippetDraft(ctx context.Context, u SnippetDra
 	if err := ValidateSnippetDraft(u, false); err != nil {
 		return SnippetDraftPlan{}, err
 	}
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return SnippetDraftPlan{}, err
+	}
 	defer r.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return SnippetDraftPlan{}, err
 	}
-	return r.snippetDraftLocked(u, a)
+	plan, err := r.snippetDraftLocked(u, a)
+	if err != nil {
+		return SnippetDraftPlan{}, err
+	}
+	return plan, ctx.Err()
 }
 
 func (r *FileRepository) PreviewSnippetDraft(ctx context.Context, u SnippetDraftRequest, a SnippetAccess) (SnippetDraftPlan, error) {
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return SnippetDraftPlan{}, err
+	}
 	defer r.mu.RUnlock()
 	return r.state.PreviewSnippetDraft(ctx, u, a)
 }

@@ -31,11 +31,9 @@ func (r *themeSettingsRepository) Load(ctx context.Context, slug string) ([]byte
 }
 
 func (r *themeSettingsRepository) Create(ctx context.Context, slug string, payload []byte) (bool, error) {
-	tag, err := r.pool.Exec(ctx, `INSERT INTO np_theme_settings(theme_slug,document) VALUES($1,$2::json) ON CONFLICT(theme_slug) DO NOTHING`, slug, string(payload))
-	return err == nil && tag.RowsAffected() == 1, err
+	return execSettingsWrite(ctx, r.pool, `INSERT INTO np_theme_settings(theme_slug,document) VALUES($1,$2::json) ON CONFLICT(theme_slug) DO NOTHING`, slug, string(payload))
 }
 
 func (r *themeSettingsRepository) CompareAndSwap(ctx context.Context, slug string, expected int64, payload []byte) (bool, error) {
-	tag, err := r.pool.Exec(ctx, `UPDATE np_theme_settings SET version=version+1,document=$3::json WHERE theme_slug=$1 AND version=$2`, slug, expected, string(payload))
-	return err == nil && tag.RowsAffected() == 1, err
+	return execSettingsWrite(ctx, r.pool, `UPDATE np_theme_settings SET version=version+1,document=$3::json WHERE theme_slug=$1 AND version=$2`, slug, expected, string(payload))
 }

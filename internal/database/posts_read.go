@@ -227,3 +227,47 @@ func (r *PostRepository) GetByID(ctx context.Context, id int64) (content.Post, e
 	}
 	return posts[0], nil
 }
+
+// GetByIDs loads a caller-ordered batch with one post query and one term
+// hydration query. WITH ORDINALITY preserves order and duplicate IDs.
+func (r *PostRepository) GetByIDs(ctx context.Context, ids []int64) ([]content.Post, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return []content.Post{}, nil
+	}
+	query := "SELECT " + postColumns + "\n" +
+		"FROM unnest($1::bigint[]) WITH ORDINALITY AS requested(id,position)\n" +
+		"JOIN np_posts p ON p.id=requested.id\n" +
+		"LEFT JOIN np_users u ON u.id=p.author_id\n" +
+		"ORDER BY requested.position"
+	rows, err := r.pool.Query(ctx, query, ids)
+	if err != nil {
+		return nil, fmt.Errorf("load posts by ID: %w", err)
+	}
+	posts := make([]content.Post, 0, len(ids))
+	for rows.Next() {
+		post, scanErr := scanPost(rows)
+		if scanErr != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan posts by ID: %w", scanErr)
+		}
+		posts = append(posts, post)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, fmt.Errorf("iterate posts by ID: %w", err)
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(posts) != len(ids) {
+		return nil, content.ErrNotFound
+	}
+	if err = hydratePostTerms(ctx, r.pool, posts); err != nil {
+		return nil, fmt.Errorf("load post terms: %w", err)
+	}
+	return posts, ctx.Err()
+}

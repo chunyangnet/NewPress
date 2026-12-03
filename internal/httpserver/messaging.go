@@ -66,6 +66,7 @@ func (s *Server) registerSocialRoutes(mux routeRegistrar) {
 		"GET /api/v1/social/notifications":                           s.socialNotifications,
 		"POST /api/v1/social/notifications":                          s.socialUpdateNotifications,
 		"GET /api/v1/social/notice-center":                           s.noticeCenter,
+		"GET /api/v1/social/notice-center/unread":                    s.socialHomeUnread,
 		"POST /api/v1/social/notice-center":                          s.updateNoticeCenter,
 		"GET /api/v1/social/notification-preferences":                s.notificationPreferences,
 		"POST /api/v1/social/notification-preferences":               s.notificationPreferences,

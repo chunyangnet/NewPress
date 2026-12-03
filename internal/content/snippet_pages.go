@@ -60,8 +60,14 @@ func (r *MemoryRepository) GetSnippetPage(ctx context.Context, id int64, a Snipp
 	if err != nil {
 		return SnippetPage{}, err
 	}
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return SnippetPage{}, err
+	}
 	defer r.mu.RUnlock()
+	a, err = ResolveSnippetAccess(ctx, a, false)
+	if err != nil {
+		return SnippetPage{}, err
+	}
 	record, _, err := r.snippetLocked(id)
 	if err != nil || !SnippetReadable(record.Snippet, a) {
 		return SnippetPage{}, ErrNotFound
@@ -94,7 +100,9 @@ func (r *MemoryRepository) GetSnippetPage(ctx context.Context, id int64, a Snipp
 }
 
 func (r *FileRepository) GetSnippetPage(ctx context.Context, id int64, a SnippetAccess, before int64, limit int) (SnippetPage, error) {
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return SnippetPage{}, err
+	}
 	defer r.mu.RUnlock()
 	return r.state.GetSnippetPage(ctx, id, a, before, limit)
 }

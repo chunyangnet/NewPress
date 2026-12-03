@@ -147,6 +147,10 @@ func (s *Server) prepareArticleWidgets(ctx context.Context, data *pageView) {
 			}
 		}
 	}
+	var paths contentPathBuilder
+	if len(posts) > 0 {
+		paths = s.permalinkBuilderContext(ctx)
+	}
 	var out strings.Builder
 	start := 0
 	projectedBytes := len(data.Post.ContentHTML)
@@ -157,7 +161,7 @@ func (s *Server) prepareArticleWidgets(ctx context.Context, data *pageView) {
 		ref.avatar = avatars[post.AuthorID]
 		replacement := ""
 		if index < maxRenderedArticleWidgets {
-			replacement = renderArticleWidget(ref, post, ok, s.contentPath)
+			replacement = renderArticleWidget(ref, post, ok, paths)
 			if projectedBytes-(ref.end-ref.start)+len(replacement) > maxArticleWidgetBodyBytes {
 				replacement = renderArticleWidget(ref, content.Post{}, false)
 			}
@@ -262,9 +266,10 @@ func (s *Server) publishedArticleWidgets(w http.ResponseWriter, r *http.Request)
 		s.writeAPIError(w, r, http.StatusInternalServerError, "content.unavailable", "文章暂时不可用，请重试", nil)
 		return
 	}
+	paths := s.permalinkBuilderContext(r.Context())
 	items := make([]articleWidgetSummary, 0, len(result.Items))
 	for _, post := range result.Items {
-		items = append(items, articleWidgetSummary{ID: post.ID, Title: post.Title, Excerpt: post.Excerpt, CoverURL: articleWidgetCover(post.CoverURL), AuthorName: post.AuthorName, Category: post.Category, Permalink: s.contentPath(post)})
+		items = append(items, articleWidgetSummary{ID: post.ID, Title: post.Title, Excerpt: post.Excerpt, CoverURL: articleWidgetCover(post.CoverURL), AuthorName: post.AuthorName, Category: post.Category, Permalink: paths(post)})
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Items      []articleWidgetSummary  `json:"items"`

@@ -103,9 +103,10 @@ func (s *Server) publicFeed(writer http.ResponseWriter, request *http.Request) {
 		Title: settings.Identity.Title, Link: link, Description: description, Language: settings.Identity.Locale,
 		Self: rssSelfLink{Href: self, Rel: "self", Type: "application/rss+xml"},
 	}
+	paths := permalinkBuilderFor(settings)
 	for _, post := range result.Items {
 		item := rssItem{
-			Title: post.Title, Link: s.absolutePublicURL(s.contentPath(post)),
+			Title: post.Title, Link: s.absolutePublicURL(paths(post)),
 			// RSS readers interpret description as HTML after decoding XML. Escape
 			// the plain-text excerpt once here and let encoding/xml escape the XML.
 			Description: html.EscapeString(post.Excerpt), Creator: post.AuthorName,

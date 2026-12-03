@@ -100,14 +100,19 @@ func (s *Server) requireAdminAPI(writer http.ResponseWriter, request *http.Reque
 }
 
 func (s *Server) setAdminCookie(writer http.ResponseWriter, token string) {
-	secure := s.secureSessionCookie()
 	maxAge := int(s.config.AdminSessionTTL.Seconds())
 	if maxAge <= 0 {
 		maxAge = int((12 * time.Hour).Seconds())
 	}
+	s.setAdminCookieMaxAge(writer, token, maxAge)
+}
+
+func (s *Server) setAdminCookieMaxAge(writer http.ResponseWriter, token string, maxAge int) {
 	http.SetCookie(writer, &http.Cookie{
 		Name: auth.CookieName, Value: token, Path: "/", MaxAge: maxAge,
-		HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode,
+		// OAuth providers return through a cross-site top-level GET. Writes
+		// still require the independent CSRF token and same-origin checks.
+		HttpOnly: true, Secure: s.secureSessionCookie(), SameSite: http.SameSiteLaxMode,
 	})
 }
 
@@ -119,7 +124,7 @@ func (s *Server) expireAdminCookie(writer http.ResponseWriter, cookiePath string
 	http.SetCookie(writer, &http.Cookie{
 		Name: auth.CookieName, Value: "", Path: cookiePath, MaxAge: -1,
 		Expires: time.Unix(1, 0), HttpOnly: true, Secure: s.secureSessionCookie(),
-		SameSite: http.SameSiteStrictMode,
+		SameSite: http.SameSiteLaxMode,
 	})
 }
 
@@ -175,6 +180,15 @@ func (s *Server) sameOriginRequest(request *http.Request) bool {
 	}
 	if parsed == nil {
 		return false
+	}
+	// A canonical PublicURL may differ from a browser's actual site alias.
+	// Like net/http.CrossOriginProtection, use browser Fetch Metadata, but
+	// also bind the source to this request's authority. A conflicting Origin
+	// must not be overridden by metadata alone. TLS may terminate at a proxy;
+	// forwarded headers never establish the authority used for this fallback.
+	if len(metadata) == 1 && strings.EqualFold(strings.TrimSpace(metadata[0]), "same-origin") &&
+		sameRequestOrigin(parsed, &url.URL{Scheme: parsed.Scheme, Host: request.Host}) {
+		return true
 	}
 	expected, err := url.Parse(s.config.PublicURL)
 	if err == nil && expected.Host != "" && expected.Scheme != "" {

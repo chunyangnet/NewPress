@@ -62,6 +62,9 @@ func (r *LinkPageRepository) Apply(ctx context.Context, slug string, a linkpage.
 		return linkpage.Result{}, err
 	}
 	defer tx.Rollback(context.Background())
+	// Session reads must reuse this transaction's connection, even with a
+	// one-connection pool. Resolve after obtaining the registry/board lock.
+	ctx = context.WithValue(ctx, authorizationTransactionKey{}, authorizationTransaction{pool: r.pool, tx: tx})
 	// Serialize only registry creation/capacity, ordinary writes lock one board.
 	if cmd.Action == "create" {
 		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(1760034110)`); err != nil {
@@ -89,11 +92,18 @@ func (r *LinkPageRepository) Apply(ctx context.Context, slug string, a linkpage.
 			return linkpage.Result{}, linkpage.ErrCapacity
 		}
 	}
+	a, err = linkpage.ResolveWriteActor(ctx, a)
+	if err != nil {
+		return linkpage.Result{}, err
+	}
 	next, result, err := linkpage.Mutate(current, slug, a, cmd, now)
 	if err != nil {
 		return linkpage.Result{}, err
 	}
 	if result.Replay {
+		if _, err := linkpage.ResolveWriteActor(ctx, a); err != nil {
+			return linkpage.Result{}, err
+		}
 		return result, nil
 	}
 	b, err = json.Marshal(next)
@@ -106,6 +116,9 @@ func (r *LinkPageRepository) Apply(ctx context.Context, slug string, a linkpage.
 		_, err = tx.Exec(ctx, `UPDATE np_link_pages SET version=$2,data=$3,updated_at=$4 WHERE slug=$1`, slug, next.Version, b, next.UpdatedAt)
 	}
 	if err != nil {
+		return linkpage.Result{}, err
+	}
+	if _, err = linkpage.ResolveWriteActor(ctx, a); err != nil {
 		return linkpage.Result{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {

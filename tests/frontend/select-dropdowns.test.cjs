@@ -19,9 +19,9 @@ const engine = process.env.NEWPRESS_SELECT_BROWSER || 'chromium';
 for (const entry of ['generated', 'TypeScript']) {
   test(`${entry}: dropdown interactions in ${engine}`, async t => {
     let browser;
-    try { browser = await playwright[engine].launch(); }
+    try { browser = await playwright[engine].launch({executablePath:process.env.NEWPRESS_SELECT_EXECUTABLE}); }
     catch (err) {
-      if (/Executable doesn't exist/.test(err.message) && !process.env.NEWPRESS_SELECT_BROWSER) return t.skip('Install the Playwright browser to run the interaction tests');
+      if (/Executable doesn't exist/.test(err.message) && !process.env.NEWPRESS_SELECT_BROWSER && !process.env.NEWPRESS_SELECT_EXECUTABLE) return t.skip('Install the Playwright browser to run the interaction tests');
       throw err;
     }
     t.after(() => browser.close());
@@ -66,6 +66,60 @@ for (const entry of ['generated', 'TypeScript']) {
     };
     const panel = page.locator('.np-choice-panel:popover-open');
     const row = name => panel.getByRole('option', {name, exact:true});
+
+    await t.test('wallet options loaded into a dialog keep the visible currency current across reopen and reset', async t => {
+      await mount('<dialog><label>支付方式<select name="currency" required></select></label><button type="reset">重置钱包</button></dialog>');
+      const select = page.locator('[name="currency"]');
+      if (await select.getAttribute('data-native-select') === null) return t.skip('This engine uses the listbox fallback');
+      const display = select.locator('selectedcontent');
+      for (let i = 0; i < 3; i++) {
+        await select.evaluate(el => {
+          const dialog = el.closest('dialog'); dialog.showModal();
+          el.replaceChildren(new Option('积分', 'main'), new Option('余额', 'balance'));
+          el.value = 'main';
+        });
+        assert.equal(await display.textContent(), '积分');
+        await select.evaluate(el => { el.value = 'balance'; });
+        assert.equal(await display.textContent(), '余额', 'programmatic changes still update the native display');
+        await select.click(); await page.getByRole('option', {name:'积分', exact:true}).click();
+        assert.equal(await display.textContent(), '积分');
+        await select.evaluate(el => { el.options[0].firstChild.data = '创作积分'; });
+        assert.equal(await display.textContent(), '创作积分');
+        await select.selectOption('balance');
+        await page.getByRole('button', {name:'重置钱包'}).click();
+        await page.waitForFunction(() => document.querySelector('[name="currency"] selectedcontent').textContent === '创作积分');
+        assert.equal(await select.inputValue(), 'main');
+        await page.locator('dialog').evaluate(el => el.close());
+      }
+    });
+
+    await t.test('rich menu resources are ready before the first click and downloaded only once', async () => {
+      await mount('<label>分类<select name="ready" data-select-ui="searchable"><option>设计</option><option>开发</option></select></label>');
+      await page.waitForFunction(() => !!window.NewPressChoiceMenu);
+      assert.equal(await panel.count(), 0, 'preparing resources does not open a popup');
+      await page.locator('[name="ready"]').click(); await row('开发').click();
+      await page.locator('[name="ready"]').click(); await page.keyboard.press('Escape');
+      for (const ext of ['js','css']) assert.equal(requests.filter(path => path.endsWith(`chunnel-choice-menu.${ext}`)).length, 1);
+    });
+
+    await t.test('searching and resizing reuse measured option widths until the options change', async () => {
+      await mount('<label>项目<select name="metrics" data-select-ui="searchable">' + Array.from({length:80}, (_,i) => `<option>项目 ${i}</option>`).join('') + '</select></label>');
+      await page.evaluate(() => {
+        const measure = CanvasRenderingContext2D.prototype.measureText;
+        window.measurements = 0;
+        CanvasRenderingContext2D.prototype.measureText = function(...args) { window.measurements++; return measure.apply(this, args); };
+      });
+      await page.locator('[name="metrics"]').click();
+      const search = panel.getByRole('combobox');
+      await search.fill('项目 7');
+      assert.equal(await page.evaluate(() => window.measurements), 80, 'opening and filtering only measure the options once');
+      await search.fill('项目 79');
+      await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+      assert.equal(await page.evaluate(() => window.measurements), 80, 'unchanged text and font reuse their widths');
+      await page.locator('[name="metrics"]').evaluate(el => { el.options[79].textContent = '项目 79 更新'; });
+      await row('项目 79 更新').click();
+      assert.equal(await page.locator('[name="metrics"]').inputValue(), '项目 79 更新');
+    });
 
     await t.test('choosing an option inside a labeled form closes once and submits its actual value', async () => {
       await mount('<label>收藏夹<select name="folder" data-select-ui="icon" data-select-icon="folder"><option value="a">工作</option><option value="b">生活</option></select></label><label>分类<select name="category"><optgroup label="服务类"><option>国内</option><option>国际</option></optgroup></select></label>');

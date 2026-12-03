@@ -90,7 +90,11 @@ func (s *Server) themeAssets() http.Handler {
 }
 
 func (s *Server) siteIconURL() string {
-	iconURL := strings.TrimSpace(s.siteSettings.Snapshot().Settings.Identity.IconURL)
+	return siteIconURL(s.siteSettings.Snapshot().Settings.Identity.IconURL)
+}
+
+func siteIconURL(candidate string) string {
+	iconURL := strings.TrimSpace(candidate)
 	if iconURL != "" {
 		parsed, err := url.Parse(iconURL)
 		if err == nil && !(parsed.Host == "" && parsed.Path == "/favicon.ico") {

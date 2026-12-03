@@ -155,8 +155,12 @@ func transferFile(ctx context.Context, b Backend, key string, reader io.Reader, 
 	if err := checkFileAccess(ctx); err != nil {
 		return err
 	}
+	creator, err := protectedCreator(ctx, b)
+	if err != nil {
+		return err
+	}
 	if _, err := b.Head(ctx, key); err == nil {
-		return &OperationError{"目标文件已存在，请使用其他名称"}
+		return ErrTargetExists
 	} else if !errors.Is(err, ErrNotFound) {
 		return err
 	}
@@ -189,8 +193,8 @@ func transferFile(ctx context.Context, b Backend, key string, reader io.Reader, 
 	if err := checkFileAccess(ctx); err != nil {
 		return err
 	}
-	if err = b.Put(ctx, key, temp, info); err != nil {
-		return err
+	if err = creator.PutIfAbsent(ctx, key, temp, info); err != nil {
+		return fileResultError(ctx, err)
 	}
 	if err := verifyRemote(ctx, b, Record{RemoteKey: key, Size: size, SHA256: info.SHA256}, true); err != nil {
 		return err
@@ -259,11 +263,32 @@ func (s *Service) RemoteAction(ctx context.Context, id, key, targetID, target, a
 	if managedKey(target) || (targetID == id && target == key) {
 		return &OperationError{"请选择独立目录中的新目标路径"}
 	}
-	reader, info, err := b.Open(ctx, key)
+	if _, err := protectedCreator(targetCtx, destination); err != nil {
+		return err
+	}
+	open := b.Open
+	var mover fileMover
+	if action == "move" {
+		var ok bool
+		mover, ok = b.(fileMover)
+		if !ok {
+			return &OperationError{"来源存储尚未提供变更保护，无法安全移动；可以选择复制"}
+		}
+		if err := mover.CheckFileMove(ctx); err != nil {
+			return err
+		}
+		if opener, ok := b.(fileMoveOpener); ok {
+			open = opener.OpenForMove
+		}
+	}
+	reader, info, err := open(ctx, key)
 	if err != nil {
 		return err
 	}
 	defer reader.Close()
+	if action == "move" && !validStrongETag(info.ETag) {
+		return &OperationError{"来源未提供可靠的内容标识，无法安全移动；可以选择复制"}
+	}
 	if info.Size > RemoteUploadLimit {
 		return &OperationError{"单文件最多支持 64 MiB"}
 	}
@@ -271,10 +296,18 @@ func (s *Service) RemoteAction(ctx context.Context, id, key, targetID, target, a
 		return err
 	}
 	if err := checkFileAccess(targetCtx); err != nil {
+		if action == "move" {
+			return fileResultError(targetCtx, &MoveIncompleteError{cause: err})
+		}
 		return err
 	}
 	if action == "move" {
-		return b.Delete(ctx, key)
+		if err := mover.DeleteIfMatch(targetCtx, key, info); err != nil {
+			return fileResultError(targetCtx, &MoveIncompleteError{cause: err})
+		}
+		if err := checkFileAccess(targetCtx); err != nil {
+			return fileResultError(targetCtx, &MoveIncompleteError{cause: err})
+		}
 	}
 	return nil
 }

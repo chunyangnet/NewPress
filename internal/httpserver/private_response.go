@@ -53,7 +53,9 @@ func (w *privateResponseWriter) Write(p []byte) (int, error) {
 		w.check(false)
 		chunk := min(len(p), privateResponseCheckBytes-w.checkBytes)
 		length, lengthErr := strconv.ParseInt(w.Header().Get("Content-Length"), 10, 64)
-		w.check(lengthErr == nil && w.written+int64(chunk) >= length)
+		// WriteHeader and middleware can wait or change authority. Recheck
+		// before the first byte even without a length or with a large body.
+		w.check(w.written == 0 || lengthErr == nil && w.written+int64(chunk) >= length)
 		n, err := w.ResponseWriter.Write(p[:chunk])
 		w.written += int64(n)
 		w.checkBytes += n

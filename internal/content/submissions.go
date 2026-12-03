@@ -94,11 +94,16 @@ func ValidateSubmissionReceipts(receipts []SubmissionReceipt, posts map[int64]Po
 	return nil
 }
 
-func findSubmission(receipts []SubmissionReceipt, key, fingerprint string, now time.Time) (SubmissionResult, error) {
+func findSubmission(ctx context.Context, receipts []SubmissionReceipt, key, fingerprint string, now time.Time) (SubmissionResult, error) {
 	if !validSubmissionDigest(key) || !validSubmissionDigest(fingerprint) {
 		return SubmissionResult{}, errors.New("invalid editorial submission lookup")
 	}
-	for _, receipt := range receipts {
+	for i, receipt := range receipts {
+		if i%256 == 0 {
+			if err := ctx.Err(); err != nil {
+				return SubmissionResult{}, err
+			}
+		}
 		if receipt.Key != key || (receipt.Action != "create" && !receipt.CreatedAt.Add(SubmissionReplayWindow).After(now)) {
 			continue
 		}
@@ -107,33 +112,84 @@ func findSubmission(receipts []SubmissionReceipt, key, fingerprint string, now t
 		}
 		return SubmissionResult{Receipt: receipt, Replayed: true}, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return SubmissionResult{}, err
+	}
 	return SubmissionResult{}, ErrNotFound
 }
 
 func (repository *MemoryRepository) FindSubmission(ctx context.Context, key, fingerprint string) (SubmissionResult, error) {
-	repository.mu.RLock()
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return SubmissionResult{}, err
+	}
 	defer repository.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return SubmissionResult{}, err
 	}
-	return findSubmission(repository.submissions, key, fingerprint, repository.now())
+	return findSubmission(ctx, repository.submissions, key, fingerprint, repository.now())
 }
 
 func (repository *FileRepository) FindSubmission(ctx context.Context, key, fingerprint string) (SubmissionResult, error) {
-	repository.mu.RLock()
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return SubmissionResult{}, err
+	}
 	defer repository.mu.RUnlock()
 	return repository.state.FindSubmission(ctx, key, fingerprint)
+}
+
+// confirmSubmission reads the committed state under its repository lock.
+// Replay returns a detached receipt and never clones, prunes or persists it.
+// Guarded snippet drafts still require access to their current result.
+func confirmSubmission(ctx context.Context, state *MemoryRepository, request Submission) (SubmissionResult, bool, error) {
+	var accessErr error
+	request, accessErr = authorizeSnippetDraft(ctx, request)
+	if accessErr != nil {
+		return SubmissionResult{}, false, accessErr
+	}
+	if err := ValidateSubmission(request); err != nil {
+		return SubmissionResult{}, false, err
+	}
+	result, err := findSubmission(ctx, state.submissions, request.Key, request.Fingerprint, state.now())
+	if errors.Is(err, ErrNotFound) {
+		return SubmissionResult{}, false, nil
+	}
+	if err != nil {
+		return SubmissionResult{}, false, err
+	}
+	if g := request.SnippetDraft; g != nil {
+		a, err := ResolveSnippetDraftAccess(ctx, g.Access)
+		if err != nil {
+			return SubmissionResult{}, false, err
+		}
+		if err := state.checkSnippetDraftReplay(result.Receipt, a); err != nil {
+			return SubmissionResult{}, false, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return SubmissionResult{}, false, err
+	}
+	return result, true, nil
 }
 
 // applySubmission operates on a private candidate. The caller publishes the
 // candidate and receipt together, or discards all changes on any failure.
 func applySubmission(ctx context.Context, state *MemoryRepository, request Submission) (SubmissionResult, error) {
+	var accessErr error
+	request, accessErr = authorizeSnippetDraft(ctx, request)
+	if accessErr != nil {
+		return SubmissionResult{}, accessErr
+	}
 	if err := ValidateSubmission(request); err != nil {
 		return SubmissionResult{}, err
 	}
 	now := state.now().UTC()
 	retained := state.submissions[:0]
-	for _, receipt := range state.submissions {
+	for i, receipt := range state.submissions {
+		if i%256 == 0 {
+			if err := ctx.Err(); err != nil {
+				return SubmissionResult{}, err
+			}
+		}
 		// Creation receipts must never expire: a new post has no version
 		// precondition that could otherwise prevent a late duplicate.
 		if receipt.Action == "create" || receipt.CreatedAt.Add(SubmissionReplayWindow).After(now) {
@@ -182,14 +238,28 @@ func applySubmission(ctx context.Context, state *MemoryRepository, request Submi
 	}
 	receipt := SubmissionReceipt{Key: request.Key, Fingerprint: request.Fingerprint, PostID: post.ID, Version: post.Version, Action: request.Action, CreatedAt: post.UpdatedAt.UTC()}
 	state.submissions = append(state.submissions, receipt)
+	if g := request.SnippetDraft; g != nil {
+		a, err := ResolveSnippetDraftAccess(ctx, g.Access)
+		if err != nil {
+			return SubmissionResult{}, err
+		}
+		if err := state.checkSnippetDraftCreation(request, receipt, a); err != nil {
+			return SubmissionResult{}, err
+		}
+	}
 	return SubmissionResult{Receipt: receipt}, nil
 }
 
 func (repository *MemoryRepository) Submit(ctx context.Context, request Submission) (SubmissionResult, error) {
-	repository.mu.Lock()
+	if err := repository.mu.LockContext(ctx); err != nil {
+		return SubmissionResult{}, err
+	}
 	defer repository.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return SubmissionResult{}, err
+	}
+	if result, confirmed, err := confirmSubmission(ctx, repository, request); err != nil || confirmed {
+		return result, err
 	}
 	candidate := cloneContentState(repository)
 	result, err := applySubmission(ctx, candidate, request)
@@ -211,7 +281,23 @@ func (repository *MemoryRepository) Submit(ctx context.Context, request Submissi
 }
 
 func (repository *FileRepository) Submit(ctx context.Context, request Submission) (SubmissionResult, error) {
-	return fileContentChange(ctx, repository, func(candidate *MemoryRepository) (SubmissionResult, error) {
-		return applySubmission(ctx, candidate, request)
+	var prepared *MemoryRepository
+	var result SubmissionResult
+	if g := request.SnippetDraft; g != nil {
+		ctx = context.WithValue(ctx, contentCommitCheckKey{}, func(bound context.Context) error {
+			a, err := ResolveSnippetDraftAccess(bound, g.Access)
+			if err != nil {
+				return err
+			}
+			return prepared.checkSnippetDraftCreation(request, result.Receipt, a)
+		})
+	}
+	return fileContentChangeWithConfirmation(ctx, repository, func(state *MemoryRepository) (SubmissionResult, bool, error) {
+		return confirmSubmission(ctx, state, request)
+	}, func(candidate *MemoryRepository) (SubmissionResult, error) {
+		var err error
+		prepared = candidate
+		result, err = applySubmission(ctx, candidate, request)
+		return result, err
 	})
 }

@@ -97,7 +97,9 @@ func (m *Manager) updatePackage(ctx context.Context, archive string, release Rel
 }
 
 func (m *Manager) Rollback(ctx context.Context, slug, expected, revision, previous string, progress extension.Progress) error {
-	m.mu.Lock()
+	if err := m.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	target, err := m.captureUpdate(slug, expected, revision)
 	m.mu.Unlock()
 	if err != nil {
@@ -117,7 +119,9 @@ func (m *Manager) Rollback(ctx context.Context, slug, expected, revision, previo
 	progress.Report("validating", 0, 0)
 	// Hold the lifecycle lock while reading the retained snapshot. A concurrent
 	// uninstall/update must not exchange the source while it is being copied.
-	m.mu.Lock()
+	if err := m.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	current, err := m.captureUpdate(slug, expected, revision)
 	if err == nil && current.generation != target.generation {
 		err = extension.ErrConflict
@@ -157,7 +161,9 @@ func (m *Manager) Rollback(ctx context.Context, slug, expected, revision, previo
 }
 
 func (m *Manager) replacePrepared(ctx context.Context, transaction *extension.Transaction, next Manifest, target updateTarget, action, digest string, progress extension.Progress) error {
-	m.mu.Lock()
+	if err := m.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer m.mu.Unlock()
 	slug := next.Slug
 	current, err := m.captureUpdate(slug, target.manifest.Version, target.state.Revision)

@@ -299,7 +299,7 @@ func (s *Service) Create(ctx context.Context, in Purchase) (Order, error) {
 	fpInput.RequestID = ""
 	fp := fingerprint(fpInput)
 	var out Order
-	err := s.Backend.Update(ctx, func(st *State) error {
+	err := s.updateCheckout(ctx, func(ctx context.Context, st *State) error {
 		for _, o := range st.Orders {
 			if o.UserID == in.UserID && o.RequestID == in.RequestID {
 				if !matchesPurchaseRequest(o, fpInput, fp) {
@@ -312,21 +312,29 @@ func (s *Service) Create(ctx context.Context, in Purchase) (Order, error) {
 		if st.Catalog.Version != in.Version {
 			return ErrConflict
 		}
+		var coupon Coupon
+		withCoupon := strings.TrimSpace(in.Coupon) != ""
+		if withCoupon {
+			var ok bool
+			coupon, ok = couponByCode(*st, in.Coupon)
+			if !ok || !coupon.Enabled {
+				return ErrIneligible
+			}
+			if _, ok := usableClaim(*st, coupon.Code, in.UserID); !ok {
+				return ErrIneligible
+			}
+			if err := couponUserRules(ctx, s, in.UserID, coupon); err != nil {
+				return err
+			}
+		}
 		now := s.now()
 		q, p, e := makeQuote(*st, in.QuoteInput, in.UserID, now)
 		if e != nil {
 			return e
 		}
-		if strings.TrimSpace(in.Coupon) != "" {
-			coupon, ok := couponByCode(*st, in.Coupon)
-			if !ok || !couponApplies(coupon, p, q, now) {
+		if withCoupon {
+			if !couponApplies(coupon, p, q, now) {
 				return ErrIneligible
-			}
-			if _, ok = usableClaim(*st, coupon.Code, in.UserID); !ok {
-				return ErrIneligible
-			}
-			if e = couponUserRules(ctx, s, in.UserID, coupon); e != nil {
-				return e
 			}
 			if e = couponUseCapacity(*st, coupon, in.UserID); e != nil {
 				return e
@@ -718,7 +726,16 @@ func (s *Service) ReviewPayment(ctx context.Context, p PaymentReceipt) error {
 		if !validPayment(o, p) {
 			return ErrInvalid
 		}
-		if o.Status == "refunded" {
+		if old, found := st.Receipts[p.Reference]; found && old != p {
+			return ErrReused
+		}
+		if ref := o.Schedule[p.Index].PaymentRef; ref != "" && ref != p.Reference {
+			return ErrReused
+		}
+		// A refund can reach the shop before the payment was settled here.
+		// Return only an unpaid reservation still owned by this order.
+		releaseCoupon(st, o)
+		if member(o.Status, "refunded", "refund_required") {
 			return nil
 		}
 		o.Status = "refund_required"

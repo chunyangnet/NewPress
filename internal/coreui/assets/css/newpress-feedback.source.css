@@ -24,7 +24,11 @@
   overscroll-behavior: contain;
 }
 .np-feedback-stack:empty { display: none; }
-.np-feedback-stack.np-feedback-inline { position: sticky; inset: 0 auto auto; width: 100%; margin-bottom: 12px; }
+body.admin-workbench:not(.is-writing-workspace) > .np-feedback-stack { inset-block-start: calc(var(--np-feedback-clearance, 72px) + max(16px, env(safe-area-inset-top))); max-height: calc(100vh - var(--np-feedback-clearance, 72px) - 32px); max-height: calc(100dvh - var(--np-feedback-clearance, 72px) - 32px); }
+/* Keep persistent errors clear of the editor's sticky save and publish actions.
+   Dialog-owned notices retain their usual placement inside the active modal. */
+body.is-writing-workspace > .np-feedback-stack { inset-block: auto max(16px, env(safe-area-inset-bottom)); }
+.np-feedback-stack.np-feedback-inline { position: sticky; inset: 0 auto auto; z-index: 3; flex: 0 0 auto; width: 100%; max-height: 35vh; max-height: 35dvh; margin-bottom: 12px; }
 .np-feedback-stack::backdrop { background: transparent; pointer-events: none; }
 .np-feedback {
   --np-feedback-accent: #b3332d;

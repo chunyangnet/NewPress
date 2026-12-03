@@ -30,6 +30,25 @@ type Metadata struct {
 	Notice      string `json:"notice"`
 }
 
+// MetadataError contains a safe explanation of an expected remote-site
+// failure. Transport diagnostics and remote response bodies stay private.
+type MetadataError struct{ message string }
+
+func (e *MetadataError) Error() string     { return e.message }
+func metadataFailure(message string) error { return &MetadataError{message: message} }
+
+func checkMetadataAccess(ctx context.Context, check func(context.Context) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if check != nil {
+		if err := check(ctx); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
 var urlIcon = url.URL{Path: "/favicon.ico"}
 
 func cleanText(s string, n int) string {
@@ -226,20 +245,34 @@ func icoPNG(b []byte) ([]byte, error) {
 // Each hop uses safehttp's DNS-pinned transport. No cookies, credentials, proxy,
 // insecure fallback or browser script execution is involved.
 func fetch(ctx context.Context, client *http.Client, raw string, limit int64) ([]byte, string, string, error) {
+	return fetchMetadata(ctx, client, raw, limit, nil)
+}
+
+func fetchMetadata(ctx context.Context, client *http.Client, raw string, limit int64, check func(context.Context) error) ([]byte, string, string, error) {
 	for hop := 0; hop < 4; hop++ {
+		if err := checkMetadataAccess(ctx, check); err != nil {
+			return nil, "", "", err
+		}
 		u, e := safehttp.ValidateURL(raw)
 		if e != nil {
-			return nil, "", "", e
+			return nil, "", "", ErrInvalid
 		}
 		req, e := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
 		if e != nil {
-			return nil, "", "", e
+			return nil, "", "", ErrInvalid
 		}
 		req.Header.Set("User-Agent", "NewPress-LinkPreview/1.0")
 		req.Header.Set("Accept", "text/html,image/png,image/jpeg,image/webp;q=0.9,*/*;q=0.1")
 		res, e := client.Do(req)
 		if e != nil {
-			return nil, "", "", errors.New("站点暂时无法访问，可手动填写")
+			if err := checkMetadataAccess(ctx, check); err != nil {
+				return nil, "", "", err
+			}
+			return nil, "", "", metadataFailure("站点暂时无法访问，可手动填写")
+		}
+		if err := checkMetadataAccess(ctx, check); err != nil {
+			res.Body.Close()
+			return nil, "", "", err
 		}
 		if res.StatusCode >= 300 && res.StatusCode < 400 {
 			res.Body.Close()
@@ -252,40 +285,59 @@ func fetch(ctx context.Context, client *http.Client, raw string, limit int64) ([
 		}
 		if res.StatusCode != 200 {
 			res.Body.Close()
-			return nil, "", "", errors.New("站点拒绝了信息读取，可手动填写")
+			return nil, "", "", metadataFailure("站点拒绝了信息读取，可手动填写")
 		}
 		data, e := io.ReadAll(io.LimitReader(res.Body, limit+1))
 		res.Body.Close()
+		if err := checkMetadataAccess(ctx, check); err != nil {
+			return nil, "", "", err
+		}
 		if e != nil || int64(len(data)) > limit {
-			return nil, "", "", errors.New("站点内容过大或读取失败")
+			return nil, "", "", metadataFailure("站点内容过大或读取失败")
 		}
 		return data, res.Header.Get("Content-Type"), u.String(), nil
 	}
-	return nil, "", "", errors.New("站点跳转次数过多")
+	return nil, "", "", metadataFailure("站点跳转次数过多")
 }
 func Extract(ctx context.Context, raw string) (Metadata, error) {
-	raw, e := NormalizeURL(raw)
-	if e != nil {
-		return Metadata{}, e
-	}
+	return ExtractChecked(ctx, raw, nil)
+}
+
+// ExtractChecked checks authority before each network hop, after response
+// waits, and before returning metadata. It never changes the safe transport.
+func ExtractChecked(ctx context.Context, raw string, check func(context.Context) error) (Metadata, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	client := safehttp.Client(6 * time.Second)
 	defer client.CloseIdleConnections()
-	b, typ, final, e := fetch(ctx, client, raw, 1<<20)
+	return extractMetadata(ctx, client, raw, check)
+}
+
+func extractMetadata(ctx context.Context, client *http.Client, raw string, check func(context.Context) error) (Metadata, error) {
+	if err := checkMetadataAccess(ctx, check); err != nil {
+		return Metadata{}, err
+	}
+	raw, e := NormalizeURL(raw)
+	if e != nil {
+		return Metadata{}, e
+	}
+	b, typ, final, e := fetchMetadata(ctx, client, raw, 1<<20, check)
 	if e != nil {
 		return Metadata{}, e
 	}
 	if typ != "" && !strings.Contains(strings.ToLower(typ), "html") {
-		return Metadata{}, errors.New("该地址不是网页，请输入站点首页")
+		return Metadata{}, metadataFailure("该地址不是网页，请输入站点首页")
 	}
 	reader, e := charset.NewReader(bytes.NewReader(b), typ)
 	if e != nil {
-		return Metadata{}, e
+		return Metadata{}, metadataFailure("网页编码无法识别，可手动填写")
 	}
 	doc, e := html.Parse(io.LimitReader(reader, 2<<20))
 	if e != nil {
-		return Metadata{}, e
+		if err := ctx.Err(); err != nil {
+			return Metadata{}, err
+		}
+		return Metadata{}, metadataFailure("网页内容无法解析，可手动填写")
 	}
 	m, icons := parseMetadata(doc, final)
 	origin, _ := safehttp.ValidateURL(final)
@@ -295,9 +347,13 @@ func Extract(ctx context.Context, raw string) (Metadata, error) {
 		if e != nil {
 			continue
 		}
-		data, _, _, e := fetch(ctx, client, u.String(), 2<<20)
+		data, _, _, e := fetchMetadata(ctx, client, u.String(), 2<<20, check)
 		if e != nil {
-			continue
+			var remote *MetadataError
+			if errors.As(e, &remote) || errors.Is(e, ErrInvalid) {
+				continue
+			}
+			return Metadata{}, e
 		}
 		m.Logo, e = NormalizeLogo(data)
 		if e == nil {
@@ -306,6 +362,9 @@ func Extract(ctx context.Context, raw string) (Metadata, error) {
 	}
 	if m.Logo == "" {
 		m.Notice = "已提取文字信息；未找到可用的 PNG、JPEG 或 WebP 图标，可自行上传。"
+	}
+	if err := checkMetadataAccess(ctx, check); err != nil {
+		return Metadata{}, err
 	}
 	return m, nil
 }

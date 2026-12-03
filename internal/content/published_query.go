@@ -102,7 +102,9 @@ func (repository *MemoryRepository) SearchPublished(ctx context.Context, query P
 	if err != nil {
 		return PublishedPage{}, err
 	}
-	repository.mu.RLock()
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return PublishedPage{}, err
+	}
 	defer repository.mu.RUnlock()
 	now := repository.now()
 	needle := NormalizePublicSearchText(query.Search)

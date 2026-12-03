@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"errors"
 	"mime"
 	"net/http"
@@ -26,6 +27,9 @@ func (s *Server) profileDTO(u auth.User) map[string]any {
 }
 
 func (s *Server) profileError(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Context().Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
 	if errors.Is(err, auth.ErrUserVersionConflict) {
 		s.writeAPIError(w, r, 409, "profile.conflict", "资料已在其他地方修改，请重新载入后重试", nil)
 	} else if fields := auth.UserFieldErrors(err); len(fields) > 0 {
@@ -35,6 +39,41 @@ func (s *Server) profileError(w http.ResponseWriter, r *http.Request, err error)
 	} else {
 		s.engagementError(w, r, err)
 	}
+}
+
+// Refresh only the originally selected session after I/O, image processing or a
+// media lease wait. Another cookie must not take over an in-flight profile write.
+func (s *Server) refreshProfileWrite(w http.ResponseWriter, r *http.Request) (*http.Request, auth.Principal, bool) {
+	if r.Context().Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
+	current, ok := s.freshSessionRequest(w, r)
+	if !ok {
+		return nil, auth.Principal{}, false
+	}
+	p, ok := s.socialPrincipal(w, current, true)
+	return current, p, ok
+}
+
+// Recheck the original session after business reads and the media lease wait,
+// immediately before committing the profile. Always release the lease on abort.
+func (s *Server) commitProfileWrite(w http.ResponseWriter, r *http.Request, version int64, input auth.ProfileInput) (auth.User, bool) {
+	release, err := s.mediaUsage.HoldAvatarContext(r.Context(), input.AvatarMediaID)
+	if err != nil {
+		s.profileError(w, r, err)
+		return auth.User{}, false
+	}
+	defer release()
+	r, p, ok := s.refreshProfileWrite(w, r)
+	if !ok {
+		return auth.User{}, false
+	}
+	updated, err := s.auth.UpdateProfile(r.Context(), p, version, input)
+	if err != nil {
+		s.profileError(w, r, err)
+		return auth.User{}, false
+	}
+	return updated, true
 }
 
 func (s *Server) socialUploadAvatar(w http.ResponseWriter, r *http.Request) {
@@ -65,6 +104,10 @@ func (s *Server) socialUploadAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer r.MultipartForm.RemoveAll()
+	r, p, ok = s.refreshProfileWrite(w, r)
+	if !ok {
+		return
+	}
 	if len(r.MultipartForm.Value) != 1 || len(r.MultipartForm.Value["version"]) != 1 || len(r.MultipartForm.File) != 1 || len(r.MultipartForm.File["file"]) != 1 {
 		s.writeAPIError(w, r, 400, "profile.invalid_form", "头像表单仅接受一个 file 和一个 version", nil)
 		return
@@ -104,25 +147,26 @@ func (s *Server) socialUploadAvatar(w http.ResponseWriter, r *http.Request) {
 		s.writeAPIError(w, r, 422, "profile.avatar_invalid", "请选择 JPEG 或 PNG，宽高均不超过 2048 像素", nil)
 		return
 	}
+	r, p, ok = s.refreshProfileWrite(w, r)
+	if !ok {
+		return
+	}
 	item, uploadErr := s.media.Upload(r.Context(), prepared, media.UploadInput{UploadSource: "avatar", Filename: "avatar.jpg", Title: "账号头像", UploadedBy: "profile:" + strconv.FormatInt(p.UserID, 10)}, media.MaxAvatarBytes)
 	if uploadErr != nil && !errors.Is(uploadErr, media.ErrDuplicate) {
 		s.profileError(w, r, uploadErr)
 		return
 	}
-	release, err := s.mediaUsage.HoldAvatar(item.ID)
-	if err != nil {
-		s.profileError(w, r, err)
-		return
-	}
-	updated, err := s.auth.UpdateProfile(r.Context(), p, version, auth.ProfileInput{DisplayName: u.DisplayName, Locale: u.Locale, Bio: u.Bio, AvatarMediaID: item.ID})
-	release()
-	if err != nil {
-		if uploadErr == nil {
+	committed := false
+	defer func() {
+		if !committed && uploadErr == nil {
 			s.cleanupProfileAvatar(r, item.ID, p.UserID)
 		}
-		s.profileError(w, r, err)
+	}()
+	updated, ok := s.commitProfileWrite(w, r, version, auth.ProfileInput{DisplayName: u.DisplayName, Locale: u.Locale, Bio: u.Bio, AvatarMediaID: item.ID})
+	if !ok {
 		return
 	}
+	committed = true
 	if u.AvatarMediaID != item.ID {
 		s.cleanupProfileAvatar(r, u.AvatarMediaID, p.UserID)
 	}
@@ -139,11 +183,15 @@ func (s *Server) cleanupProfileAvatar(r *http.Request, id, user int64) {
 	if err != nil || item.UploadedBy != "profile:"+strconv.FormatInt(user, 10) {
 		return
 	}
+	// Cleanup is compensating work and must still run after request cancellation.
+	// Preserve request values, but bound independent reference scans to five seconds.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
 	if item.Status() == media.StatusActive {
-		if err := s.mediaUsage.Trash(r.Context(), id, item.Version); err != nil {
+		if err := s.mediaUsage.Trash(ctx, id, item.Version); err != nil {
 			return
 		}
 		item.Version++
 	}
-	_ = s.mediaUsage.Delete(r.Context(), id, item.Version)
+	_ = s.mediaUsage.Delete(ctx, id, item.Version)
 }

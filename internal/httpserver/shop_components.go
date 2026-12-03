@@ -66,20 +66,19 @@ func (s *Server) shopArticleWidgets(w http.ResponseWriter, r *http.Request) {
 	s.publishedArticleWidgets(w, r)
 }
 
-func (s *Server) shopComponentTarget(w http.ResponseWriter, r *http.Request) (componentOwner, articlewidgets.Config, bool) {
+func (s *Server) resolveShopComponentTarget(ctx context.Context, r *http.Request) (componentOwner, articlewidgets.Config, error) {
 	key := strings.TrimPrefix(r.PathValue("post"), "shop:")
 	if s.shop != nil && articlewidgets.ValidID(r.PathValue("widget")) {
-		if catalog, err := s.shop.Catalog(r.Context()); err == nil && catalog.Enabled {
+		if catalog, err := s.shop.Catalog(ctx); err == nil && catalog.Enabled {
 			for _, p := range catalog.Products {
 				if p.Key == key && p.Enabled {
 					if c, found := articlewidgets.Find(shopDescriptionSource(p), r.PathValue("widget")); found {
-						return componentOwner{ID: 1, AuthorID: p.DescriptionAuthorID, Scope: "shop:" + p.Key}, c, true
+						return componentOwner{ID: 1, AuthorID: p.DescriptionAuthorID, Scope: "shop:" + p.Key}, c, ctx.Err()
 					}
 					break
 				}
 			}
 		}
 	}
-	s.writeAPIError(w, r, http.StatusNotFound, "widget.unavailable", "商品或组件暂不可用", nil)
-	return componentOwner{}, articlewidgets.Config{}, false
+	return componentOwner{}, articlewidgets.Config{}, errComponentUnavailable
 }

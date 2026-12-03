@@ -86,7 +86,8 @@
 
     <aside class="account-side" aria-label="收藏夹与快捷入口">
       <section class="account-side-card account-folders" data-account-folders hidden><h2>{{template "service-icon" "bookmark"}}我的收藏夹</h2><nav data-collection-list aria-label="选择收藏夹"></nav><p>在文章下方点击「整理」可更换收藏夹。</p></section>
-      <section class="account-side-card"><h2>学习与服务</h2><div class="account-shortcuts">{{if index .Settings "show_shop_navigation"}}<a href="/shop/orders/">{{template "service-icon" "package"}}<span>资源订单</span></a>{{end}}<a href="/billing/">{{template "service-icon" "wallet"}}<span>充值与会员订单</span></a>
+      <section class="account-side-card"><h2>学习与服务</h2><div class="account-shortcuts">
+        {{if index .Modules "redemptions"}}<a href="/redeem/">{{template "service-icon" "key-round"}}<span>兑换码</span></a>{{end}}{{if index .Settings "show_shop_navigation"}}<a href="/shop/orders/">{{template "service-icon" "package"}}<span>资源订单</span></a>{{end}}<a href="/billing/">{{template "service-icon" "wallet"}}<span>充值与会员订单</span></a>
         {{if .Account.CanWrite}}<a href="/admin/content/new/">{{template "service-icon" "pen-line"}}<span>撰写文章</span>{{template "service-icon" "chevron-right"}}</a>{{end}}
         {{if index $.Modules "messaging"}}<button type="button" data-drawer-open="message-drawer">{{template "service-icon" "message-square"}}<span>我的私信</span>{{template "service-icon" "chevron-right"}}</button>{{end}}
         <button type="button" data-drawer-open="notification-drawer">{{template "service-icon" "bell-ring"}}<span>通知中心</span>{{template "service-icon" "chevron-right"}}</button>

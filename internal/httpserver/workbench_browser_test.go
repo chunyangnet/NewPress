@@ -36,6 +36,9 @@ func TestWorkbenchDashboard(t *testing.T) {
 		t.Fatalf("status %d", r.Code)
 	}
 	body := r.Body.String()
+	if !strings.Contains(body, "href=\"/admin/content/?status=publish\"") || strings.Contains(body, "status=published") {
+		t.Fatal("dashboard recent-published link must use the canonical content status")
+	}
 	for _, text := range []string{"工作台", "待审核文章", "daily-scheduled", "data-daily-workspace", "data-daily-tabs hidden", "data-daily-panel", "继续编辑", "daily-quick-note", "data-quick-draft"} {
 		if !strings.Contains(body, text) {
 			t.Errorf("missing %s", text)

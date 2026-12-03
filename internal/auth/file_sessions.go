@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"sync"
 	"time"
 
 	"newpress.local/newpress/internal/packagefs"
@@ -28,7 +27,7 @@ type sessionDocument struct {
 // Candidate snapshots are published only after durable replacement succeeds.
 // There is deliberately no stale snapshot recovery: it could resurrect a logout.
 type FileSessionStore struct {
-	mu      sync.Mutex
+	mu      storeRWMutex
 	path    string
 	records map[string]SessionRecord
 	durable map[string]time.Time
@@ -91,7 +90,9 @@ func NewFileSessionStore(path string) (*FileSessionStore, error) {
 }
 
 func (s *FileSessionStore) Ready(ctx context.Context) error {
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -102,7 +103,9 @@ func (s *FileSessionStore) Ready(ctx context.Context) error {
 // Flush persists coalesced activity during a graceful shutdown. An abrupt stop
 // can only shorten an idle window by SessionTouchInterval, never extend it.
 func (s *FileSessionStore) Flush(ctx context.Context) error {
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -137,7 +140,9 @@ func (s *FileSessionStore) readyLocked() error {
 }
 
 func (s *FileSessionStore) Get(ctx context.Context, id string) (SessionRecord, error) {
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return SessionRecord{}, err
+	}
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return SessionRecord{}, err
@@ -162,7 +167,9 @@ func (s *FileSessionStore) Create(ctx context.Context, r SessionRecord, p Sessio
 	if !r.Live(p.Now, p.IdleTTL) {
 		return ErrSessionNotFound
 	}
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	if _, exists := s.records[r.ID]; exists {
 		return errors.New("session digest already exists")
@@ -209,7 +216,9 @@ func sortSessionRecords(records []SessionRecord) {
 }
 
 func (s *FileSessionStore) Touch(ctx context.Context, id string, now time.Time, idleTTL time.Duration) error {
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -235,7 +244,9 @@ func (s *FileSessionStore) Touch(ctx context.Context, id string, now time.Time, 
 }
 
 func (s *FileSessionStore) List(ctx context.Context, now time.Time, idleTTL time.Duration) ([]SessionRecord, error) {
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -253,7 +264,9 @@ func (s *FileSessionStore) List(ctx context.Context, now time.Time, idleTTL time
 }
 
 func (s *FileSessionStore) Delete(ctx context.Context, id string) error {
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -270,7 +283,9 @@ func (s *FileSessionStore) Delete(ctx context.Context, id string) error {
 }
 
 func (s *FileSessionStore) DeleteUser(ctx context.Context, userID int64, username, exceptID string, now time.Time, idleTTL time.Duration) (int, error) {
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return 0, err
+	}
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return 0, err

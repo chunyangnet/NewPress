@@ -22,6 +22,9 @@ export async function buildFrontendLicenses(inputs, check) {
       result += `\nSource: ${name}\n${'-'.repeat(72)}\n${(await readFile(resolve(path, name), 'utf8')).replaceAll('\r\n', '\n').trimEnd()}\n`;
     }
   }
+  if ([...inputs].some(input => input.replaceAll('\\', '/').endsWith('frontend/core/waf/world-data.ts'))) {
+    result += `\n${'='.repeat(72)}\nComponent: Natural Earth map data\nVersion: 5.1.2\nLicense: Public domain\n\n${(await readFile(resolve(frontendRoot, 'frontend/core/waf/MAP_NOTICE.md'), 'utf8')).replaceAll('\r\n', '\n').trimEnd()}\n`;
+  }
   const output = resolve(frontendRoot, 'internal/licensing/FRONTEND_LICENSES.txt');
   if (check) {
     if ((await readFile(output, 'utf8').catch(() => '')).replaceAll('\r\n', '\n') !== result) throw new Error('Frontend license notices are stale; run npm run build:frontend');

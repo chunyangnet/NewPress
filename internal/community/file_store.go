@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"sync"
 	"time"
 
 	"newpress.local/newpress/internal/activity"
@@ -23,7 +22,7 @@ type fileState struct {
 	Circles []Circle `json:"circles"`
 }
 type FileStore struct {
-	mu         sync.RWMutex
+	mu         storeRWMutex
 	path       string
 	circles    map[string]Circle
 	digest     [32]byte
@@ -33,12 +32,11 @@ type FileStore struct {
 }
 
 func (s *FileStore) Ready(ctx context.Context) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return err
 	}
-	return s.unchanged()
+	defer s.mu.RUnlock()
+	return s.unchanged(ctx)
 }
 
 func decode(b []byte, target any) error {
@@ -105,12 +103,12 @@ func readFile(path string) ([]byte, bool, error) {
 	}
 	return b, true, err
 }
-func (s *FileStore) unchanged() error {
+func (s *FileStore) unchanged(ctx context.Context) error {
 	if s.auditFault != nil {
 		return s.auditFault
 	}
 	if s.audit != nil {
-		if err := s.audit.Ready(); err != nil {
+		if err := s.audit.ReadyContext(ctx); err != nil {
 			return err
 		}
 	}
@@ -127,11 +125,10 @@ func (s *FileStore) unchanged() error {
 	return nil
 }
 func (s *FileStore) List(ctx context.Context) ([]Circle, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return nil, err
 	}
+	defer s.mu.RUnlock()
 	result := make([]Circle, 0, len(s.circles))
 	for _, c := range s.circles {
 		result = append(result, Header(c))
@@ -140,11 +137,10 @@ func (s *FileStore) List(ctx context.Context) ([]Circle, error) {
 	return result, nil
 }
 func (s *FileStore) Get(ctx context.Context, slug string) (Circle, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return Circle{}, err
 	}
+	defer s.mu.RUnlock()
 	c, ok := s.circles[slug]
 	if !ok {
 		return Circle{}, ErrNotFound
@@ -152,12 +148,15 @@ func (s *FileStore) Get(ctx context.Context, slug string) (Circle, error) {
 	return Clone(c), nil
 }
 func (s *FileStore) Apply(ctx context.Context, slug string, a Actor, cmd Command, now time.Time) (Result, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.LockContext(ctx); err != nil {
 		return Result{}, err
 	}
-	if err := s.unchanged(); err != nil {
+	defer s.mu.Unlock()
+	if err := s.unchanged(ctx); err != nil {
+		return Result{}, err
+	}
+	a, err := ResolveWriteActor(ctx, a)
+	if err != nil {
 		return Result{}, err
 	}
 	var old *Circle
@@ -171,16 +170,20 @@ func (s *FileStore) Apply(ctx context.Context, slug string, a Actor, cmd Command
 		return Result{}, err
 	}
 	if result.Replay {
+		if err := RecheckWriteActor(ctx, old, slug, a, cmd, now, result); err != nil {
+			return Result{}, err
+		}
 		return result, nil
 	}
 	event := AuditEvent(a, cmd, result)
-	if err := s.commitLocked(ctx, slug, next, event); err != nil {
+	check := func() error { return RecheckWriteActor(ctx, old, slug, a, cmd, now, result) }
+	if err := s.commitLocked(ctx, slug, next, event, check); err != nil {
 		return Result{}, err
 	}
 	return result, nil
 }
 
-func (s *FileStore) commitLocked(ctx context.Context, slug string, next Circle, event audit.Event) error {
+func (s *FileStore) commitLocked(ctx context.Context, slug string, next Circle, event audit.Event, check func() error) error {
 	state := fileState{Schema: 1, Circles: make([]Circle, 0, len(s.circles)+1)}
 	for k, c := range s.circles {
 		if k != slug {
@@ -222,34 +225,43 @@ func (s *FileStore) commitLocked(ctx context.Context, slug string, next Circle, 
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		if err = s.unchanged(); err != nil {
+		if err = s.unchanged(ctx); err != nil {
 			return err
 		}
 		write := func() error { return packagefs.ReplaceRegularFileNoSymlink(f.Name(), s.path) }
 		if s.audit != nil {
-			_, err = s.audit.ApplyFile(audit.FactCommunity, event, b, s.path, write)
-			if err != nil {
+			_, err = s.audit.ApplyFileCheckedContext(ctx, audit.FactCommunity, event, b, s.path, check, write)
+			var protocolErr *audit.ApplyError
+			if errors.As(err, &protocolErr) {
 				s.auditFault = err
 			}
 		} else {
+			if check != nil {
+				if err := check(); err != nil {
+					return err
+				}
+			}
 			err = write()
 		}
 		if err != nil {
 			return err
 		}
 		s.digest, s.exists = sha256.Sum256(b), true
+	} else if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	s.circles[slug] = next
 	return nil
 }
 
 func (s *FileStore) PendingActivity(ctx context.Context, now time.Time, limit int) ([]activity.Event, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return nil, err
 	}
-	if err := s.unchanged(); err != nil {
+	defer s.mu.RUnlock()
+	if err := s.unchanged(ctx); err != nil {
 		return nil, err
 	}
 	all := []activity.Event{}
@@ -265,12 +277,11 @@ func (s *FileStore) PendingActivity(ctx context.Context, now time.Time, limit in
 	return activity.Pending(all, now, limit), nil
 }
 func (s *FileStore) AckActivity(ctx context.Context, key string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.LockContext(ctx); err != nil {
 		return err
 	}
-	if err := s.unchanged(); err != nil {
+	defer s.mu.Unlock()
+	if err := s.unchanged(ctx); err != nil {
 		return err
 	}
 	for slug, c := range s.circles {
@@ -278,7 +289,7 @@ func (s *FileStore) AckActivity(ctx context.Context, key string) error {
 			if e.Key == key {
 				next := Clone(c)
 				next.Activities = activity.Without(next.Activities, key)
-				return s.commitLocked(ctx, slug, next, audit.Event{Action: "community.delivery.ack", ObjectType: "community_circle", ObjectID: "all", Actor: "system"})
+				return s.commitLocked(ctx, slug, next, audit.Event{Action: "community.delivery.ack", ObjectType: "community_circle", ObjectID: "all", Actor: "system"}, nil)
 			}
 		}
 	}

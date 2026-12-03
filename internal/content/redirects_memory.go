@@ -3,32 +3,47 @@ package content
 import (
 	"context"
 	"math"
-	"sort"
 	"strings"
 	"time"
 )
 
 func (r *MemoryRepository) ListRedirects(ctx context.Context, query RedirectQuery) (RedirectList, error) {
+	if err := ctx.Err(); err != nil {
+		return RedirectList{}, err
+	}
 	q, err := NormalizeRedirectQuery(query)
 	if err != nil {
 		return RedirectList{}, err
 	}
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return RedirectList{}, err
+	}
 	defer r.mu.RUnlock()
-	items := []Redirect{}
-	for _, item := range r.redirects {
-		if q.Search == "" || strings.Contains(strings.ToLower(item.Path), strings.ToLower(q.Search)) {
-			items = append(items, item)
+	page := newIndexPage(len(r.redirects), q.Limit, q.Offset, func(a, b int) bool { return r.redirects[a].ID > r.redirects[b].ID })
+	needle := strings.ToLower(q.Search)
+	for index, item := range r.redirects {
+		if err := ctx.Err(); err != nil {
+			return RedirectList{}, err
+		}
+		if needle == "" || strings.Contains(strings.ToLower(item.Path), needle) {
+			page.add(index)
 		}
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].ID > items[j].ID })
-	total := len(items)
-	start := min(q.Offset, total)
-	return RedirectList{Items: items[start:min(start+q.Limit, total)], Total: total}, ctx.Err()
+	indexes := page.indices()
+	items := make([]Redirect, len(indexes))
+	for i, index := range indexes {
+		items[i] = r.redirects[index]
+	}
+	return RedirectList{Items: items, Total: page.total}, ctx.Err()
 }
 
 func (r *MemoryRepository) GetRedirect(ctx context.Context, id int64) (Redirect, error) {
-	r.mu.RLock()
+	if err := ctx.Err(); err != nil {
+		return Redirect{}, err
+	}
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return Redirect{}, err
+	}
 	defer r.mu.RUnlock()
 	for _, item := range r.redirects {
 		if item.ID == id {
@@ -39,17 +54,28 @@ func (r *MemoryRepository) GetRedirect(ctx context.Context, id int64) (Redirect,
 }
 
 func (r *MemoryRepository) SaveRedirect(ctx context.Context, id int64, m Mutation, input RedirectInput) (Redirect, error) {
+	if err := ctx.Err(); err != nil {
+		return Redirect{}, err
+	}
 	input, fields := NormalizeRedirectInput(input)
 	if len(fields) > 0 {
 		return Redirect{}, &ValidationError{Fields: fields}
 	}
-	r.mu.Lock()
+	if err := r.mu.LockContext(ctx); err != nil {
+		return Redirect{}, err
+	}
 	defer r.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return Redirect{}, err
 	}
+	if err := CheckSeriesRedirectWrite(ctx); err != nil {
+		return Redirect{}, err
+	}
 	index := -1
 	for i, item := range r.redirects {
+		if err := ctx.Err(); err != nil {
+			return Redirect{}, err
+		}
 		if item.ID == id {
 			index = i
 		}
@@ -60,15 +86,25 @@ func (r *MemoryRepository) SaveRedirect(ctx context.Context, id int64, m Mutatio
 	if id == 0 && m.ExpectedVersion != 0 || id > 0 && r.redirects[index].Version != m.ExpectedVersion {
 		return Redirect{}, ErrVersionConflict
 	}
-	if r.postIndexLocked(input.PostID) < 0 {
+	postIndex, err := r.postIndexLockedContext(ctx, input.PostID)
+	if err != nil {
+		return Redirect{}, err
+	}
+	if postIndex < 0 {
 		return Redirect{}, &ValidationError{Fields: map[string]string{"post_id": "目标内容不存在"}}
 	}
 	for _, post := range r.posts {
+		if err := ctx.Err(); err != nil {
+			return Redirect{}, err
+		}
 		if PublicPath(post) == input.Path {
 			return Redirect{}, ErrRedirectConflict
 		}
 	}
 	for _, item := range r.redirects {
+		if err := ctx.Err(); err != nil {
+			return Redirect{}, err
+		}
 		if item.ID != id && item.Path == input.Path {
 			return Redirect{}, ErrRedirectConflict
 		}
@@ -99,12 +135,23 @@ func (r *MemoryRepository) SaveRedirect(ctx context.Context, id int64, m Mutatio
 }
 
 func (r *MemoryRepository) DeleteRedirect(ctx context.Context, id int64, m Mutation) error {
-	r.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := r.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer r.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := CheckSeriesRedirectWrite(ctx); err != nil {
+		return err
+	}
 	for i, item := range r.redirects {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if item.ID == id {
 			if item.Version != m.ExpectedVersion {
 				return ErrVersionConflict
@@ -120,19 +167,30 @@ func (r *MemoryRepository) ResolveRedirect(ctx context.Context, path string) (st
 	if !ValidRedirectPath(path) {
 		return "", ErrNotFound
 	}
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return "", err
+	}
 	defer r.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	for _, post := range r.posts {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		if PublicPath(post) == path {
 			return "", ErrNotFound
 		}
 	}
 	for _, item := range r.redirects {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		if item.Path == path {
-			index := r.postIndexLocked(item.PostID)
+			index, err := r.postIndexLockedContext(ctx, item.PostID)
+			if err != nil {
+				return "", err
+			}
 			if index >= 0 && PublicAt(r.posts[index], r.now()) {
 				return PublicPath(r.posts[index]), nil
 			}

@@ -100,6 +100,16 @@ func (s Settings) RegistrationPolicy() RegistrationPolicy {
 	return p
 }
 
+// TryRegistrationPolicy reads committed admission settings without waiting for
+// a settings writer. Callers may already hold a user lock or SQL connection.
+func (manager *Manager) TryRegistrationPolicy() (string, RegistrationPolicy, bool) {
+	if !manager.mu.TryRLock() {
+		return "", RegistrationPolicy{}, false
+	}
+	defer manager.mu.RUnlock()
+	return manager.settings.AccountRegistration(), manager.settings.RegistrationPolicy(), true
+}
+
 func (f RegistrationFields) Modes() map[string]string {
 	return map[string]string{"display_name": f.DisplayName, "email": f.Email, "phone": f.Phone, "username": f.Username, "password": f.Password, "invitation_code": f.InvitationCode, "registration_code": f.RegistrationCode}
 }

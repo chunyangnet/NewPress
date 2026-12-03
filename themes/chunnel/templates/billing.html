@@ -3,6 +3,8 @@
   <nav class="billing-breadcrumb" aria-label="当前位置"><a href="/account/">个人中心</a>{{template "icon" "chevron-right"}}<span aria-current="page">充值与订单</span></nav>
   <header class="billing-heading"><div><span class="billing-eyebrow">账户服务</span><h1>充值与订单</h1><p>充值站内余额、开通会员，或在不同币种之间兑换。</p></div><a class="billing-back" href="/account/?view=wallet">{{template "icon" "coins"}}{{template "icon" "coins"}}查看我的钱包 </a></header>
 
+  {{if .ModuleEnabled "redemptions"}}{{template "redemption-ticket" .}}{{end}}
+
   <div class="billing-message" data-billing-message role="status" aria-live="polite">正在载入账户服务…</div>
   <div class="billing-guest billing-card" data-billing-guest hidden><span class="billing-empty-icon">{{template "icon" "user-round"}}</span><h2>登录后管理充值与订单</h2><p>订单、会员权益和余额都保存在你的账号中。</p><button class="ui-button ui-button-primary" type="button" data-account-login>登录账号</button><a href="/account/access/">查看注册与验证方式</a></div>
   <button class="ui-button ui-button-secondary" type="button" data-billing-reload hidden>重新载入</button>

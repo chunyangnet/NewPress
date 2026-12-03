@@ -44,6 +44,7 @@
   <noscript><link rel="stylesheet" href="{{asset "css/chunnel-nojs.css"}}?v={{.UIAssetVersion}}"></noscript>
   {{if or (eq .BodyClass "is-series") (eq .BodyClass "is-admin is-admin-series") (eq .BodyClass "is-single")}}<link rel="stylesheet" href="{{asset "css/chunnel-series.css"}}?v={{.UIAssetVersion}}">{{end}}
   {{if eq .BodyClass "is-admin is-admin-ai-usage"}}<link rel="stylesheet" href="{{asset "css/chunnel-ai-usage.css"}}?v={{.UIAssetVersion}}&amp;ui=ai-ops-20261116-1">{{end}}
+  {{if eq .Admin.Current "redemptions"}}<link rel="stylesheet" href="{{asset "css/newpress-redemption-admin.css"}}">{{end}}
   {{if eq .Admin.Current "registration-codes"}}<link rel="stylesheet" href="{{asset "css/chunnel-registration-codes.css"}}?v={{.UIAssetVersion}}">{{end}}
   {{if eq .Admin.Current "ai-workbench"}}<link rel="stylesheet" href="{{asset "css/chunnel-ai-workbench.css"}}?v={{.UIAssetVersion}}">{{end}}
   {{if eq .BodyClass "is-admin is-admin-ai-pro-max"}}<link rel="stylesheet" href="{{asset "css/chunnel-ai-pro-max.css"}}?v={{.UIAssetVersion}}&amp;ui=ai-pro-max-2">{{end}}
@@ -91,6 +92,7 @@
 {{if or (eq .Kind "single") (eq .BodyClass "is-account") (eq .BodyClass "is-author") (eq .BodyClass "is-admin is-admin-recognition") (eq .BodyClass "is-admin is-admin-progression")}}<link rel="stylesheet" href="/core-assets/css/newpress-recognition.css"><script src="/core-assets/js/newpress-client.js" defer></script><script src="/core-assets/js/newpress-recognition.js" defer></script>{{end}}
   {{if .Editor.FormAction}}<link rel="stylesheet" href="{{asset "css/chunnel-editor-workspace.css"}}?v={{.UIAssetVersion}}">{{end}}
   {{if eq .Admin.Current "snippets"}}<link rel="stylesheet" href="{{asset "css/newpress-snippets.css"}}?v={{.UIAssetVersion}}">{{end}}
+  {{if eq .Admin.Current "waf"}}<link rel="stylesheet" href="{{asset "css/newpress-waf.css"}}?v={{.UIAssetVersion}}"><script src="{{asset "js/newpress-waf.js"}}?v={{.UIAssetVersion}}" defer></script>{{end}}
 </head>
 <body class="{{.BodyClass}} {{.ThemeClass}} admin-workbench{{if .Editor.FormAction}} is-writing-workspace{{end}}">
   {{template "icon-sprite" .}}
@@ -134,6 +136,7 @@
     {{if eq .Admin.Current "series"}}<script src="{{asset "js/chunnel-series.js"}}?v={{.UIAssetVersion}}&amp;ui=admin-20261114-2" defer></script>{{end}}
     {{if eq .Admin.Current "snippets"}}<script src="{{asset "js/newpress-snippets.js"}}?v={{.UIAssetVersion}}" defer></script>{{end}}
     {{if or (eq .Admin.Current "ai-usage") (eq .Admin.Current "ai-requests")}}<script src="{{asset "js/chunnel-ai-usage.js"}}?v={{.UIAssetVersion}}&amp;ui=ai-ops-20261116-1" defer></script>{{end}}
+    {{if eq .Admin.Current "redemptions"}}<script src="{{asset "js/newpress-redemption-admin.js"}}" defer></script>{{end}}
     {{if eq .Admin.Current "registration-codes"}}<script src="{{asset "js/chunnel-registration-codes.js"}}?v={{.UIAssetVersion}}" defer></script>{{end}}
     {{if eq .Admin.Current "ai-workbench"}}<script src="{{asset "js/chunnel-ai-workbench.js"}}?v={{.UIAssetVersion}}" defer></script>{{end}}
     {{if eq .BodyClass "is-admin is-admin-ai-pro-max"}}<script src="{{asset "js/chunnel-ai-pro-max.js"}}?v={{.UIAssetVersion}}" defer></script>{{end}}

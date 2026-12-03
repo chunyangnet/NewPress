@@ -32,25 +32,28 @@ func (q *Queue) FindFanout(ctx context.Context, event Event) (FanoutReceipt, boo
 	if err := ValidateFanout(FanoutReceipt{Event: event}); err != nil {
 		return FanoutReceipt{}, false, err
 	}
-	state, err := q.Backend.Read(ctx)
+	var receipt FanoutReceipt
+	var found bool
+	err := q.readState(ctx, func(state State) error {
+		receipt, found = state.Fanouts[event.Key]
+		if !found {
+			archived, exists := state.ArchivedFanouts[event.Key]
+			receipt, found = archived.Receipt, exists
+		}
+		if found && !SameEvent(receipt.Event, event) {
+			return ErrConflict
+		}
+		if found && !receipt.Cancelled && !receipt.Delivered {
+			if err := CheckQuarantineFanout(state.Quarantines, event.Key); err != nil {
+				return err
+			}
+		}
+		receipt.Subscriptions = append([]Subscription{}, receipt.Subscriptions...)
+		return nil
+	})
 	if err != nil {
 		return FanoutReceipt{}, false, err
 	}
-	receipt, found := state.Fanouts[event.Key]
-	if !found {
-		if archived, exists := state.ArchivedFanouts[event.Key]; exists {
-			receipt, found = archived.Receipt, true
-		}
-	}
-	if found && !SameEvent(receipt.Event, event) {
-		return FanoutReceipt{}, false, ErrConflict
-	}
-	if found && !receipt.Cancelled && !receipt.Delivered {
-		if err := CheckQuarantineFanout(state.Quarantines, event.Key); err != nil {
-			return FanoutReceipt{}, false, err
-		}
-	}
-	receipt.Subscriptions = append([]Subscription{}, receipt.Subscriptions...)
 	return receipt, found, nil
 }
 

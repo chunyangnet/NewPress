@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"newpress.local/newpress/internal/audit"
@@ -45,10 +46,6 @@ func (reader *AuditReader) List(ctx context.Context, query audit.Query) (audit.P
 		filterArg++
 	}
 	filterSQL := strings.Join(filterWhere, " AND ")
-	var total int
-	if err := reader.pool.QueryRow(ctx, `SELECT count(*) FROM np_audit_events WHERE `+filterSQL, filterArgs...).Scan(&total); err != nil {
-		return audit.Page{}, fmt.Errorf("count audit events: %w", err)
-	}
 
 	where := append([]string(nil), filterWhere...)
 	args := append([]any(nil), filterArgs...)
@@ -74,7 +71,17 @@ func (reader *AuditReader) List(ctx context.Context, query audit.Query) (audit.P
 	whereSQL := strings.Join(where, " AND ")
 	args = append(args, normalized.Limit+1)
 	limitArg := arg
-	rows, err := reader.pool.Query(ctx, `SELECT id, actor_label, action, object_type, object_id, created_at
+	tx, err := reader.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return audit.Page{}, fmt.Errorf("begin audit page: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	var total int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM np_audit_events WHERE `+filterSQL, filterArgs...).Scan(&total); err != nil {
+		return audit.Page{}, fmt.Errorf("count audit events: %w", err)
+	}
+
+	rows, err := tx.Query(ctx, `SELECT id, actor_label, action, object_type, object_id, created_at
 		FROM np_audit_events WHERE `+whereSQL+` ORDER BY created_at DESC, id DESC LIMIT $`+strconv.Itoa(limitArg), args...)
 	if err != nil {
 		return audit.Page{}, fmt.Errorf("list audit events: %w", err)
@@ -95,6 +102,9 @@ func (reader *AuditReader) List(ctx context.Context, query audit.Query) (audit.P
 	}
 	if err := rows.Err(); err != nil {
 		return audit.Page{}, fmt.Errorf("iterate audit events: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return audit.Page{}, fmt.Errorf("commit audit page: %w", err)
 	}
 	return finishDatabasePage(events, total, normalized.Limit), nil
 }

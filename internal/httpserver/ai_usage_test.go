@@ -91,7 +91,10 @@ func TestAIUsageAuthorizationLifecycleAndPrivacy(t *testing.T) {
 }
 func TestAIUsageCancellationRecordedOnce(t *testing.T) {
 	s, _, _, _, _, _ := newPersistentAdminTestServer(t)
-	observation := s.observeAI("", aieditor.Connection{Model: "m"}, "text", 1)
+	observation, err := s.observeAI(t.Context(), "", aieditor.Connection{Model: "m"}, "text", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	observation.finish(ctx)

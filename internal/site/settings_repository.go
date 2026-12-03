@@ -33,7 +33,7 @@ func NewManagerWithRepository(ctx context.Context, repository DocumentRepository
 		return nil, fmt.Errorf("load persistent site settings: %w", err)
 	}
 	if found {
-		settings, updatedAt, err := decodeStoredDocument(payload)
+		settings, updatedAt, err := DecodeStoredDocument(payload)
 		if err != nil {
 			return nil, fmt.Errorf("validate persistent site settings: %w", err)
 		}
@@ -85,14 +85,15 @@ func NewManagerWithRepository(ctx context.Context, repository DocumentRepository
 	if !found {
 		return nil, errors.New("site settings initialization was not committed")
 	}
-	settings, updatedAt, err = decodeStoredDocument(payload)
+	settings, updatedAt, err = DecodeStoredDocument(payload)
 	if err != nil {
 		return nil, fmt.Errorf("validate concurrently initialized site settings: %w", err)
 	}
 	return &Manager{repository: repository, settings: settings, updatedAt: updatedAt}, nil
 }
 
-func decodeStoredDocument(payload []byte) (Settings, time.Time, error) {
+// DecodeStoredDocument checks the same metadata, revision and field rules as startup.
+func DecodeStoredDocument(payload []byte) (Settings, time.Time, error) {
 	doc, err := decodeDocument(bytes.NewReader(payload))
 	if err != nil {
 		return Settings{}, time.Time{}, err

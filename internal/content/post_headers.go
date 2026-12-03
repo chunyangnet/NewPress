@@ -85,7 +85,9 @@ func (r *MemoryRepository) GetPostHeaders(ctx context.Context, ids []int64) (map
 		wanted[id] = true
 	}
 	values := make(map[int64]PostHeader, len(ids))
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer r.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -112,7 +114,9 @@ func (r *FileRepository) GetPostHeaders(ctx context.Context, ids []int64) (map[i
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer r.mu.RUnlock()
 	return r.state.GetPostHeaders(ctx, ids)
 }

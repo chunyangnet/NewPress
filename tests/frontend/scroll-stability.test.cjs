@@ -21,7 +21,7 @@ test('explore filters stay on their route and the view switch stays in place', (
 });
 
 test('public and admin use native document restoration and share a synchronous local helper', () => {
-  for (const file of ['frontend/shared/shell.ts', 'frontend/core/admin.ts']) {
+  for (const file of ['frontend/shared/shell-controller.ts', 'frontend/core/admin.ts']) {
     const source = file.endsWith('.ts') ? readFileSync(file, 'utf8') : read(file);
     assert.doesNotMatch(source, /scrollRestoration = 'manual'|chunnel\.navigation\.scroll|ResizeObserver\(restore\)/, file);
   }

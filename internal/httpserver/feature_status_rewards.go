@@ -196,6 +196,14 @@ func (s *Server) resolveHomeCheckIn(ctx context.Context) (homeCheckInView, curre
 }
 
 func (s *Server) homeCheckInFeatureStatus(ctx context.Context) featureStatusItem {
+	snapshot, err := s.themes.SettingsSnapshotContext(ctx)
+	if err != nil {
+		return featureFailure("home-checkin", "首页签到来源", "首页布局暂时不可读，请重新检测。")
+	}
+	return s.homeCheckInFeatureStatusWithValues(ctx, snapshot.Values)
+}
+
+func (s *Server) homeCheckInFeatureStatusWithValues(ctx context.Context, values map[string]any) featureStatusItem {
 	v := featureStatusItem{ID: "home-checkin", Title: "首页签到来源", Scope: "首页", Summary: "签到来源按成长签到优先、主钱包其次的规则自动选择。"}
 	chosen, _, err := s.resolveHomeCheckIn(ctx)
 	if err != nil {
@@ -207,7 +215,7 @@ func (s *Server) homeCheckInFeatureStatus(ctx context.Context) featureStatusItem
 		v.Mode = map[string]string{"progression": "成长签到", "wallet": "主钱包签到"}[chosen.Source]
 		v.Summary = "当前采用" + v.Mode + "，每次奖励 " + chosen.Reward + " " + chosen.Unit + "。"
 	}
-	visible := homeRequested(s.themes.SettingsSnapshot().Values, "checkin")
+	visible := homeRequested(values, "checkin")
 	label := "已保存的首页布局包含签到入口。"
 	if !visible {
 		label = "已保存的首页布局未展示签到入口；业务规则独立保留。"

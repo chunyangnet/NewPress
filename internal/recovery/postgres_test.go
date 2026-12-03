@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func TestToolsKeepCredentialsOutOfCommandLines(t *testing.T) {
@@ -56,6 +58,26 @@ func TestPostgresRealRestoreAndFailureCleanup(t *testing.T) {
 	if _, err = db.Exec(ctx, `CREATE TABLE "测试" (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, body text NOT NULL UNIQUE);INSERT INTO "测试" (body) VALUES ('第一行'),('quoted '' and emoji 😀');CREATE TABLE parent (id int) PARTITION BY RANGE(id);CREATE TABLE child PARTITION OF parent FOR VALUES FROM (0) TO (10);INSERT INTO parent VALUES(1)`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = db.Exec(ctx, `CREATE SCHEMA pgxtoast_app;
+		CREATE TABLE pgxtoast_app.items (id int);
+		INSERT INTO pgxtoast_app.items VALUES (17), (23);
+		CREATE TEMP TABLE session_scratch (id int)`); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("inventory_matches_persistent_namespaces", func(t *testing.T) {
+		tables, err := inventory(ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(tables, Table{Schema: "pgxtoast_app", Name: "items", Rows: 2}) {
+			t.Error("pg_dump includes this persistent schema, but its table is missing from the inventory")
+		}
+		for _, table := range tables {
+			if table.Name == "session_scratch" {
+				t.Error("pg_dump omits temporary tables, but the inventory includes one")
+			}
+		}
+	})
 	if err = Check(ctx, dsn); err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +103,13 @@ func TestPostgresRealRestoreAndFailureCleanup(t *testing.T) {
 		}
 		if body != "quoted ' and emoji 😀" {
 			return errors.New("restored text differs")
+		}
+		var sum int
+		if err := conn.QueryRow(ctx, "SELECT sum(id) FROM pgxtoast_app.items").Scan(&sum); err != nil {
+			return err
+		}
+		if sum != 40 {
+			return errors.New("restored persistent schema data differs")
 		}
 		return nil
 	}); err != nil {

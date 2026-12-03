@@ -71,11 +71,30 @@ func (s *Server) snippetPrincipal(w http.ResponseWriter, r *http.Request, write,
 		s.snippetError(w, r, err)
 		return a, false
 	}
+	*r = *s.bindSnippetRequest(r, a, write, manage, true)
 	return a, true
 }
 
 func snippetETag(s content.Snippet) string { return fmt.Sprintf(`"snippet-%d-v%d"`, s.ID, s.Version) }
 func (s *Server) snippetError(w http.ResponseWriter, r *http.Request, err error) {
+	if accessErr := snippetRequestCheck(r); accessErr != nil {
+		err = accessErr
+	}
+	if s.snippetAuthorityError(w, r, err) {
+		return
+	}
+	respond := func(status int, code, message string, details any) {
+		payload := apiErrorEnvelope{Error: apiErrorBody{Code: code, Message: message, RequestID: r.Header.Get("X-Request-ID"), Details: details}}
+		writePrivateJSON(w, r, status, payload, nil, func() error { return snippetRequestCheck(r) }, func(err error) {
+			if !s.snippetAuthorityError(w, r, err) {
+				status := http.StatusServiceUnavailable
+				if errors.Is(err, content.ErrSnippetPermission) {
+					status = http.StatusForbidden
+				}
+				s.writeAPIError(w, r, status, "snippets.result_unconfirmed", "权限或结果暂时无法确认，请保留当前输入并重新核对", nil)
+			}
+		})
+	}
 	status, code, message := 503, "unavailable", "片段暂时不可用，请稍后重试；当前输入仍保留"
 	switch {
 	case errors.Is(err, content.ErrNotFound):
@@ -92,12 +111,12 @@ func (s *Server) snippetError(w http.ResponseWriter, r *http.Request, err error)
 		status, code, message = 409, "capacity", "片段、历史或操作回执已达到保留上限"
 	default:
 		if fields := content.FieldErrors(err); len(fields) > 0 {
-			s.writeAPIError(w, r, 422, "snippets.invalid_input", "请检查输入内容", map[string]any{"fields": fields})
+			respond(422, "snippets.invalid_input", "请检查输入内容", map[string]any{"fields": fields})
 			return
 		}
 		slog.Error("snippet operation failed", "error", err)
 	}
-	s.writeAPIError(w, r, status, "snippets."+code, message, nil)
+	respond(status, "snippets."+code, message, nil)
 }
 
 func (s *Server) snippetID(w http.ResponseWriter, r *http.Request) (int64, bool) {
@@ -147,7 +166,7 @@ func (s *Server) adminSnippetsListAPI(w http.ResponseWriter, r *http.Request) {
 		s.snippetError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": list.Items, "total": list.Total, "page": page, "pages": max(1, (list.Total+23)/24)})
+	s.writeSnippetJSON(w, r, 200, map[string]any{"items": list.Items, "total": list.Total, "page": page, "pages": max(1, (list.Total+23)/24)}, nil, &content.SnippetReadGuard{Snippets: list.Items, Manage: a.Manage}, a)
 }
 func (s *Server) adminSnippetItemAPI(w http.ResponseWriter, r *http.Request) {
 	a, ok := s.snippetPrincipal(w, r, false, false)
@@ -181,8 +200,7 @@ func (s *Server) adminSnippetItemAPI(w http.ResponseWriter, r *http.Request) {
 			s.snippetError(w, r, err)
 			return
 		}
-		w.Header().Set("ETag", snippetETag(item.Snippet))
-		writeJSON(w, 200, item)
+		s.writeSnippetJSON(w, r, 200, item, func() { w.Header().Set("ETag", snippetETag(item.Snippet)) }, &content.SnippetReadGuard{Snippets: []content.Snippet{item.Snippet}, Manage: a.Manage}, a)
 		return
 	}
 	item, err := s.repository.GetSnippet(r.Context(), id, a)
@@ -190,8 +208,7 @@ func (s *Server) adminSnippetItemAPI(w http.ResponseWriter, r *http.Request) {
 		s.snippetError(w, r, err)
 		return
 	}
-	w.Header().Set("ETag", snippetETag(item.Snippet))
-	writeJSON(w, 200, item)
+	s.writeSnippetJSON(w, r, 200, item, func() { w.Header().Set("ETag", snippetETag(item.Snippet)) }, &content.SnippetReadGuard{Snippets: []content.Snippet{item.Snippet}, Manage: a.Manage}, a)
 }
 
 func (s *Server) adminSnippetSaveAPI(w http.ResponseWriter, r *http.Request) {
@@ -226,6 +243,10 @@ func (s *Server) adminSnippetSaveAPI(w http.ResponseWriter, r *http.Request) {
 	if _, ok = s.decodeStrictAPIJSONLimit(w, r, &body, 1<<20, "1 MiB"); !ok {
 		return
 	}
+	if err := snippetRequestCheck(r); err != nil {
+		s.snippetError(w, r, err)
+		return
+	}
 	item, err := s.repository.SaveSnippet(r.Context(), current.ID, content.Mutation{ExpectedVersion: current.Version, Actor: a.Actor}, content.SnippetInput{Title: body.Title.Value, ContentSource: body.ContentSource.Value, Visibility: body.Visibility.Value}, a)
 	if err != nil {
 		s.snippetError(w, r, err)
@@ -234,10 +255,13 @@ func (s *Server) adminSnippetSaveAPI(w http.ResponseWriter, r *http.Request) {
 	status := 200
 	if current.ID == 0 {
 		status = 201
-		w.Header().Set("Location", fmt.Sprintf("/api/v1/admin/snippets/%d", item.ID))
 	}
-	w.Header().Set("ETag", snippetETag(item))
-	writeJSON(w, status, item)
+	s.writeSnippetJSON(w, r, status, item, func() {
+		if current.ID == 0 {
+			w.Header().Set("Location", fmt.Sprintf("/api/v1/admin/snippets/%d", item.ID))
+		}
+		w.Header().Set("ETag", snippetETag(item))
+	}, nil, a)
 }
 
 func (s *Server) adminSnippetWithdrawAPI(w http.ResponseWriter, r *http.Request) {
@@ -249,6 +273,10 @@ func (s *Server) adminSnippetWithdrawAPI(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if !s.requireEmptyAPIBody(w, r) {
+		return
+	}
+	if err := snippetRequestCheck(r); err != nil {
+		s.snippetError(w, r, err)
 		return
 	}
 	id, ok := s.snippetID(w, r)
@@ -268,8 +296,7 @@ func (s *Server) adminSnippetWithdrawAPI(w http.ResponseWriter, r *http.Request)
 		s.snippetError(w, r, err)
 		return
 	}
-	w.Header().Set("ETag", snippetETag(item))
-	writeJSON(w, 200, item)
+	s.writeSnippetJSON(w, r, 200, item, func() { w.Header().Set("ETag", snippetETag(item)) }, nil, a)
 }
 
 func (s *Server) adminSnippetImpactsAPI(w http.ResponseWriter, r *http.Request) {
@@ -294,7 +321,7 @@ func (s *Server) adminSnippetImpactsAPI(w http.ResponseWriter, r *http.Request) 
 		s.snippetError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"snippet": items.Snippet, "items": items.Items, "total": items.Total, "page": page, "pages": max(1, (items.Total+23)/24)})
+	s.writeSnippetJSON(w, r, 200, map[string]any{"snippet": items.Snippet, "items": items.Items, "total": items.Total, "page": page, "pages": max(1, (items.Total+23)/24)}, nil, &content.SnippetReadGuard{Snippets: []content.Snippet{items.Snippet}, Posts: snippetImpactSelections(items.Items), Manage: a.Manage, Write: true}, a)
 }
 
 func (s *Server) snippetUpdateInput(w http.ResponseWriter, r *http.Request) (content.SnippetUpdate, content.SnippetAccess, bool) {
@@ -317,6 +344,10 @@ func (s *Server) snippetUpdateInput(w http.ResponseWriter, r *http.Request) (con
 		s.writeAPIError(w, r, 400, "snippets.id_mismatch", "片段编号与请求路径不一致", nil)
 		return u, a, false
 	}
+	if err := snippetRequestCheck(r); err != nil {
+		s.snippetError(w, r, err)
+		return u, a, false
+	}
 	return u, a, true
 }
 func (s *Server) adminSnippetPreviewAPI(w http.ResponseWriter, r *http.Request) {
@@ -329,7 +360,7 @@ func (s *Server) adminSnippetPreviewAPI(w http.ResponseWriter, r *http.Request) 
 		s.snippetError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, plan)
+	s.writeSnippetJSON(w, r, 200, plan, nil, &content.SnippetReadGuard{Snippets: []content.Snippet{plan.Snippet}, Posts: snippetImpactSelections(plan.Items), Write: true}, a)
 }
 func (s *Server) adminSnippetApplyAPI(w http.ResponseWriter, r *http.Request) {
 	u, a, ok := s.snippetUpdateInput(w, r)
@@ -341,5 +372,7 @@ func (s *Server) adminSnippetApplyAPI(w http.ResponseWriter, r *http.Request) {
 		s.snippetError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, result)
+	// Receipts attest to an earlier operation, not to current ownership or
+	// sharing. Recheck the original identity and current write authority only.
+	s.writeSnippetJSON(w, r, 200, result, nil, nil, a)
 }

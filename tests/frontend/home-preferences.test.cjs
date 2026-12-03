@@ -1,12 +1,18 @@
-const test = require('node:test');
+const nodeTest = require('node:test');
+const vm = require('node:vm');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
 const assert = require('node:assert/strict');
 const {loadModule} = require('./helpers/typescript.cjs');
 
+for (const variant of ['TypeScript', 'generated']) {
+const test = (name, run) => nodeTest(variant+': '+name, run);
 function fixture(preferences, cards, authors = []) {
   const document = new EventTarget(), window = new EventTarget();
   let raw = JSON.stringify(preferences), parses = 0;
   class Node {
     constructor(data = {}) { this.dataset = data; this.attributes = new Map(); this.lastChild = {textContent: ''}; this.classList = {toggle() {}}; }
+    getAttribute(name) { return this.attributes.get(name) ?? null; }
     setAttribute(name, value) { this.attributes.set(name, value); }
     querySelector() { return null; }
   }
@@ -19,7 +25,7 @@ function fixture(preferences, cards, authors = []) {
   const follows = authors.map(follow => new Node({follow}));
   document.querySelector = () => null;
   document.querySelectorAll = selector => selector === '[data-favorite]' ? favorites : selector === '[data-follow]' ? follows : [];
-  const {initHomeSession} = loadModule('frontend/themes/chunnel/home-session.ts', {
+  const globals = {
     document, window, AbortController,
     URL: class extends URL { constructor(...args) { parses++; super(...args); } },
     location: {origin: 'https://example.test'},
@@ -27,13 +33,16 @@ function fixture(preferences, cards, authors = []) {
     BroadcastChannel: class { close() {} },
     setTimeout: () => 1, clearTimeout() {},
     fetch: () => new Promise(() => {}),
-  });
-  initHomeSession(() => Promise.resolve(), () => false);
+  };
+  let paintHomePreferences;
+  if (variant === 'TypeScript') ({paintHomePreferences} = loadModule('frontend/themes/chunnel/home-preferences.ts', globals));
+  else { vm.runInNewContext(readFileSync(join(__dirname, '../../themes/chunnel/assets/js/chunnel-home-preferences.js'), 'utf8'), globals); paintHomePreferences = window.ChunnelHomePreferences; }
+  paintHomePreferences();
   return {
     favorites, follows, get parses() { return parses; },
     refresh(value) {
       raw = value instanceof Error ? value : typeof value === 'string' ? value : JSON.stringify(value);
-      const event = new Event('storage'); event.key = 'chunnel.preferences'; window.dispatchEvent(event);
+      paintHomePreferences();
     },
     saved: () => favorites.map(button => button.attributes.get('aria-pressed') === 'true'),
     following: () => follows.map(button => button.attributes.get('aria-pressed') === 'true'),
@@ -69,6 +78,33 @@ test('invalid and foreign preferences cannot create homepage favorite state', ()
   assert.deepEqual(f.following(), [false]);
 });
 
+test('legacy title matching cannot collide with a canonical path or lose an empty title', () => {
+  const f = fixture({saved: [
+    {title: '/posts/other/', url: '/'},
+    {title: 'a canonical title', url: '/posts/canonical/'},
+    {title: '', url: '/market/'},
+  ]}, [
+    {title: 'other', url: '/posts/other/'},
+    {title: '/posts/canonical/', url: '/posts/missing/'},
+    {title: '/posts/other/', url: '/posts/legacy/'},
+    {title: '', url: '/posts/empty/'},
+    {title: 'missing URL', url: undefined},
+  ]);
+  assert.deepEqual(f.saved(), [false, false, true, true, false]);
+});
+
+test('duplicate and invalid entries still consume the existing 200-record boundary', () => {
+  const saved = Array.from({length: 200}, (_, index) => index % 2 ? null : {title: 'duplicate', url: '/posts/one/'});
+  saved.push({title: 'outside', url: '/posts/outside/'});
+  const following = Array(200).fill('same'); following.push('outside');
+  const f = fixture({saved, following}, [{title: 'one', url: '/posts/one/'}, {title: 'outside', url: '/posts/outside/'}], ['same', 'outside']);
+  assert.deepEqual(f.saved(), [true, false]);
+  assert.deepEqual(f.following(), [true, false]);
+  f.refresh({saved: [], following: []});
+  assert.deepEqual(f.saved(), [false, false]);
+  assert.deepEqual(f.following(), [false, false]);
+});
+
 test('bounded homepage preferences parse stored URLs once per refresh regardless of card count', () => {
   const saved = Array.from({length: 201}, (_, i) => ({title: `saved ${i}`, url: `/posts/saved-${i}/`}));
   const cards = Array.from({length: 100}, (_, i) => ({title: `card ${i}`, url: `/posts/unmatched-${i}/`}));
@@ -76,6 +112,8 @@ test('bounded homepage preferences parse stored URLs once per refresh regardless
   const following = Array.from({length: 201}, (_, i) => `author ${i}`);
   const f = fixture({saved, following}, cards, ['author 0', 'author 199', 'author 200']);
   assert.equal(f.parses, 200, 'a refresh must not reparse every saved URL for every card');
+  f.refresh({saved, following});
+  assert.equal(f.parses, 200, 'unchanged storage must reuse the parsed index during account polls');
   assert.ok(f.saved().every(value => value === false));
   assert.deepEqual(f.following(), [true, true, false]);
   f.refresh({saved: [{title: 'updated', url: '/posts/unmatched-0/'}], following: []});
@@ -88,3 +126,5 @@ test('bounded homepage preferences parse stored URLs once per refresh regardless
     assert.ok(f.saved().every(value => value === false));
   }
 });
+
+}

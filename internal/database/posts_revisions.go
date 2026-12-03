@@ -15,14 +15,19 @@ func (r *PostRepository) ListRevisions(ctx context.Context, postID int64, limit 
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, fmt.Errorf("begin revision list: %w", err)
+	}
+	defer tx.Rollback(ctx)
 	var exists bool
-	if err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM np_posts WHERE id=$1)`, postID).Scan(&exists); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM np_posts WHERE id=$1)`, postID).Scan(&exists); err != nil {
 		return nil, fmt.Errorf("check revision post: %w", err)
 	}
 	if !exists {
 		return nil, content.ErrNotFound
 	}
-	rows, err := r.pool.Query(ctx, `SELECT id,post_id,post_version,snapshot,actor,created_at FROM np_post_revisions WHERE post_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2`, postID, limit)
+	rows, err := tx.Query(ctx, `SELECT id,post_id,post_version,snapshot,actor,created_at FROM np_post_revisions WHERE post_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2`, postID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list post revisions: %w", err)
 	}
@@ -40,7 +45,13 @@ func (r *PostRepository) ListRevisions(ctx context.Context, postID int64, limit 
 		}
 		revisions = append(revisions, revision)
 	}
-	return revisions, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit revision list: %w", err)
+	}
+	return revisions, nil
 }
 
 func (r *PostRepository) GetRevision(ctx context.Context, postID, revisionID int64) (content.Revision, error) {

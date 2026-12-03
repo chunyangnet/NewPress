@@ -50,6 +50,13 @@ type ExecutionStatus struct {
 	LastRun        time.Time
 	BlockedUntil   time.Time
 }
+
+// executionState also identifies the cooldown in which a call was admitted.
+type executionState struct {
+	ExecutionStatus
+	circuitGeneration uint64
+}
+
 type Fragment struct {
 	Title string `json:"title"`
 	Text  string `json:"text"`
@@ -195,11 +202,25 @@ func writeConfiguration(path string, c Configuration) error {
 	return writeMarker(path, data)
 }
 
+func (m *Manager) executionState(slug string) executionState {
+	m.executionMu.Lock()
+	defer m.executionMu.Unlock()
+	return m.execution[slug]
+}
+
+func (m *Manager) executionStatus(slug string) ExecutionStatus {
+	return m.executionState(slug).ExecutionStatus
+}
+
 func (m *Manager) Configuration(slug string) (Manifest, Configuration, ExecutionStatus, error) {
+	return m.ConfigurationContext(context.Background(), slug)
+}
+
+func (m *Manager) ConfigurationContext(ctx context.Context, slug string) (Manifest, Configuration, ExecutionStatus, error) {
 	var manifest Manifest
 	var c Configuration
 	var status ExecutionStatus
-	e := m.WithData(slug, false, 0, func(dir string, _ uint64) error {
+	e := m.WithDataContext(ctx, slug, false, 0, func(dir string, _ uint64) error {
 		var e error
 		manifest, e = readManifest(filepath.Join(filepath.Dir(dir), "plugin.json"))
 		if e != nil {
@@ -208,13 +229,22 @@ func (m *Manager) Configuration(slug string) (Manifest, Configuration, Execution
 		if manifest.Runtime != "wasm/core-v1" || len(manifest.Hooks) == 0 {
 			return errors.New("插件没有业务接口")
 		}
-		ctx, cancel := taskControlContext()
+		ctx, cancel := taskControlContextFor(ctx)
 		defer cancel()
 		c, e = m.configurationForData(ctx, dir, manifest)
-		status = m.execution[slug]
+		status = m.executionStatus(slug)
+		if e == nil {
+			e = ctx.Err()
+		}
 		return e
 	})
-	return manifest, c, status, e
+	if e == nil {
+		e = ctx.Err()
+	}
+	if e != nil {
+		return Manifest{}, Configuration{}, ExecutionStatus{}, e
+	}
+	return manifest, c, status, nil
 }
 func (m *Manager) Configure(slug string, c Configuration) error {
 	return m.configureAs(slug, c, 0)
@@ -282,7 +312,6 @@ func (m *Manager) configureAs(slug string, c Configuration, actorID int64) error
 			}
 		}
 		m.nextGeneration(slug)
-		delete(m.execution, slug)
 		return clearReview(filepath.Dir(dir))
 	})
 }
@@ -370,7 +399,8 @@ func (m *Manager) dispatchAuthorizedEffects(ctx context.Context, slug string, in
 	var generation uint64
 	var compilation *businessCompilationEntry
 	var capturedControl TaskControl
-	e := m.WithData(slug, true, 0, func(dir string, g uint64) error {
+	var circuitGeneration uint64
+	e := m.WithDataContext(ctx, slug, true, 0, func(dir string, g uint64) error {
 		var e error
 		manifest, e = readManifest(filepath.Join(filepath.Dir(dir), "plugin.json"))
 		if e != nil {
@@ -379,7 +409,9 @@ func (m *Manager) dispatchAuthorizedEffects(ctx context.Context, slug string, in
 		if manifest.Runtime != "wasm/core-v1" || len(manifest.Hooks[in.Event]) != 1 {
 			return errors.New("插件没有此业务接口")
 		}
-		if time.Now().Before(m.execution[slug].BlockedUntil) {
+		state := m.executionState(slug)
+		circuitGeneration = state.circuitGeneration
+		if time.Now().Before(state.BlockedUntil) {
 			return errors.New("插件连续执行失败，冷却 30 秒后重试")
 		}
 		config, e = m.configurationForData(ctx, dir, manifest)
@@ -417,7 +449,7 @@ func (m *Manager) dispatchAuthorizedEffects(ctx context.Context, slug string, in
 		return BusinessResult{}, e
 	}
 	defer businessCompilations.release(compilation)
-	active, e := m.ActiveContext(slug, generation)
+	active, e := m.ActiveContextFor(ctx, slug, generation)
 	if e != nil {
 		return BusinessResult{}, e
 	}
@@ -534,7 +566,7 @@ func (m *Manager) dispatchAuthorizedEffects(ctx context.Context, slug string, in
 				return nil, errors.New("task enqueue unavailable")
 			}
 			// Check the current generation before invoking the host callback.
-			if err := m.WithData(slug, true, generation, func(string, uint64) error { return ctx.Err() }); err != nil {
+			if err := m.WithDataContext(ctx, slug, true, generation, func(string, uint64) error { return ctx.Err() }); err != nil {
 				return nil, err
 			}
 			return enqueuers[0](ctx, q.Key, q.Value)
@@ -550,7 +582,7 @@ func (m *Manager) dispatchAuthorizedEffects(ctx context.Context, slug string, in
 			}
 			next := config
 			next.Values = values
-			err := m.WithData(slug, true, generation, func(dir string, _ uint64) error {
+			err := m.WithDataContext(ctx, slug, true, generation, func(dir string, _ uint64) error {
 				if e := ctx.Err(); e != nil {
 					return e
 				}
@@ -609,7 +641,7 @@ func (m *Manager) dispatchAuthorizedEffects(ctx context.Context, slug string, in
 				return nil, errors.New("invalid namespace key")
 			}
 			var result any
-			e := m.WithData(slug, true, generation, func(dir string, _ uint64) error {
+			e := m.WithDataContext(ctx, slug, true, generation, func(dir string, _ uint64) error {
 				if e := ctx.Err(); e != nil {
 					return e
 				}
@@ -672,23 +704,32 @@ func (m *Manager) dispatchAuthorizedEffects(ctx context.Context, slug string, in
 	if callerInterrupted && e == nil {
 		e = ctx.Err()
 	}
-	m.mu.Lock()
-	if m.generationID(slug) != generation {
-		m.mu.Unlock()
+	// Account for admitted calls even if the caller cancelled while they ran.
+	// The installation lease is cancelled before nextGeneration clears these
+	// counters, so a stale completion cannot repopulate the replacement's state.
+	m.executionMu.Lock()
+	defer m.executionMu.Unlock()
+	if active.Err() != nil {
 		return BusinessResult{}, ErrInactive
 	}
 	st := m.execution[slug]
 	st.Calls++
 	st.LastRun = time.Now().UTC()
 	st.LastDurationMS = time.Since(started).Milliseconds()
+	// Every completed execution contributes to the totals. Only calls admitted
+	// since the last trip may start, extend, or clear a failure streak.
+	qualified := !callerInterrupted && authorityFailure == nil && effectFailure == nil
+	if qualified && e != nil {
+		st.Failures++
+	}
 	switch {
-	case callerInterrupted || authorityFailure != nil || effectFailure != nil:
+	case !qualified || st.circuitGeneration != circuitGeneration:
 		// Neither increment nor clear an existing genuine failure streak.
 	case e != nil:
-		st.Failures++
 		st.Consecutive++
 		st.LastError = "业务执行失败：超时、接口或返回数据无效"
 		if st.Consecutive >= 3 {
+			st.circuitGeneration++
 			st.BlockedUntil = time.Now().Add(30 * time.Second)
 		}
 	default:
@@ -697,7 +738,6 @@ func (m *Manager) dispatchAuthorizedEffects(ctx context.Context, slug string, in
 		st.BlockedUntil = time.Time{}
 	}
 	m.execution[slug] = st
-	m.mu.Unlock()
 	if e != nil {
 		return BusinessResult{}, e
 	}

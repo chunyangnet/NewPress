@@ -257,6 +257,30 @@ func (r *PostRepository) BulkChangeStatus(ctx context.Context, change content.Bu
 	// row locks in one deterministic order instead of creating avoidable
 	// deadlocks. Nothing is updated until the complete selection is present and
 	// every optimistic version has been validated.
+	if normalized.Delete {
+		// Permanent deletion also updates series rows. Acquire those locks before
+		// the post locks below, matching SaveSeries' series-then-post order.
+		seriesRows, lockErr := tx.Query(ctx, `SELECT s.id
+			FROM np_series s
+			WHERE s.id IN (SELECT DISTINCT sp.series_id FROM np_series_posts sp WHERE sp.post_id=ANY($1::bigint[]))
+			ORDER BY s.id
+			FOR UPDATE OF s`, ids)
+		if lockErr != nil {
+			return nil, fmt.Errorf("lock affected post series: %w", lockErr)
+		}
+		for seriesRows.Next() {
+			var seriesID int64
+			if scanErr := seriesRows.Scan(&seriesID); scanErr != nil {
+				seriesRows.Close()
+				return nil, fmt.Errorf("scan affected post series: %w", scanErr)
+			}
+		}
+		if lockErr := seriesRows.Err(); lockErr != nil {
+			seriesRows.Close()
+			return nil, fmt.Errorf("iterate affected post series: %w", lockErr)
+		}
+		seriesRows.Close()
+	}
 	rows, err := tx.Query(ctx, `SELECT `+postColumns+`
 		FROM np_posts p
 		LEFT JOIN np_users u ON u.id=p.author_id

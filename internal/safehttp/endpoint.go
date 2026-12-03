@@ -59,9 +59,18 @@ type endpointTransport struct {
 }
 
 func (t *endpointTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r == nil || r.URL == nil {
+		if r != nil && r.Body != nil {
+			r.Body.Close()
+		}
+		return nil, errors.New("missing approved endpoint request URL")
+	}
 	u := r.URL
 	prefix := strings.TrimRight(t.base.Path, "/")
 	if u.Scheme != t.base.Scheme || !strings.EqualFold(u.Host, t.base.Host) || (r.Host != "" && !strings.EqualFold(r.Host, t.base.Host)) || u.User != nil || u.Opaque != "" || u.Fragment != "" || u.RawPath != "" || !endpointPath(u.Path) || (u.Path != prefix && !strings.HasPrefix(u.Path, prefix+"/")) {
+		if r.Body != nil {
+			r.Body.Close()
+		}
 		return nil, errors.New("request outside approved endpoint")
 	}
 	return t.transport.RoundTrip(r)

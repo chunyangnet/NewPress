@@ -16,7 +16,9 @@ func (q *Queue) InspectRecords(ctx context.Context, query DiagnosticQuery) (Diag
 		return DiagnosticPage{}, err
 	}
 	if b, ok := q.Backend.(*FileBackend); ok && b.path != "" {
-		b.mu.Lock()
+		if err := b.mu.LockContext(ctx); err != nil {
+			return DiagnosticPage{}, err
+		}
 		defer b.mu.Unlock()
 		m, err := NewFileMaintenance(b.path)
 		if err != nil {
@@ -45,7 +47,9 @@ func (q *Queue) ListQuarantines(ctx context.Context, query DiagnosticQuery) (Qua
 		return QuarantinePage{}, err
 	}
 	if b, ok := q.Backend.(*FileBackend); ok && b.path != "" {
-		b.mu.Lock()
+		if err := b.mu.LockContext(ctx); err != nil {
+			return QuarantinePage{}, err
+		}
 		defer b.mu.Unlock()
 		m, err := NewFileMaintenance(b.path)
 		if err != nil {

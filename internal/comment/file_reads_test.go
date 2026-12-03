@@ -178,9 +178,9 @@ func TestCommentReadCancellation(t *testing.T) {
 						s.mu.Unlock()
 					}()
 				case "output":
-					at := 3
+					at := 5 // Includes both lock-admission checks.
 					if operation == "admin" || operation == "public" || operation == "snapshot" {
-						at = 4 // Cancellation after some of the scan has run.
+						at = 6 // Cancellation after some of the scan has run.
 					}
 					ctx = &commentReadCancelContext{Context: parent, cancel: cancel, at: at}
 				}
@@ -245,7 +245,7 @@ func TestCommentReadFinalCancellation(t *testing.T) {
 				s := commentReadFixture(size)
 				parent, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				at := 5 // Entry, lock, scan, before page assembly, before returning it.
+				at := 7 // Entry, two admission checks, lock, scan, assembly, return.
 				if operation == "snapshot" {
 					at--
 				}

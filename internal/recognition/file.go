@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"newpress.local/newpress/internal/packagefs"
 	"os"
 	"path/filepath"
 	"sync"
+
+	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/virtualcurrency"
 )
 
 const MaxStateBytes = 64 << 20
@@ -113,7 +115,7 @@ func (b *FileBackend) Update(ctx context.Context, fn func(*State) error) error {
 	if len(body) > MaxStateBytes {
 		return ErrUnavailable
 	}
-	if e = ctx.Err(); e != nil {
+	if e = virtualcurrency.CheckWriteAuthorization(ctx); e != nil {
 		return e
 	}
 	if b.path != "" {
@@ -142,6 +144,9 @@ func (b *FileBackend) Update(ctx context.Context, fn func(*State) error) error {
 			return ce
 		}
 		if e = b.unchanged(); e != nil {
+			return e
+		}
+		if e = virtualcurrency.CheckWriteAuthorization(ctx); e != nil {
 			return e
 		}
 		if e = packagefs.ReplaceRegularFileNoSymlink(f.Name(), b.path); e != nil {

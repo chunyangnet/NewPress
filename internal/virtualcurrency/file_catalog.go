@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -32,7 +31,7 @@ type currencyCatalogState struct {
 }
 
 type FileCatalog struct {
-	mu     sync.RWMutex
+	mu     storeRWMutex
 	root   string
 	path   string
 	data   currencyCatalogState
@@ -203,11 +202,13 @@ func (c *FileCatalog) unchanged(ctx context.Context) error {
 	if exists != c.exists || exists && sha256.Sum256(body) != c.digest {
 		return ErrStoreUnavailable
 	}
-	return nil
+	return ctx.Err()
 }
 
 func (c *FileCatalog) Ready(ctx context.Context) error {
-	c.mu.RLock()
+	if err := c.mu.RLockContext(ctx); err != nil {
+		return err
+	}
 	defer c.mu.RUnlock()
 	if err := c.unchanged(ctx); err != nil {
 		return err
@@ -217,14 +218,16 @@ func (c *FileCatalog) Ready(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
 func (c *FileCatalog) Store(ctx context.Context, key string) (Store, error) {
 	if !ValidCurrencyKey(key) {
 		return nil, ErrInvalid
 	}
-	c.mu.RLock()
+	if err := c.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer c.mu.RUnlock()
 	if err := c.unchanged(ctx); err != nil {
 		return nil, err
@@ -237,7 +240,9 @@ func (c *FileCatalog) Store(ctx context.Context, key string) (Store, error) {
 }
 
 func (c *FileCatalog) List(ctx context.Context) ([]Currency, error) {
-	c.mu.RLock()
+	if err := c.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer c.mu.RUnlock()
 	if err := c.unchanged(ctx); err != nil {
 		return nil, err
@@ -250,6 +255,9 @@ func (c *FileCatalog) List(ctx context.Context) ([]Currency, error) {
 		}
 		result = append(result, Currency{Key: record.Key, Settings: settings, CreatedAt: record.CreatedAt})
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return result, nil
 }
 
@@ -260,7 +268,9 @@ func (c *FileCatalog) Create(ctx context.Context, in CreateCurrency) (Currency, 
 	}
 	in.Name, in.Symbol = cfg.Name, cfg.Symbol
 	fp := CreationFingerprint(in, cfg)
-	c.mu.Lock()
+	if err := c.mu.LockContext(ctx); err != nil {
+		return Currency{}, false, err
+	}
 	defer c.mu.Unlock()
 	if err := c.unchanged(ctx); err != nil {
 		return Currency{}, false, err
@@ -271,7 +281,13 @@ func (c *FileCatalog) Create(ctx context.Context, in CreateCurrency) (Currency, 
 				return Currency{}, false, ErrIdempotencyConflict
 			}
 			settings, err := c.stores[record.Key].Settings(ctx)
-			return Currency{Key: record.Key, Settings: settings, CreatedAt: record.CreatedAt}, true, err
+			if err != nil {
+				return Currency{}, false, err
+			}
+			if err = CheckWriteAuthorization(ctx); err != nil {
+				return Currency{}, false, err
+			}
+			return Currency{Key: record.Key, Settings: settings, CreatedAt: record.CreatedAt}, true, nil
 		}
 	}
 	if _, exists := c.stores[in.Key]; exists {
@@ -298,7 +314,9 @@ func (c *FileCatalog) Create(ctx context.Context, in CreateCurrency) (Currency, 
 	}
 	// Once a catalog exists, all referenced ledgers, including main, must exist.
 	if primary, ok := c.stores[DefaultCurrencyKey].(*FileStore); ok && c.path != "" {
-		primary.mu.Lock()
+		if err = primary.mu.LockContext(ctx); err != nil {
+			return Currency{}, false, err
+		}
 		if !primary.exists {
 			err = primary.persist(ctx, cloneState(primary.data))
 		}
@@ -349,6 +367,11 @@ func (c *FileCatalog) persist(ctx context.Context, state currencyCatalogState) e
 		if closeErr != nil {
 			return closeErr
 		}
+		if err = CheckWriteAuthorization(ctx); err != nil {
+			return err
+		}
+		// Authorization may have waited while another process published a
+		// catalog. Check its bytes again before replacing the shared file.
 		if err = c.unchanged(ctx); err != nil {
 			return err
 		}
@@ -356,6 +379,8 @@ func (c *FileCatalog) persist(ctx context.Context, state currencyCatalogState) e
 			return err
 		}
 		c.digest, c.exists = sha256.Sum256(body), true
+	} else if err = CheckWriteAuthorization(ctx); err != nil {
+		return err
 	}
 	c.data = state
 	return nil

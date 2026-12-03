@@ -33,3 +33,24 @@ func TestPendingAfterBoundedStableAndDetached(t *testing.T) {
 		t.Fatal("bad last page", last)
 	}
 }
+
+func TestPendingAfterMixedCursorAndDetachedRecipients(t *testing.T) {
+	now := time.Unix(100, 0)
+	events := []Event{
+		{Key: "09", Recipients: []int64{9}, Due: now}, {Key: "03", Recipients: []int64{3}, Due: now},
+		{Key: "06", Recipients: []int64{6}, Due: now}, {Key: "04", Due: now.Add(time.Hour)},
+		{Key: "02", Recipients: []int64{2}, Due: now}, {Key: "08", Recipients: []int64{8}, Due: now},
+		{Key: "05", Recipients: []int64{5}, Due: now},
+	}
+	got := PendingAfter(events, now, 2, "03")
+	if len(got) != 2 || got[0].Key != "05" || got[1].Key != "06" {
+		t.Fatal(got)
+	}
+	got[0].Recipients[0] = 100
+	if events[6].Recipients[0] != 5 || events[0].Key != "09" {
+		t.Fatal("source or nested recipients changed")
+	}
+	if empty := PendingAfter(events, now, 0, "09"); empty == nil || len(empty) != 0 {
+		t.Fatal(empty)
+	}
+}

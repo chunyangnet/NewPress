@@ -20,6 +20,12 @@ const (
 
 var ErrAccessInvalid = errors.New("account link is invalid or expired")
 
+// ErrRecoverySessionCleanup means password recovery and token consumption have
+// committed, but physical cleanup of old sessions failed. ResolveSession checks
+// the current password fingerprint, so retained records cannot authorize later
+// requests using the old credential. CompleteAccess also returns the saved user.
+var ErrRecoverySessionCleanup = errors.New("password recovery committed; session cleanup unavailable")
+
 // AccessToken contains only a digest of the bearer secret. Email and binding
 // metadata are private and must never be returned by a public lookup endpoint.
 type AccessToken struct {
@@ -189,12 +195,16 @@ func (m *Manager) CompleteAccess(ctx context.Context, raw, kind string, input Us
 	if err != nil {
 		return User{}, err
 	}
-	if err := m.RevokeUserSessionsContext(ctx, u.ID); err != nil {
-		return u, err
-	}
 	m.mu.Lock()
 	m.configured = true
 	m.mu.Unlock()
+	// Registration creates a new identity. Revocation here is unnecessary and
+	// can delete a session created by an already-reconciled concurrent retry.
+	if kind == AccessRecover {
+		if err := m.RevokeUserSessionsContext(ctx, u.ID); err != nil {
+			return u, errors.Join(ErrRecoverySessionCleanup, err)
+		}
+	}
 	return u, nil
 }
 

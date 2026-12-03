@@ -7,9 +7,9 @@ func ObjectStorageManifest() Manifest {
 }
 
 func BundledManifests() []Manifest {
-	return []Manifest{BuiltinManifest(), ObjectStorageManifest(), CDNManifest(), AIProMaxManifest()}
+	return []Manifest{BuiltinManifest(), ObjectStorageManifest(), CDNManifest(), AIProMaxManifest(), WAFManifest()}
 }
 
 func IsBundledSlug(slug string) bool {
-	return slug == CommentOrigin || slug == ObjectStorage || slug == CDN || slug == AIProMax
+	return slug == CommentOrigin || slug == ObjectStorage || slug == CDN || slug == AIProMax || slug == WAF
 }

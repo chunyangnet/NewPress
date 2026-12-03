@@ -22,6 +22,21 @@ func claimPrecedes(a, b Job) bool {
 	return a.AvailableAt.Before(b.AvailableAt)
 }
 
+// File claims inspect current state before allocating a writable copy. Other
+// backends make the same decision inside their ordinary atomic update.
+func (q *Queue) updateIf(ctx context.Context, needed func(State) (bool, error), change func(*State) error) error {
+	if b, ok := q.Backend.(*FileBackend); ok {
+		return b.updateIf(ctx, needed, change)
+	}
+	return q.Backend.Update(ctx, func(s *State) error {
+		ok, err := needed(*s)
+		if err != nil || !ok {
+			return err
+		}
+		return change(s)
+	})
+}
+
 // ValidateClaim compares private claim credentials, never a caller's task ID
 // alone. It is a read check, not a transactional fence for external effects.
 func ValidateClaim(current, claim Job, now time.Time) error {

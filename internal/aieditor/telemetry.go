@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/settingswrite"
 )
 
 const maxAIBuckets = 12000
@@ -167,7 +168,7 @@ type telemetryState struct {
 // Requests update bounded memory in O(1). A single background writer snapshots
 // dirty state every 15 seconds; no disk I/O is performed in the generation path.
 type TelemetryStore struct {
-	mu           sync.RWMutex
+	mu           settingswrite.RWMutex
 	flushMu      sync.Mutex
 	path         string
 	buckets      map[string]UsageBucket
@@ -179,12 +180,27 @@ type TelemetryStore struct {
 	collapsed    int64
 	persistError bool
 	persistedAt  time.Time
-	config       func() TelemetryConfig
+	config       func(context.Context) (TelemetryConfig, error)
 }
 
 func NewTelemetryStore(path string, config func() TelemetryConfig) (*TelemetryStore, error) {
 	if config == nil {
 		config = DefaultTelemetryConfig
+	}
+	return NewTelemetryStoreContext(path, func(ctx context.Context) (TelemetryConfig, error) {
+		if err := ctx.Err(); err != nil {
+			return TelemetryConfig{}, err
+		}
+		cfg := config()
+		return cfg, ctx.Err()
+	})
+}
+
+// The provider must honor ctx while waiting for configuration. The legacy
+// constructor remains available for immediate, in-memory configuration values.
+func NewTelemetryStoreContext(path string, config func(context.Context) (TelemetryConfig, error)) (*TelemetryStore, error) {
+	if config == nil {
+		config = func(ctx context.Context) (TelemetryConfig, error) { return DefaultTelemetryConfig(), ctx.Err() }
 	}
 	s := &TelemetryStore{path: path, buckets: map[string]UsageBucket{}, config: config}
 	if path == "" {
@@ -212,21 +228,40 @@ func NewTelemetryStore(path string, config func() TelemetryConfig) (*TelemetrySt
 	s.records = state.Records
 	s.sequence = state.Sequence
 	s.collapsed = state.Collapsed
-	s.pruneLocked(time.Now(), config())
+	cfg, err := config(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	s.pruneLocked(time.Now(), cfg)
 	return s, nil
 }
 func bucketKey(b UsageBucket) string {
 	return b.Day + "\x00" + b.ProviderID + "\x00" + b.Model + "\x00" + b.Kind + "\x00" + b.Status
 }
 func (s *TelemetryStore) Record(r RequestRecord) {
+	_ = s.RecordContext(context.Background(), r)
+}
+
+func (s *TelemetryStore) RecordContext(ctx context.Context, r RequestRecord) error {
 	if s == nil {
-		return
+		return nil
 	}
-	cfg := s.config()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	cfg, err := s.config(ctx)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !cfg.Enabled {
-		return
+		return nil
 	}
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	s.sequence++
 	r.Sequence = s.sequence
@@ -275,6 +310,7 @@ func (s *TelemetryStore) Record(r RequestRecord) {
 		}
 	}
 	s.revision++
+	return nil
 }
 func (s *TelemetryStore) linearizeLocked() {
 	if s.head == 0 {
@@ -317,7 +353,10 @@ func (s *TelemetryStore) pruneLocked(now time.Time, cfg TelemetryConfig) {
 func (s *TelemetryStore) Flush(now time.Time) error {
 	s.flushMu.Lock()
 	defer s.flushMu.Unlock()
-	cfg := s.config()
+	cfg, err := s.config(context.Background())
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
 	s.pruneLocked(now, cfg)
 	if s.revision == s.flushed || s.path == "" {
@@ -421,15 +460,32 @@ type UsageReport struct {
 }
 
 func (s *TelemetryStore) Report(f UsageFilter) UsageReport {
-	report := UsageReport{Config: s.config(), Trend: []UsageBucket{}, Models: []UsageBucket{}, Records: []RequestRecord{}, Start: f.Start, End: f.End}
+	report, _ := s.ReportContext(context.Background(), f)
+	return report
+}
+
+func (s *TelemetryStore) ReportContext(ctx context.Context, f UsageFilter) (UsageReport, error) {
+	if err := ctx.Err(); err != nil {
+		return UsageReport{}, err
+	}
+	cfg, err := s.config(ctx)
+	if err != nil {
+		return UsageReport{}, err
+	}
+	report := UsageReport{Config: cfg, Trend: []UsageBucket{}, Models: []UsageBucket{}, Records: []RequestRecord{}, Start: f.Start, End: f.End}
 	if f.Limit < 1 || f.Limit > 100 {
 		f.Limit = 25
 	}
-	s.mu.RLock()
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return UsageReport{}, err
+	}
 	defer s.mu.RUnlock()
 	report.PersistError, report.PersistedAt, report.Collapsed = s.persistError, s.persistedAt, s.collapsed
 	days, models := map[string]UsageBucket{}, map[string]UsageBucket{}
 	for _, b := range s.buckets {
+		if err := ctx.Err(); err != nil {
+			return UsageReport{}, err
+		}
 		if !f.match(b.Day, b.ProviderID, b.Model, b.Kind, b.Status) {
 			continue
 		}
@@ -461,6 +517,9 @@ func (s *TelemetryStore) Report(f UsageFilter) UsageReport {
 		report.Models = report.Models[:50]
 	}
 	for i := len(s.records) - 1; i >= 0; i-- {
+		if err := ctx.Err(); err != nil {
+			return UsageReport{}, err
+		}
 		r := s.records[(s.head+i)%len(s.records)]
 		if !f.match(r.Day, r.ProviderID, r.Model, r.Kind, r.Status) {
 			continue
@@ -475,5 +534,8 @@ func (s *TelemetryStore) Report(f UsageFilter) UsageReport {
 			report.Next = report.Records[len(report.Records)-1].Sequence
 		}
 	}
-	return report
+	if err := ctx.Err(); err != nil {
+		return UsageReport{}, err
+	}
+	return report, nil
 }

@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "slug": "waf",
+  "name": "WAF 安全防护",
+  "version": "1.1.0",
+  "description": "应用层防护、攻击态势地图、多维交互分析、IP 访问控制与安全事件追踪。",
+  "category": "tools",
+  "tags": [
+    "WAF",
+    "安全",
+    "访问控制",
+    "防攻击"
+  ],
+  "author": "NewPress 官方",
+  "license": "Apache-2.0",
+  "newpress": "builtin/waf-v1",
+  "runtime": "builtin/waf-v1",
+  "entry": "builtin.json",
+  "capabilities": [
+    "settings.read",
+    "settings.write"
+  ]
+}

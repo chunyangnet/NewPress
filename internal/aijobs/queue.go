@@ -125,6 +125,10 @@ func validPlan(p Plan) bool {
 }
 
 func (q *Queue) Enqueue(epoch string, p Plan, now time.Time) error {
+	return q.EnqueueContext(context.Background(), epoch, p, now)
+}
+
+func (q *Queue) EnqueueContext(ctx context.Context, epoch string, p Plan, now time.Time) error {
 	if epoch == "" || !validPlan(p) || aieditor.LanguageName(p.Language) == "" {
 		return ErrInvalid
 	}
@@ -147,7 +151,7 @@ func (q *Queue) Enqueue(epoch string, p Plan, now time.Time) error {
 		start = now
 	}
 	start = start.UTC()
-	err = q.change(true, 0, func(st *State) (bool, error) {
+	err = q.changeContext(ctx, true, 0, func(st *State) (bool, error) {
 		if st.Epoch != epoch {
 			return false, ErrConflict
 		}
@@ -186,7 +190,11 @@ func (q *Queue) Enqueue(epoch string, p Plan, now time.Time) error {
 }
 
 func (q *Queue) Snapshot() (state State, err error) {
-	err = q.with(false, 0, func(_ string, _ uint64) error {
+	return q.SnapshotContext(context.Background())
+}
+
+func (q *Queue) SnapshotContext(ctx context.Context) (state State, err error) {
+	err = q.withContext(ctx, false, 0, func(_ string, _ uint64) error {
 		state = q.state
 		state.Receipts = nil
 		state.Schedules = slices.Clone(state.Schedules)
@@ -197,14 +205,24 @@ func (q *Queue) Snapshot() (state State, err error) {
 
 		return nil
 	})
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return State{}, err
+	}
 	return
 }
 
 func (q *Queue) Action(epoch string, id string, version int64, action string, now time.Time) error {
+	return q.ActionContext(context.Background(), epoch, id, version, action, now)
+}
+
+func (q *Queue) ActionContext(ctx context.Context, epoch string, id string, version int64, action string, now time.Time) error {
 	if epoch == "" || version < 1 {
 		return ErrInvalid
 	}
-	err := q.change(true, 0, func(st *State) (bool, error) {
+	err := q.changeContext(ctx, true, 0, func(st *State) (bool, error) {
 		if st.Epoch != epoch {
 			return false, ErrConflict
 		}
@@ -282,10 +300,17 @@ func (q *Queue) Action(epoch string, id string, version int64, action string, no
 // with reloads private data on every installation generation. A running job may already
 // have been billed; recovery requires an explicit retry, never an automatic replay.
 func (q *Queue) with(enabled bool, generation uint64, fn func(path string, g uint64) error) error {
+	return q.withContext(context.Background(), enabled, generation, fn)
+}
+
+func (q *Queue) withContext(ctx context.Context, enabled bool, generation uint64, fn func(path string, g uint64) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if q == nil || q.m == nil {
 		return plugin.ErrInactive
 	}
-	return q.m.WithData(plugin.AIProMax, enabled, generation, func(dir string, g uint64) error {
+	return q.m.WithDataContext(ctx, plugin.AIProMax, enabled, generation, func(dir string, g uint64) error {
 		path := filepath.Join(dir, "writing-queue.json")
 		if q.generation != g {
 			st, err := plugin.ReadPrivate[State](path, maxStateBytes)
@@ -320,6 +345,9 @@ func (q *Queue) with(enabled bool, generation uint64, fn func(path string, g uin
 					changed = true
 				}
 			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if changed {
 				if err := writeQueueState(path, st); err != nil {
 					return err
@@ -335,29 +363,33 @@ func (q *Queue) with(enabled bool, generation uint64, fn func(path string, g uin
 	})
 }
 
-// Store first, then expose state and signal cancellation. A failed write cannot
-// acknowledge a command or resurrect data after uninstall.
-func (q *Queue) change(enabled bool, generation uint64, fn func(*State) (bool, error)) error {
-	return q.with(enabled, generation, func(path string, _ uint64) error {
-		next := q.state
-		next.Schedules = slices.Clone(next.Schedules)
-		next.Jobs = slices.Clone(next.Jobs)
-		next.Receipts = slices.Clone(next.Receipts)
-		dirty, err := fn(&next)
-		if err != nil || !dirty {
-			return err
-		}
-		if err = writeQueueState(path, next); err != nil {
-			return err
-		}
-		q.state = next
-		if q.cancel != nil && !slices.ContainsFunc(next.Jobs, func(j Job) bool { return j.ID == q.active && j.Status == "running" }) {
-			q.cancel()
-			q.cancel = nil
-			q.active = ""
-		}
-		return nil
+func (q *Queue) changeContext(ctx context.Context, enabled bool, generation uint64, fn func(*State) (bool, error)) error {
+	return q.withContext(ctx, enabled, generation, func(path string, _ uint64) error {
+		return q.changeLocked(path, fn)
 	})
+}
+
+// The caller holds the plugin data lock. Store first, then expose state and
+// signal cancellation so a failed write cannot acknowledge a command.
+func (q *Queue) changeLocked(path string, fn func(*State) (bool, error)) error {
+	next := q.state
+	next.Schedules = slices.Clone(next.Schedules)
+	next.Jobs = slices.Clone(next.Jobs)
+	next.Receipts = slices.Clone(next.Receipts)
+	dirty, err := fn(&next)
+	if err != nil || !dirty {
+		return err
+	}
+	if err = writeQueueState(path, next); err != nil {
+		return err
+	}
+	q.state = next
+	if q.cancel != nil && !slices.ContainsFunc(next.Jobs, func(j Job) bool { return j.ID == q.active && j.Status == "running" }) {
+		q.cancel()
+		q.cancel = nil
+		q.active = ""
+	}
+	return nil
 }
 
 func writeQueueState(path string, state State) error {

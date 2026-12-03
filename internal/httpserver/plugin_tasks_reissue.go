@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -32,7 +33,7 @@ func (s *Server) pluginTaskReview(w http.ResponseWriter, r *http.Request) {
 		s.pluginTaskError(w, r, err)
 		return
 	}
-	_, allowed := s.pluginReissueEpoch(r.PathValue("slug"), details.Task.Kind)
+	_, allowed := s.pluginReissueEpoch(r.Context(), r.PathValue("slug"), details.Task.Kind)
 	details.Reissuable = details.Reissuable && allowed
 	writeJSON(w, http.StatusOK, struct {
 		pluginjobs.ReviewDetails
@@ -40,15 +41,15 @@ func (s *Server) pluginTaskReview(w http.ResponseWriter, r *http.Request) {
 	}{details, principal.UserID})
 }
 
-func (s *Server) pluginReissueEpoch(slug, kind string) (string, bool) {
+func (s *Server) pluginReissueEpoch(ctx context.Context, slug, kind string) (string, bool) {
 	if s.plugins == nil {
 		return "", false
 	}
-	manifest, _, _, err := s.plugins.Configuration(slug)
+	manifest, _, _, err := s.plugins.ConfigurationContext(ctx, slug)
 	if err != nil || len(manifest.Hooks[kind]) != 1 {
 		return "", false
 	}
-	epoch, err := s.plugins.CurrentTaskEpoch(slug)
+	epoch, err := s.plugins.CurrentTaskEpochContext(ctx, slug)
 	if err != nil {
 		return "", false
 	}
@@ -91,7 +92,7 @@ func (s *Server) pluginTaskReissue(w http.ResponseWriter, r *http.Request) {
 		s.writeAPIError(w, r, 429, "plugins.rate", "操作过于频繁，请稍后再试", nil)
 		return
 	}
-	epoch, allowed := s.pluginReissueEpoch(r.PathValue("slug"), body.Kind)
+	epoch, allowed := s.pluginReissueEpoch(r.Context(), r.PathValue("slug"), body.Kind)
 	// Reissue checks its durable command receipt first. An existing acceptance
 	// can be confirmed even after this epoch changes or the plugin is disabled;
 	// denied authorization can never admit fresh work.

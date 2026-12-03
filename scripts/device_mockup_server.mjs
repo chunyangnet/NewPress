@@ -148,7 +148,8 @@ function friendlyError(error) {
   return '页面加载失败，请检查网址或稍后重试。';
 }
 
-export async function renderViewport(target, policy, viewport, waitMs, live = null) {
+export async function renderViewport(target, policy, viewport, waitMs, live = null, signal) {
+  signal?.throwIfAborted();
   const guard = requestGuard(policy);
   const proxy = await createPinnedProxy(guard);
   const contextOptions = {
@@ -170,12 +171,16 @@ export async function renderViewport(target, policy, viewport, waitMs, live = nu
   let context;
   try { context = await browser.newContext(contextOptions); }
   catch (error) { await proxy.close(); throw error; }
+  // Closing the browser context also interrupts a pending navigation or page evaluation.
+  const abortCapture = () => { void context.close().catch(() => {}); };
+  signal?.addEventListener('abort', abortCapture, { once: true });
   live?.contexts.add(context);
   const blockedRequests = new Map();
   let page;
   let blockedNavigation = '';
   let redirectSession;
   try {
+    signal?.throwIfAborted();
     if (live?.closed) return;
     await context.routeWebSocket('**/*', socket => socket.close());
     await context.route('**/*', async (route) => {
@@ -281,7 +286,11 @@ export async function renderViewport(target, policy, viewport, waitMs, live = nu
       await delay(liveFrameInterval, undefined, { signal: live.controller.signal });
       await publishFrame();
     }
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw error;
   } finally {
+    signal?.removeEventListener('abort', abortCapture);
     await redirectSession?.detach().catch(() => {});
     await context.close().catch(() => {});
     live?.contexts.delete(context);
@@ -377,10 +386,15 @@ async function render(request, response) {
   const waitMs = Number.isFinite(requestedWait) ? Math.max(0, Math.min(5000, Math.round(requestedWait))) : 1000;
 
   rendering = true;
+  const capture = new AbortController();
+  const onDisconnect = () => capture.abort(new RenderError('截图请求已取消。'));
+  const expiry = setTimeout(() => capture.abort(new RenderError('网站截图超时，请稍后重试。')), 75000);
+  response.once('close', onDisconnect);
   try {
     const policy = await targetPolicy(target, request.headers['x-newpress-mockup-scope'] === 'public', { toolPort: port });
     await ensureBrowser();
-    const results = await Promise.allSettled(viewports.map((viewport) => renderViewport(target, policy, viewport, waitMs)));
+    capture.signal.throwIfAborted();
+    const results = await Promise.allSettled(viewports.map((viewport) => renderViewport(target, policy, viewport, waitMs, null, capture.signal)));
     const screenshots = results.map((result, index) => result.status === 'fulfilled'
       ? result.value
       : {
@@ -396,6 +410,8 @@ async function render(request, response) {
   } catch (error) {
     return json(response, error instanceof RenderError ? 400 : 500, { error: friendlyError(error) });
   } finally {
+    clearTimeout(expiry);
+    response.off('close', onDisconnect);
     rendering = false;
   }
 }

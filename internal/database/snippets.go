@@ -136,8 +136,8 @@ func lockSnippetAccount(ctx context.Context, tx pgx.Tx, a content.SnippetAccess)
 		return a, content.ErrSnippetPermission
 	}
 	a.Read = a.Read && u.Can(auth.CapabilityContentRead)
+	a.WriteOwn = (a.WriteOwn || a.Manage) && (u.Can(auth.CapabilityContentWriteOwn) || u.Can(auth.CapabilityContentWrite))
 	a.Manage = a.Manage && u.Can(auth.CapabilityContentWrite)
-	a.WriteOwn = a.WriteOwn && u.Can(auth.CapabilityContentWriteOwn)
 	return a, content.CheckSnippetAccess(a, true)
 }
 
@@ -283,6 +283,9 @@ func (r *PostRepository) SaveSnippet(ctx context.Context, id int64, m content.Mu
 	if _, err = tx.Exec(ctx, `INSERT INTO np_snippet_revisions(snippet_id,version,data) VALUES($1,$2,$3)`, id, next.CurrentVersion, revision); err != nil {
 		return content.Snippet{}, err
 	}
+	if _, err = r.resolveSnippetAuthority(ctx, tx, a, true); err != nil {
+		return content.Snippet{}, err
+	}
 	return next.Snippet, tx.Commit(ctx)
 }
 
@@ -312,6 +315,9 @@ func (r *PostRepository) WithdrawSnippet(ctx context.Context, id int64, m conten
 	}
 	meta, _ := json.Marshal(next.Snippet)
 	if _, err = tx.Exec(ctx, `UPDATE np_snippets SET version=$2,visibility=$3,data=$4 WHERE id=$1`, id, next.Version, next.Visibility, meta); err != nil {
+		return content.Snippet{}, err
+	}
+	if _, err = r.resolveSnippetAuthority(ctx, tx, a, true); err != nil {
 		return content.Snippet{}, err
 	}
 	return next.Snippet, tx.Commit(ctx)

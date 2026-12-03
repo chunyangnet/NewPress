@@ -291,6 +291,42 @@ func (s *calendarTestStore) Snapshot(ctx context.Context, now time.Time) (State,
 	return s.Store.Snapshot(ctx, now)
 }
 
+func TestCancelledAnalyticsReadLeavesBlockedFlush(t *testing.T) {
+	store, err := NewFileStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writing, release := make(chan struct{}), make(chan struct{})
+	collector := NewCollector(&calendarTestStore{Store: store, apply: func(ctx context.Context, b Batch, now time.Time) error {
+		close(writing)
+		<-release
+		return store.Apply(ctx, b, now)
+	}})
+	now := time.Now()
+	collector.Record(Event{At: now, Source: "direct"})
+	committed := make(chan error, 1)
+	go func() { committed <- collector.Flush(t.Context(), now) }()
+	defer func() {
+		close(release)
+		if err := <-committed; err != nil {
+			t.Error(err)
+		}
+	}()
+	<-writing
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := collector.Snapshot(ctx, now); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled report waited for unrelated storage write")
+	}
+}
+
 func TestCollectorFrozenCalendarDuringApplyAndRetry(t *testing.T) {
 	now := time.Date(2026, 11, 14, 19, 0, 0, 0, time.UTC)
 	for _, zones := range [][2]string{{"Asia/Shanghai", "America/New_York"}, {"America/New_York", "Asia/Shanghai"}} {

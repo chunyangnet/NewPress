@@ -194,6 +194,18 @@ type Adjustment struct {
 }
 
 func (s *Store) Adjust(ctx context.Context, in Adjustment) (Result, error) {
+	return s.adjust(ctx, in, false)
+}
+
+// RedeemExperience credits the exact issued amount, subject to the live experience rules.
+func (s *Store) RedeemExperience(ctx context.Context, in Adjustment) (Result, error) {
+	if in.Delta <= 0 {
+		return Result{}, ErrInvalid
+	}
+	return s.adjust(ctx, in, true)
+}
+
+func (s *Store) adjust(ctx context.Context, in Adjustment, requireEnabled bool) (Result, error) {
 	if in.ActorID < 1 || in.UserID < 1 || in.Delta == 0 || in.Delta == math.MinInt64 || in.ExpectedVersion < 1 || !virtualcurrency.ValidRequestID(in.RequestID) || !virtualcurrency.ValidReason(in.Reason) {
 		return Result{}, ErrInvalid
 	}
@@ -216,6 +228,9 @@ func (s *Store) Adjust(ctx context.Context, in Adjustment) (Result, error) {
 		a, err := tx.Account(in.UserID)
 		if err != nil {
 			return err
+		}
+		if requireEnabled && !cfg.Experience.Enabled {
+			return ErrDisabled
 		}
 		if in.Delta > 0 && in.Delta > cfg.Experience.Maximum-a.Experience || in.Delta < 0 && a.Experience < -in.Delta {
 			return ErrLimit

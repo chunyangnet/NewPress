@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"newpress.local/newpress/internal/audit"
@@ -86,7 +87,9 @@ func (s *FileUserStore) UpdateOAuthBinding(ctx context.Context, id, version int6
 	if !validOAuthProvider(provider) || key != "" && !validRegistrationDigest(key) {
 		return User{}, ErrAccessInvalid
 	}
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return User{}, err
+	}
 	defer s.mu.Unlock()
 	u, ok := s.users[id]
 	if !ok || u.Status != UserStatusActive && !(len(actors) > 0 && key == "" && u.Status == UserStatusSuspended) {
@@ -131,8 +134,8 @@ func (s *FileUserStore) UpdateOAuthBinding(ctx context.Context, id, version int6
 	if len(actors) > 0 {
 		actor = actors[0]
 	}
-	event := audit.Event{Action: action, ObjectType: "user", Actor: actor, Metadata: map[string]any{"user_id": id, "provider": provider, "version": u.Version}}
-	if err := s.persistCandidate(candidate, s.roles, s.nextUserID, s.nextRoleID, now, &event); err != nil {
+	event := audit.Event{Action: action, ObjectType: "user", ObjectID: strconv.FormatInt(id, 10), Actor: actor, Metadata: map[string]any{"user_id": id, "provider": provider, "version": u.Version}}
+	if err := s.persistCandidate(ctx, candidate, s.roles, s.nextUserID, s.nextRoleID, now, &event); err != nil {
 		return User{}, err
 	}
 	s.users = candidate

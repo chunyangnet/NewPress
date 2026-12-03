@@ -1,12 +1,14 @@
 package httpserver
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"newpress.local/newpress/internal/auth"
+	"newpress.local/newpress/internal/settingswrite"
 	"newpress.local/newpress/internal/verification"
 )
 
@@ -108,8 +110,11 @@ func (s *Server) verificationChallenge(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	challenge, err := s.verification.Challenge(c, s.commentGuard.sourceDigest(s.clientIPs.string(r)))
+	challenge, err := s.verification.ChallengeContext(r.Context(), c, s.commentGuard.sourceDigest(s.clientIPs.string(r)))
 	if err != nil {
+		if r.Context().Err() != nil {
+			panic(http.ErrAbortHandler)
+		}
 		s.verificationError(w, r, err)
 		return
 	}
@@ -147,13 +152,23 @@ func (s *Server) adminVerificationSettings(w http.ResponseWriter, r *http.Reques
 	if _, ok := s.strictAPIQuery(w, r, nil); !ok {
 		return
 	}
-	writeJSON(w, 200, map[string]any{"settings": s.verification.Store.Snapshot(), "providers": verification.Catalog()})
+	ctx := settingswrite.WithAccess(r.Context(), func(_ context.Context) error {
+		return s.adminReadAccess(r, auth.CapabilitySettingsManage)
+	})
+	r = r.WithContext(ctx)
+	saved, err := s.verification.Store.SnapshotContext(r.Context())
+	if err != nil {
+		s.verificationSettingsError(w, r, err)
+		return
+	}
+	s.writeSettingsJSON(w, r, 200, map[string]any{"settings": saved, "providers": verification.Catalog()})
 }
 func (s *Server) adminVerificationSave(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if _, ok := s.requireAdminJSONWrite(w, r, auth.CapabilitySettingsManage); !ok {
 		return
 	}
+	r = r.WithContext(s.settingsWriteContext(r, auth.CapabilitySettingsManage, r.Header.Get("X-CSRF-Token")))
 	if _, ok := s.strictAPIQuery(w, r, nil); !ok {
 		return
 	}
@@ -161,16 +176,27 @@ func (s *Server) adminVerificationSave(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.decodeStrictAPIJSONLimit(w, r, &input, 64<<10, "64 KiB"); !ok {
 		return
 	}
-	saved, err := s.verification.Store.Save(input)
+	saved, err := s.verification.Store.SaveContext(r.Context(), input)
 	if err != nil {
-		status := 422
-		if errors.Is(err, verification.ErrConflict) {
-			status = 409
-		}
-		s.writeAPIError(w, r, status, "verification.settings_invalid", err.Error(), nil)
+		s.verificationSettingsError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, saved)
+	s.writeSettingsJSON(w, r, 200, saved)
+}
+
+func (s *Server) verificationSettingsError(w http.ResponseWriter, r *http.Request, err error) {
+	if s.settingsWriteAccessError(w, r, err) {
+		return
+	}
+	if errors.Is(err, verification.ErrConflict) {
+		s.writeAPIError(w, r, 409, "verification.settings_invalid", verification.ErrConflict.Error(), nil)
+		return
+	}
+	if errors.Is(err, verification.ErrSettingsInvalid) {
+		s.writeAPIError(w, r, 422, "verification.settings_invalid", err.Error(), nil)
+		return
+	}
+	s.writeAPIError(w, r, 503, "verification.settings_unavailable", "验证设置暂时无法读取或保存，请稍后重试", nil)
 }
 
 // Only selected providers are allowed on public pages. The settings page also

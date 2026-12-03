@@ -35,14 +35,20 @@ func TestHomepageOverlayResourceContract(t *testing.T) {
 		WithDialogs int           `json:"css_with_dialogs"`
 		Requests    int           `json:"initial_css_requests"`
 		Overlay     assetReport   `json:"overlay"`
+		SettingsCSS assetReport   `json:"cookie_settings_css"`
+		SettingsJS  assetReport   `json:"cookie_settings_js"`
 		Assets      []assetReport `json:"initial_assets"`
 	}
 	measure := func(target string) assetReport {
 		t.Helper()
 		target = html.UnescapeString(target)
 		response := serveCookieRequest(handler, http.MethodGet, "https://example.test"+target, nil, nil)
-		if response.Code != http.StatusOK || !strings.Contains(response.Header().Get("Content-Type"), "text/css") {
-			t.Fatalf("CSS %s status %d", target, response.Code)
+		kind := "text/css"
+		if strings.Contains(target, ".js?") {
+			kind = "javascript"
+		}
+		if response.Code != http.StatusOK || !strings.Contains(response.Header().Get("Content-Type"), kind) {
+			t.Fatalf("asset %s status %d", target, response.Code)
 		}
 		data := response.Body.Bytes()
 		size := len(data)
@@ -75,8 +81,8 @@ func TestHomepageOverlayResourceContract(t *testing.T) {
 			t.Fatal(response.Code)
 		}
 		body := response.Body.String()
-		if strings.Contains(body, "chunnel-home-overlays") {
-			t.Fatal("dialog styles must wait for explicit interaction")
+		if strings.Contains(body, "chunnel-home-overlays") || strings.Contains(body, "chunnel-cookie-settings.js") {
+			t.Fatal("dialog assets must wait for explicit interaction")
 		}
 		report := styleReport{Style: style}
 		seen := make(map[string]bool)
@@ -93,9 +99,20 @@ func TestHomepageOverlayResourceContract(t *testing.T) {
 			} else {
 				report.Initial += asset.Gzip
 			}
-			if strings.Contains(asset.URL, "/chunnel-home.css") || strings.Contains(asset.URL, "/chunnel-home-glass.css") {
-				url := strings.Replace(asset.URL, "chunnel-home", "chunnel-home-overlays", 1)
+			if regexp.MustCompile(`/chunnel-home(?:-glass)?(?:-reading)?(?:-consent)?\.css`).MatchString(asset.URL) {
+				name := "chunnel-home-overlays.css"
+				if style == "liquid-glass" {
+					name = "chunnel-home-overlays-glass.css"
+				}
+				url := regexp.MustCompile(`chunnel-home(?:-glass)?(?:-reading)?(?:-consent)?\.css`).ReplaceAllString(asset.URL, name)
 				report.Overlay = measure(url)
+				file := regexp.MustCompile(`chunnel-home(?:-glass)?(?:-reading)?(?:-consent)?\.css`)
+				report.SettingsCSS = measure(file.ReplaceAllString(asset.URL, "cookie-dialog.css"))
+				report.SettingsJS = measure(strings.Replace(file.ReplaceAllString(asset.URL, "chunnel-cookie-settings.js"), "/css/", "/js/", 1))
+				settings := serveCookieRequest(handler, http.MethodGet, "https://example.test"+report.SettingsJS.URL, nil, nil)
+				if report.SettingsJS.ETag == "" || !strings.Contains(settings.Header().Get("Cache-Control"), "immutable") {
+					t.Fatal("settings script must have versioned immutable caching")
+				}
 				cached := serveCookieRequest(handler, http.MethodGet, "https://example.test"+url, nil, nil)
 				if report.Overlay.ETag == "" || !strings.Contains(cached.Header().Get("Cache-Control"), "immutable") {
 					t.Fatal("overlay CSS must have versioned immutable caching")
@@ -113,6 +130,7 @@ func TestHomepageOverlayResourceContract(t *testing.T) {
 			t.Fatalf("original CSS budget or missing overlay: %+v", report)
 		}
 		t.Logf("%s: initial CSS=%d B; no JS=%d B; optional dialogs=%d B; with dialogs=%d B; consent=%d B separately", style, report.Initial, report.Native, report.Overlay.Gzip, report.WithDialogs, report.Consent)
+		t.Logf("%s: explicit Cookie settings adds CSS=%d B and JS=%d B", style, report.SettingsCSS.Gzip, report.SettingsJS.Gzip)
 		reports = append(reports, report)
 	}
 	if filename := os.Getenv("NEWPRESS_HOME_OVERLAY_RESOURCES_REPORT"); filename != "" {

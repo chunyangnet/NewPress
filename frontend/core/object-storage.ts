@@ -176,6 +176,16 @@ import type {StorageStatus,StorageDraft,StorageSettings,StorageProfile,StorageRe
     $('[data-storage-region-help]').textContent = profile.provider === 'r2' ? 'Cloudflare R2 固定使用 auto。' : '填写存储桶所在区域。';
     $('[data-storage-bucket-label]').textContent = profile.provider === 'qiniu' ? 'S3 空间名' : '存储桶 / Bucket';
     $('[data-storage-bucket-help]').textContent = profile.provider === 'cos' ? '例如 site-media-1250000000，必须包含 APPID。' : profile.provider === 'qiniu' ? '使用七牛控制台显示的 S3 空间名。' : '仅填写桶名，不包含地址或目录。';
+    const conditions = $<HTMLSelectElement>('[data-profile-field="file_conditions"]');
+    const automaticOnly = profile.provider === 'qiniu' || profile.provider === 'cloudreve';
+    const conditionalDelete = ['s3', 's3-compatible', 'webdav'].includes(profile.provider);
+    const unversioned = profile.provider === 'oss' || profile.provider === 'cos';
+    for (const option of conditions.options) {
+      option.disabled = option.value === 'create' ? automaticOnly : option.value === 'create-delete' && !conditionalDelete;
+      option.hidden = option.disabled;
+      if (option.value === 'create') option.textContent = unversioned ? '服务已确认禁止覆盖，且传输期间保持桶版本控制关闭' : '服务已确认支持禁止覆盖';
+    }
+    $('[data-storage-file-conditions-help]').textContent = '用于手工上传、复制和移动。仅按服务文档明确承诺选择；未确认时保留自动。' + (unversioned ? ' 自动模式不允许创建目标文件；选择禁止覆盖时，还须承诺整个传输期间保持桶版本控制关闭。每次创建前会核对；已启用、已暂停或无法确认时拒绝创建。' : profile.provider === 'cloudreve' ? ' Cloudreve 通过临时发布保护新建文件，目前不支持安全移动。' : profile.provider === 'qiniu' ? ' 七牛云仅支持自动判断。' : profile.provider === 'webdav' ? ' 自动模式不允许创建目标文件；需确认服务实际执行禁止覆盖条件，再选择相应声明。移动另需确认 DELETE 会执行 If-Match 条件。仅有 MOVE / DELETE 方法不足以证明这些保护有效。' : !conditionalDelete ? ' 此服务暂不支持声明条件删除。' : '');
   }
   function renderEditor() {
     const profile = currentProfile(), editor = $<HTMLFieldSetElement>('[data-storage-editor]');
@@ -327,7 +337,7 @@ import type {StorageStatus,StorageDraft,StorageSettings,StorageProfile,StorageRe
     const input=event.target;if(!(input instanceof HTMLInputElement||input instanceof HTMLSelectElement))return;
     if (input.matches('[data-profile-field="provider"]')) {
       captureEditor(); const profile = currentProfile();if(!profile)return;const info=providers[profile.provider];
-      Object.assign(profile, { region: info.region, endpoint: '', bucket: '', access_key: '', secret_key: '', session_token: '', username: '', password: '', public_url: '', path_style: profile.provider === 's3-compatible', allow_http: false, allow_private: false });
+      Object.assign(profile, { region: info.region, endpoint: '', bucket: '', access_key: '', secret_key: '', session_token: '', username: '', password: '', public_url: '', path_style: profile.provider === 's3-compatible', allow_http: false, allow_private: false, file_conditions: '' });
       secretFlags.delete(profile.id); renderEditor(); profileLists(); dirty = true; paint();
     } else if (input.matches('[data-storage-clear-token]')) { if (input instanceof HTMLInputElement&&input.checked) clearTokens.add(selected); else clearTokens.delete(selected); markDirty(); }
     else if (input.matches('[data-setting-field="active_profile"]')) { markDirty(); profileLists(); }
@@ -337,7 +347,7 @@ import type {StorageStatus,StorageDraft,StorageSettings,StorageProfile,StorageRe
   $<HTMLButtonElement>('[data-storage-add]').addEventListener('click', () => {
     if (session.locked || draft.profiles.length >= 8) return;
     capture(); const id = 'storage-' + crypto.randomUUID().slice(0, 8);
-    draft.profiles.push({ id, name: '新存储', provider: 's3', endpoint: '', region: 'us-east-1', bucket: '', prefix: 'media', public_url: '', access_key: '', secret_key: '', session_token: '', username: '', password: '', path_style: false, allow_private: false, allow_http: false, timeout_seconds: 120 });
+    draft.profiles.push({ id, name: '新存储', provider: 's3', endpoint: '', region: 'us-east-1', bucket: '', prefix: 'media', public_url: '', access_key: '', secret_key: '', session_token: '', username: '', password: '', path_style: false, allow_private: false, allow_http: false, file_conditions: '', timeout_seconds: 120 });
     selected = id; if (!draft.active_profile) draft.active_profile = id;
     dirty = true; profileLists(); renderEditor(); paint(); $<HTMLInputElement>('[data-profile-field="name"]').focus();
   });
@@ -406,8 +416,10 @@ import type {StorageStatus,StorageDraft,StorageSettings,StorageProfile,StorageRe
   let cloudBusy = false, cloudNext = '', cloudEpoch = 0;
   const cloudStatus=(text:string)=> { $('[data-cloud-status]').textContent = text; };
   function cloudPaint() {
-    all<HTMLButtonElement|HTMLInputElement|HTMLSelectElement>('[data-cloud-open], [data-cloud-up], [data-cloud-upload], [data-cloud-profile], [data-cloud-path], [data-cloud-operation]').forEach(control => { control.disabled = session.locked || cloudBusy; });
-    $<HTMLButtonElement>('[data-cloud-next]').disabled = session.locked || cloudBusy || !cloudNext;
+    const readLocked=readOnly||!session.current(session.generation)||session.busy||cloudBusy;
+    all<HTMLButtonElement|HTMLInputElement|HTMLSelectElement>('[data-cloud-open], [data-cloud-up], [data-cloud-profile], [data-cloud-path], [data-cloud-read]').forEach(control => { control.disabled = readLocked; });
+    all<HTMLButtonElement|HTMLInputElement>('[data-cloud-upload], [data-cloud-operation]').forEach(control => { control.disabled = session.locked || cloudBusy; });
+    $<HTMLButtonElement>('[data-cloud-next]').disabled = readLocked || !cloudNext;
   }
   function cloudRoot() { const p = state.settings.profiles.find(p => p.id === $<HTMLSelectElement>('[data-cloud-profile]').value); return p?.prefix ? p.prefix + '/' : ''; }
   function cloudPath() { const value = $<HTMLInputElement>('[data-cloud-path]').value.trim() || cloudRoot(); return value && !value.endsWith('/') ? value + '/' : value; }
@@ -425,7 +437,7 @@ import type {StorageStatus,StorageDraft,StorageSettings,StorageProfile,StorageRe
         const row = el('tr'), name = el('td'), actions = el('td');
         const label = file.key.slice(directory.length) || file.key;
         if (file.directory) {
-          const open = el('button', label, 'admin-button admin-button-quiet'); open.type = 'button'; open.dataset.cloudOperation = '';
+          const open = el('button', label, 'admin-button admin-button-quiet'); open.type = 'button'; open.dataset.cloudRead = '';
           open.addEventListener('click', () => { $<HTMLInputElement>('[data-cloud-path]').value = file.key; cloudList(); }); name.append(open);
         } else {
           name.textContent = label;

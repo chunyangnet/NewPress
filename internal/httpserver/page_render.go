@@ -28,17 +28,25 @@ func (s *Server) render(writer http.ResponseWriter, status int, page string, dat
 // A private preview can lose authority while rendering widgets or templates.
 // Keep the normal render buffer and check before any response bytes are sent.
 func (s *Server) renderChecked(writer http.ResponseWriter, status int, page string, data pageView, request *http.Request, beforeOutput func() bool, access func() error) {
-	data.contentPaths = s.permalinkBuilder()
-	page, core := s.prepareRenderer(page, &data)
-	s.prepareAdminFeatureStatus(responseContext(writer), page, &data)
-	s.prepareRecognition(responseContext(writer), &data)
+	ctx := responseContext(writer)
+	if request != nil {
+		ctx = request.Context()
+	}
+	if ctx.Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
+	settings := s.siteSnapshot(ctx).Settings
+	data.contentPaths = permalinkBuilderFor(settings)
+	page, core := s.prepareRendererContext(ctx, page, &data)
+	s.prepareAdminFeatureStatus(ctx, page, &data)
+	s.prepareRecognition(ctx, &data)
 	data.VerificationEnabled = s.verification != nil && s.verification.Store.Enabled()
-	hasSnippets := s.prepareSnippets(responseContext(writer), &data)
-	s.prepareResources(responseContext(writer), &data)
-	s.prepareArticleWidgets(responseContext(writer), &data)
-	s.prepareArticleComponents(responseContext(writer), &data)
+	hasSnippets := s.prepareSnippets(ctx, &data)
+	s.prepareResources(ctx, &data)
+	s.prepareArticleWidgets(ctx, &data)
+	s.prepareArticleComponents(ctx, &data)
 	s.prepareResponsiveImages(&data)
-	s.preparePublicSEO(writer, status, &data)
+	s.preparePublicSEO(writer, status, &data, settings.SEO.SearchEngineVisible)
 	s.prepareSiteIntegrations(writer, status, &data, page)
 	s.prepareStorageDelivery(writer)
 	if !data.IsAdmin {
@@ -50,7 +58,6 @@ func (s *Server) renderChecked(writer http.ResponseWriter, status int, page stri
 	}
 	s.prepareCoreDelivery(writer, &data)
 	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
-	settings := s.siteSnapshot(responseContext(writer)).Settings
 	if hasSnippets || data.IsAdmin || data.IsPreview || privatePage(data.Kind) || status >= http.StatusBadRequest {
 		writer.Header().Set("Cache-Control", "no-store")
 	} else {
@@ -72,7 +79,10 @@ func (s *Server) renderChecked(writer http.ResponseWriter, status int, page stri
 	if core {
 		err = coreui.Render(&output, page, data)
 	} else {
-		err = s.renderTheme(&output, page, data)
+		err = s.renderThemeContext(ctx, &output, page, data)
+	}
+	if ctx.Err() != nil {
+		panic(http.ErrAbortHandler)
 	}
 	if err != nil {
 		slog.Error("render page", "page", page, "core", core, "error", err)
@@ -139,6 +149,9 @@ func (s *Server) baseView(title, description, path string) pageView {
 }
 
 func (s *Server) baseViewContext(ctx context.Context, title, description, path string) pageView {
+	if ctx.Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
 	settings := s.siteSnapshot(ctx).Settings
 	identity := settings.Identity
 	if description == "" {
@@ -153,8 +166,12 @@ func (s *Server) baseViewContext(ctx context.Context, title, description, path s
 	} else {
 		pageTitle = identity.Title
 	}
-	themeSettings := s.themes.SettingsSnapshot()
-	iconURL := s.siteIconURL()
+	themePage, err := s.themes.PageSnapshotContext(ctx)
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	themeSettings := themePage.Settings
+	iconURL := siteIconURL(identity.IconURL)
 	socialImageURL := identity.SocialDefaultImage
 	if strings.HasPrefix(socialImageURL, "/") {
 		socialImageURL = s.absolutePublicURL(socialImageURL)
@@ -174,7 +191,7 @@ func (s *Server) baseViewContext(ctx context.Context, title, description, path s
 	location := site.TimeLocation(settings)
 	navigation := s.publicNavigationContext(ctx, path)
 	community, _ := themeSettings.Values["community_nav"].(bool)
-	if s.themes.Active().View != "" {
+	if themePage.Manifest.View != "" {
 		// Independent themes may fall back to core pages, which use core defaults.
 		defaults, _ := coreui.Defaults()
 		community, _ = defaults["community_nav"].(bool)
@@ -182,12 +199,12 @@ func (s *Server) baseViewContext(ctx context.Context, title, description, path s
 	if market, _ := themeSettings.Values["market_nav"].(bool); market && !navigation.MobileConfigured && !navigation.PrimaryConfigured {
 		navigation.Mobile = []navigationItemView{{Label: "首页", URL: "/", Icon: "house"}, {Label: "商城", URL: "/shop/", Icon: "shopping-bag"}, {Label: "发现", URL: "/explore/", Icon: "compass"}, {Label: "我的", URL: "/account/", Icon: "user-round"}}
 	}
-	navigation.MobileDock = s.enabledMobileDock(mobileDockItems(navigation.Mobile, path, community && s.moduleEnabled("community")))
+	navigation.MobileDock = s.enabledMobileDockContext(ctx, mobileDockItems(navigation.Mobile, path, community && s.moduleEnabledContext(ctx, "community")))
 	return pageView{
 		Site: siteView{
 			Title: identity.Title, Tagline: identity.Tagline, Description: identity.Description,
-			PublicURL: strings.TrimRight(s.config.PublicURL, "/"), ActiveTheme: s.themes.Active().Slug,
-			ThemeVersion: s.themes.Active().Version, Locale: identity.Locale, Timezone: location.String(),
+			PublicURL: strings.TrimRight(s.config.PublicURL, "/"), ActiveTheme: themePage.Manifest.Slug,
+			ThemeVersion: themePage.Manifest.Version, Locale: identity.Locale, Timezone: location.String(),
 			IconURL: iconURL, SocialImageURL: socialImageURL, Generator: generator, Robots: robots,
 			MaintenanceMessage: settings.Operations.MaintenanceMessage, PublicAPIEnabled: settings.API.PublicPostsEnabled,
 		},
@@ -201,14 +218,18 @@ func (s *Server) baseViewContext(ctx context.Context, title, description, path s
 		GoVersion:        runtime.Version(),
 		Now:              time.Now().In(location),
 		ThemeValues:      themeSettings.Values,
-		ThemeClass:       s.themes.SettingsBodyClasses(),
-		ThemeCSSURL:      "/theme-settings.css?v=" + s.themes.SettingsCSSSnapshot().Revision,
+		ThemeClass:       themePage.Classes,
+		ThemeCSSURL:      "/theme-settings.css?v=" + themePage.CSS.Revision,
 		Navigation:       navigation,
 	}
 }
 
 func (s *Server) adminView(current string, principal auth.Principal, readOnly bool) adminView {
 	return s.adminViewWithReadiness(current, principal, readOnly, nil)
+}
+
+func (s *Server) adminViewContext(ctx context.Context, current string, principal auth.Principal, readOnly bool) adminView {
+	return s.adminViewWithSnapshotsContext(ctx, current, principal, readOnly, nil, nil)
 }
 
 // System diagnostics have already collected these probes under their shared
@@ -220,26 +241,39 @@ func (s *Server) adminViewWithReadiness(current string, principal auth.Principal
 // A page that already listed plugins can share that request's display snapshot
 // with its summary and navigation. A non-nil pointer also preserves an empty list.
 func (s *Server) adminViewWithSnapshots(current string, principal auth.Principal, readOnly bool, readiness []systemStatusCheck, installed *[]plugin.Installed) adminView {
+	return s.adminViewWithSnapshotsContext(context.Background(), current, principal, readOnly, readiness, installed)
+}
+
+func (s *Server) adminViewWithSnapshotsContext(parent context.Context, current string, principal auth.Principal, readOnly bool, readiness []systemStatusCheck, installed *[]plugin.Installed) adminView {
 	preview := !s.auth.Configured()
 	username := principal.Label()
 	if username == "" {
 		username = "本机只读预览"
 	}
-	settings := s.themes.SettingsSnapshot()
-	siteSettings := s.siteSettings.Snapshot()
+	settings, err := s.themes.SettingsSnapshotContext(parent)
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	siteSettings, err := s.siteSettings.SnapshotContext(parent)
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
 	plugins := []plugin.Installed(nil)
 	themes := []theme.Manifest(nil)
 	if preview || principal.Can(auth.CapabilityPluginsManage) || principal.Can(auth.CapabilitySystemRead) {
 		if installed != nil {
 			plugins = *installed
 		} else if s.plugins != nil {
-			plugins, _ = s.plugins.List()
+			plugins, _ = s.plugins.ListContext(parent)
 		}
 	}
 	if preview || principal.Can(auth.CapabilityAppearanceManage) || principal.Can(auth.CapabilitySystemRead) {
-		themes, _ = s.themes.List()
+		themes, _ = s.themes.ListContext(parent)
 	}
-	mediaSnapshot := s.media.Snapshot()
+	mediaSnapshot, err := s.media.SnapshotContext(parent)
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
 	fieldCount := 0
 	for _, group := range settings.Groups {
 		fieldCount += len(group.Fields)
@@ -254,11 +288,14 @@ func (s *Server) adminViewWithSnapshots(current string, principal auth.Principal
 	if !s.auth.Configured() {
 		checks[0] = adminCheck{Label: "管理认证", Detail: "尚未配置密码哈希，仅允许回环地址只读预览", Status: "warning"}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(parent, 500*time.Millisecond)
 	defer cancel()
 	postCount := 0
 	if items, err := s.repository.ListAdmin(ctx, content.AdminQuery{AuthorID: contentAuthorScope(principal), Limit: 1}); err == nil {
 		postCount = items.Total
+	}
+	if parent.Err() != nil {
+		panic(http.ErrAbortHandler)
 	}
 	userCount := 0
 	if s.auth.PersistentUsers() {
@@ -345,6 +382,9 @@ func (s *Server) adminViewWithSnapshots(current string, principal auth.Principal
 	var pluginSettings []plugin.SettingsPage
 	if (preview || principal.Can(auth.CapabilityPluginsManage)) && s.plugins != nil {
 		pluginSettings = plugin.SettingsPagesFromInstalled(plugins)
+	}
+	if parent.Err() != nil {
+		panic(http.ErrAbortHandler)
 	}
 	return adminView{
 		Current: current, Configured: s.auth.Configured(), Authenticated: principal.Username != "",

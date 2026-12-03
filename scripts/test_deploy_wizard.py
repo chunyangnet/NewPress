@@ -116,16 +116,22 @@ class WizardTests(unittest.TestCase):
 
     def test_generated_proxy_config_trusts_only_selected_sources(self):
         (self.root / "deploy").mkdir()
-        (self.root / "deploy/nginx.conf").write_text("server {\n    server_name _;\n}\n")
+        template = (Path(__file__).resolve().parents[1] / "deploy/nginx.conf").read_text(encoding="utf-8")
+        self.assertEqual(template.count("proxy_set_header Host $http_host;"), 2)
+        (self.root / "deploy/nginx.conf").write_text(template, encoding="utf-8")
         values = {"NEWPRESS_PROXY_MODE": "local", "NEWPRESS_EDGE_SUBNET": "172.30.30.0/24"}
         deploy.write_proxy_config(values)
         generated = self.root / "deploy/nginx.generated.conf"
         self.assertIn("set_real_ip_from 172.30.30.1/32;", generated.read_text())
         self.assertNotIn("set_real_ip_from 172.30.30.0/24", generated.read_text())
+        self.assertEqual(generated.read_text().count("proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;"), 2)
+        self.assertEqual(generated.read_text().count("proxy_set_header Host $http_host;"), 2)
         values.update(NEWPRESS_PROXY_MODE="remote", NEWPRESS_EXTERNAL_PROXY_CIDRS="10.0.0.8")
         deploy.write_proxy_config(values)
         self.assertIn("set_real_ip_from 10.0.0.8/32;", generated.read_text())
         self.assertNotIn("172.30.30.1", generated.read_text())
+        self.assertEqual(generated.read_text().count("proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;"), 2)
+        self.assertEqual(generated.read_text().count("proxy_set_header Host $http_host;"), 2)
         values["NEWPRESS_PROXY_MODE"] = "none"
         deploy.write_proxy_config(values)
         self.assertEqual(values["NEWPRESS_NGINX_CONFIG"], "./deploy/nginx.conf")

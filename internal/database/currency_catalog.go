@@ -31,7 +31,7 @@ func (c *CurrencyCatalog) Store(ctx context.Context, key string) (virtualcurrenc
 		return nil, virtualcurrency.ErrInvalid
 	}
 	var exists bool
-	if err := c.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM np_currency_catalog WHERE key=$1)`, key).Scan(&exists); err != nil {
+	if err := authorizationQueries(ctx, c.pool).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM np_currency_catalog WHERE key=$1)`, key).Scan(&exists); err != nil {
 		return nil, err
 	}
 	if !exists {
@@ -100,7 +100,7 @@ func (c *CurrencyCatalog) Create(ctx context.Context, in virtualcurrency.CreateC
 		if err != nil {
 			return virtualcurrency.Currency{}, false, err
 		}
-		return item, true, tx.Commit(ctx)
+		return item, true, commitCurrencyWrite(ctx, c.pool, tx)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return virtualcurrency.Currency{}, false, err
@@ -128,5 +128,5 @@ func (c *CurrencyCatalog) Create(ctx context.Context, in virtualcurrency.CreateC
 	if err != nil {
 		return virtualcurrency.Currency{}, false, err
 	}
-	return item, false, tx.Commit(ctx)
+	return item, false, commitCurrencyWrite(ctx, c.pool, tx)
 }

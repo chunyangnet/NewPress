@@ -48,6 +48,7 @@ import (
 	"newpress.local/newpress/internal/update"
 	"newpress.local/newpress/internal/verification"
 	"newpress.local/newpress/internal/virtualcurrency"
+	"newpress.local/newpress/internal/waf"
 	"newpress.local/newpress/internal/wechat"
 	"newpress.local/newpress/internal/writingtemplate"
 )
@@ -58,6 +59,7 @@ type Server struct {
 	config            config.Config
 	repository        content.Repository
 	repositoryKind    string
+	localContentFile  *content.FileRepository
 	themes            *theme.Manager
 	plugins           *plugin.Manager
 	pluginTasks       pluginjobs.ManagedStore
@@ -66,6 +68,7 @@ type Server struct {
 	commentOrigin     *commentorigin.Service
 	objectStorage     *objectstorage.Service
 	cdn               *cdn.Service
+	waf               *waf.Service
 	media             *media.Manager
 	mediaUsage        *mediausage.Service
 	comments          comment.Store
@@ -226,15 +229,18 @@ func NewWithSiteSettingsMediaCommentsAndNavigation(cfg config.Config, repository
 	if navigationStore == nil {
 		navigationStore, _ = navigation.NewFileStore("", cfg.SeedDemo)
 	}
+	storageLabel, localContentFile := inspectRepositoryStorage(repository, cfg.DatabaseURL != "")
 	usage := mediausage.New(library, repository, navigationStore, settings, themes, cfg.PublicURL)
 	usage.SetProfiles(adminAuth)
 	server := &Server{
 		config:            cfg,
 		articleComponents: articlewidgets.NewStore(componentDataPath(cfg.DataDir)),
 		repository:        usage.Content(),
-		repositoryKind:    statusStorageLabel(repository, cfg.DatabaseURL != ""),
+		repositoryKind:    storageLabel,
+		localContentFile:  localContentFile,
 		themes:            themes,
 		plugins:           plugins,
+		waf:               waf.New(plugins),
 		media:             library,
 		mediaUsage:        usage,
 		comments:          comments,
@@ -256,7 +262,9 @@ func NewWithSiteSettingsMediaCommentsAndNavigation(cfg config.Config, repository
 	server.aiSettings, _ = aieditor.NewSettingsStore("")
 	server.writingTemplates, _ = writingtemplate.New(context.Background(), &writingtemplate.MemoryStorage{})
 	server.aiReports, _ = aiworkbench.NewStore("")
-	server.aiTelemetry, _ = aieditor.NewTelemetryStore("", func() aieditor.TelemetryConfig { return server.aiSettings.Operations() })
+	server.aiTelemetry, _ = aieditor.NewTelemetryStoreContext("", func(ctx context.Context) (aieditor.TelemetryConfig, error) {
+		return server.aiSettings.OperationsContext(ctx)
+	})
 	server.aiBalances = aieditor.NewBalanceService()
 	server.accessSettings, _ = accessconfig.NewStore("")
 	verificationStore, _ := verification.NewStore("")
@@ -307,6 +315,7 @@ func NewWithSiteSettingsMediaCommentsAndNavigation(cfg config.Config, repository
 }
 
 func (s *Server) Run(ctx context.Context) error {
+	defer s.waf.Close()
 	errorChannel := make(chan error, 1)
 	go func() {
 		slog.Info("newpress listening", "address", s.config.Address, "theme", s.themes.Active().Slug)

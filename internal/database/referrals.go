@@ -24,6 +24,9 @@ func (r *UserRepository) GenerateReferral(ctx context.Context, id int64, p auth.
 	if err = hydrateUserRoles(ctx, tx, users); err != nil {
 		return auth.ReferralData{}, err
 	}
+	if err := checkUserWrite(ctx, r.pool, tx); err != nil {
+		return auth.ReferralData{}, err
+	}
 	d, err := auth.GenerateReferral(users[0], p, now)
 	if err != nil {
 		return d, err
@@ -31,7 +34,11 @@ func (r *UserRepository) GenerateReferral(ctx context.Context, id int64, p auth.
 	if err = saveReferral(ctx, tx, id, d); err != nil {
 		return d, err
 	}
-	return d, tx.Commit(ctx)
+	// Referral IDs contain the bearer-code suffix and must not enter the audit.
+	if err = insertAuthAudit(ctx, tx, auth.UserMutation{Actor: u.Username}, "user.referral_generated", id, map[string]any{"count": len(d.Codes)}); err != nil {
+		return auth.ReferralData{}, err
+	}
+	return d, commitUserWrite(ctx, r.pool, tx)
 }
 func saveReferral(ctx context.Context, tx pgx.Tx, id int64, d auth.ReferralData) error {
 	b, err := json.Marshal(d)
@@ -51,12 +58,17 @@ func (r *UserRepository) SetReferralCode(ctx context.Context, id int64, code str
 	if err != nil {
 		return err
 	}
+	if err := checkUserWrite(ctx, r.pool, tx); err != nil {
+		return err
+	}
 	found := false
+	var version int64
 	for i := range u.Referral.Codes {
 		if u.Referral.Codes[i].ID == code {
 			u.Referral.Codes[i].Enabled = enabled
 			u.Referral.Codes[i].Version++
 			u.Referral.Codes[i].UpdatedAt = time.Now().UTC()
+			version = u.Referral.Codes[i].Version
 			found = true
 		}
 	}
@@ -66,10 +78,22 @@ func (r *UserRepository) SetReferralCode(ctx context.Context, id int64, code str
 	if err = saveReferral(ctx, tx, id, u.Referral); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err = insertAuthAudit(ctx, tx, auth.UserMutation{Actor: u.Username}, "user.referral_toggled", id, map[string]any{"enabled": enabled, "version": version}); err != nil {
+		return err
+	}
+	return commitUserWrite(ctx, r.pool, tx)
 }
+
+const referralOwnerPredicate = `referral ? 'inviter_id' AND referral->>'inviter_id'=$1`
+
+func (r *UserRepository) CountReferralUsers(ctx context.Context, id int64) (int, error) {
+	var count int
+	err := r.pool.QueryRow(ctx, `SELECT count(*) FROM np_users WHERE `+referralOwnerPredicate, strconv.FormatInt(id, 10)).Scan(&count)
+	return count, err
+}
+
 func (r *UserRepository) ReferralUsers(ctx context.Context, id int64) ([]auth.User, error) {
-	rows, err := r.pool.Query(ctx, `SELECT `+userColumns+` FROM np_users u WHERE referral->>'inviter_id'=$1 ORDER BY id`, strconv.FormatInt(id, 10))
+	rows, err := r.pool.Query(ctx, `SELECT `+userColumns+` FROM np_users u WHERE `+referralOwnerPredicate+` ORDER BY id`, strconv.FormatInt(id, 10))
 	if err != nil {
 		return nil, err
 	}
@@ -88,33 +112,33 @@ func consumeReferral(ctx context.Context, tx pgx.Tx, id int64, input auth.UserIn
 	if input.ReferralHash == "" {
 		return nil
 	}
-	// Serialize attribution with generation/disable through the owner's row lock.
-	rows, err := tx.Query(ctx, `SELECT `+userColumns+` FROM np_users u WHERE jsonb_array_length(COALESCE(referral->'codes','[]'::jsonb))>0 ORDER BY id`)
+	// The expression index is derived from the JSON, including legacy records
+	// and direct updates. Fetch at most two IDs so ambiguous ownership fails
+	// closed without hydrating every account that has an invitation code.
+	rows, err := tx.Query(ctx, `SELECT id FROM np_users WHERE np_referral_code_hashes(referral) @> ARRAY[$1]::text[] LIMIT 2`, input.ReferralHash)
 	if err != nil {
 		return err
 	}
-	var owner auth.User
+	var ownerID int64
+	matches := 0
 	for rows.Next() {
-		u, e := scanAuthUser(rows)
-		if e != nil {
+		if err := rows.Scan(&ownerID); err != nil {
 			rows.Close()
-			return e
+			return err
 		}
-		for _, c := range u.Referral.Codes {
-			if auth.RegistrationCodeHash(c.Code) == input.ReferralHash {
-				owner = u
-			}
-		}
+		matches++
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
 		return err
 	}
-	if owner.ID == 0 || owner.ID == id {
-		return &auth.UserValidationError{Fields: map[string]string{"invitation_code": "邀请码不存在，请检查分享链接"}}
+	if matches != 1 || ownerID == id {
+		return &auth.UserValidationError{Fields: map[string]string{"invitation_code": "邀请码不存在或归属不明确，请联系邀请人"}}
 	}
-	owner, err = queryAuthUserByID(ctx, tx, owner.ID, true)
+	// Re-read under the owner's row lock: discovery is not proof of current
+	// eligibility or remaining uses after a concurrent generation/disable.
+	owner, err := queryAuthUserByID(ctx, tx, ownerID, true)
 	if err != nil {
 		return err
 	}

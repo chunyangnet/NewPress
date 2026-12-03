@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"newpress.local/newpress/internal/settingswrite"
 )
 
 // SettingsRepository stores one document per theme. Versions start at 1 and
@@ -101,13 +103,16 @@ func decodePersistentSettings(payload []byte, version int64, manifest Manifest, 
 
 // Caller holds opMu. On a rejected compare-and-swap refresh the visible
 // snapshot so a fresh form can retry without requiring a process restart.
-func (m *Manager) persistSettings(document settingsDocument, version int64, manifest Manifest, schema *settingSchema) error {
+func (m *Manager) persistSettings(ctx context.Context, document settingsDocument, version int64, manifest Manifest, schema *settingSchema) error {
 	payload, err := encodePersistentSettings(document)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), settingsRepositoryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, settingsRepositoryTimeout)
 	defer cancel()
+	if err := settingswrite.Check(ctx); err != nil {
+		return err
+	}
 	var saved bool
 	if version == 0 {
 		saved, err = m.settingsRepository.Create(ctx, manifest.Slug, payload)

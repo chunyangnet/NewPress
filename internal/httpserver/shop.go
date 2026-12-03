@@ -184,28 +184,9 @@ func (s *Server) shopCatalog(w http.ResponseWriter, r *http.Request) {
 		s.shopError(w, r, err)
 		return
 	}
-	catalog := overview.Catalog
-	groups, err := s.shop.Groups(r.Context())
-	if err != nil {
-		s.shopError(w, r, err)
-		return
-	}
-	publicGroups := []map[string]any{}
-	if catalog.Enabled {
-		for _, g := range groups {
-			if g.Status == "forming" || g.Status == "open" {
-				publicGroups = append(publicGroups, map[string]any{"id": g.ID, "product": g.Product, "variant": g.Variant, "size": g.Size, "paid": g.Paid, "status": g.Status, "expires_at": g.ExpiresAt})
-			}
-		}
-	}
 	channels, enabled, err := s.shopPaymentConfig(r.Context())
 	if err != nil {
 		s.commerceError(w, r, err)
-		return
-	}
-	coupons, err := s.shop.CouponList(r.Context(), 0, false)
-	if err != nil {
-		s.shopError(w, r, err)
 		return
 	}
 	currencies, err := s.shop.CurrencyList(r.Context(), 0)
@@ -213,7 +194,7 @@ func (s *Server) shopCatalog(w http.ResponseWriter, r *http.Request) {
 		s.shopError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"catalog": catalog, "groups": publicGroups, "channels": channels, "payment_enabled": enabled, "currencies": currencies, "coupons": coupons, "product_stats": overview.ProductStats, "raffle_rounds": overview.RaffleRounds, "raffle_quotas": overview.RaffleQuotas, "server_time": overview.ServerTime})
+	writeJSON(w, 200, map[string]any{"catalog": overview.Catalog, "groups": overview.Groups, "channels": channels, "payment_enabled": enabled, "currencies": currencies, "coupons": overview.Coupons, "product_stats": overview.ProductStats, "raffle_rounds": overview.RaffleRounds, "raffle_quotas": overview.RaffleQuotas, "server_time": overview.ServerTime})
 }
 func (s *Server) shopCoupons(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.strictAPIQuery(w, r, nil); !ok {

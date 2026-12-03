@@ -352,14 +352,14 @@ func (s *Server) renderAdminCommentEditor(writer http.ResponseWriter, request *h
 		RevisionTruncated: len(revisions) == comment.MaxRevisionLimit,
 	}
 	if canReply && itemView.PostEditURL != "" && (itemView.PostPermalink != "" || canWriteContentObject(principal, content.Post{AuthorID: itemView.postAuthorID})) {
-		_, err := s.aiProMaxLease()
+		_, err := s.aiProMaxLeaseContext(request.Context())
 		view.CanDraftReply = err == nil
 	}
 	data := s.baseViewFor(writer, "评论检查台", "安全修订评论、核对版本链并以当前身份回复", "/admin/comments/"+strconv.FormatInt(id, 10)+"/edit/")
 	data.BodyClass = "is-admin is-admin-comment-editor"
 	data.ActiveNav = "account"
 	data.IsAdmin = true
-	data.Admin = s.adminView("comments", principal, readOnly)
+	data.Admin = s.adminViewContext(request.Context(), "comments", principal, readOnly)
 	data.CommentAdmin = adminCommentsView{Status: filter.Status, Search: filter.Search, PostID: filter.PostID, Page: filter.Page}
 	data.CommentEditor = view
 	access := func() error { return s.commentAccess(request) }

@@ -154,3 +154,22 @@ func TestPublisherRejectsAmbiguousOrUnmatchedReleaseMetadata(t *testing.T) {
 		t.Fatal("unmatched metadata accepted")
 	}
 }
+
+func TestCatalogRejectsInconsistentPrivateKeyBeforeCreatingOutput(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key[ed25519.SeedSize] ^= 1
+	dir := t.TempDir()
+	keyPath, out := filepath.Join(dir, "fixture.key"), filepath.Join(dir, "catalog")
+	if err := os.WriteFile(keyPath, []byte(base64.StdEncoding.EncodeToString(key)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishForTest(t, "-key", keyPath, "-out", out, "-sequence", "1", "-expires", time.Now().Add(time.Hour).UTC().Format(time.RFC3339)); err == nil {
+		t.Fatal("catalog accepted an inconsistent private key")
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("unexpected catalog output: %v", err)
+	}
+}

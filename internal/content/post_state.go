@@ -83,7 +83,9 @@ func (repository *MemoryRepository) GetPostState(ctx context.Context, id int64) 
 	if err := ctx.Err(); err != nil {
 		return PostState{}, err
 	}
-	repository.mu.RLock()
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return PostState{}, err
+	}
 	defer repository.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return PostState{}, err
@@ -99,7 +101,9 @@ func (repository *FileRepository) GetPostState(ctx context.Context, id int64) (P
 	if err := ctx.Err(); err != nil {
 		return PostState{}, err
 	}
-	repository.mu.RLock()
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return PostState{}, err
+	}
 	defer repository.mu.RUnlock()
 	return repository.state.GetPostState(ctx, id)
 }
@@ -115,7 +119,9 @@ func (repository *MemoryRepository) GetPostStates(ctx context.Context, ids []int
 		}
 		states[id] = PostState{}
 	}
-	repository.mu.RLock()
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer repository.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -146,7 +152,9 @@ func (repository *FileRepository) GetPostStates(ctx context.Context, ids []int64
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	repository.mu.RLock()
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer repository.mu.RUnlock()
 	return repository.state.GetPostStates(ctx, ids)
 }

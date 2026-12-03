@@ -209,7 +209,10 @@ func (s *Server) collectSystemStatus(ctx context.Context) systemStatusView {
 	if ctx.Err() != nil {
 		return systemStatusView{}
 	}
-	report.Groups = s.systemDetailGroups(resources, process, report.StartedAt, settings)
+	report.Groups = s.systemDetailGroups(ctx, resources, process, report.StartedAt, settings)
+	if ctx.Err() != nil {
+		return systemStatusView{}
+	}
 	report.CollectedAt = time.Now().UTC()
 	report.CollectedLabel = report.CollectedAt.In(location).Format("15:04:05")
 	return report
@@ -331,7 +334,7 @@ func (s *Server) systemReadinessChecks(parent context.Context) []systemStatusChe
 	return checks
 }
 
-func (s *Server) systemDetailGroups(host systeminfo.Snapshot, process systemProcessSnapshot, startedAt string, settings site.Settings) []systemStatusGroup {
+func (s *Server) systemDetailGroups(ctx context.Context, host systeminfo.Snapshot, process systemProcessSnapshot, startedAt string, settings site.Settings) []systemStatusGroup {
 	hostUptime, physicalMemory, availableMemory, diskFree, diskCapacity := "暂不可用", "暂不可用", "暂不可用", "暂不可用", "暂不可用"
 	if host.UptimeSeconds != nil {
 		hostUptime = statusDuration(int64(*host.UptimeSeconds))
@@ -344,7 +347,7 @@ func (s *Server) systemDetailGroups(host systeminfo.Snapshot, process systemProc
 	}
 	storage := statusOrUnavailable(s.repositoryKind)
 	pluginLabel := "暂不可用"
-	if plugins, err := s.plugins.List(); err == nil {
+	if plugins, err := s.plugins.ListContext(ctx); err == nil {
 		enabled, invalid := 0, 0
 		for _, p := range plugins {
 			if p.Enabled {
@@ -416,22 +419,21 @@ func statusOrUnavailable(value string) string {
 	return value
 }
 
-// Capture the underlying store at assembly, before media-usage decorators wrap
-// the repository. Configuration strings and connection credentials stay private.
-func statusStorageLabel(repository content.Repository, databaseConfigured bool) string {
+// Capture the store used for diagnostics before the server installs its decorators.
+func inspectRepositoryStorage(repository content.Repository, databaseConfigured bool) (string, *content.FileRepository) {
 	if wrapped, ok := repository.(interface{ UnderlyingRepository() content.Repository }); ok {
 		repository = wrapped.UnderlyingRepository()
 	}
-	switch repository.(type) {
+	switch store := repository.(type) {
 	case *content.FileRepository:
-		return "本地文件 · JSON"
+		return "本地文件 · JSON", store
 	case *content.MemoryRepository:
-		return "内存存储"
+		return "内存存储", nil
 	default:
 		if databaseConfigured {
-			return "PostgreSQL"
+			return "PostgreSQL", nil
 		}
-		return "自定义内容存储"
+		return "自定义内容存储", nil
 	}
 }
 func statusPath(value string) string {

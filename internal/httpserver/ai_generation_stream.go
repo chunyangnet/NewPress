@@ -64,7 +64,10 @@ func (s *Server) streamAIGeneration(w http.ResponseWriter, r *http.Request, prin
 		if err := guard.check(true); err != nil {
 			return
 		}
-		observed := s.observeAI(provider, connection, "text", principal.UserID)
+		observed, err := s.observeAI(ctx, provider, connection, "text", principal.UserID)
+		if err != nil {
+			return
+		}
 		defer observed.finish(ctx)
 		firstEvent := true
 		send = func(event aiStreamEvent) error {

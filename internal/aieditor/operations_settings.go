@@ -1,6 +1,7 @@
 package aieditor
 
 import (
+	"context"
 	"math"
 	"net/http"
 	"net/url"
@@ -35,12 +36,19 @@ func (c *TelemetryConfig) validate() error {
 	return nil
 }
 func (s *SettingsStore) Operations() TelemetryConfig {
-	s.mu.RLock()
+	value, _ := s.OperationsContext(context.Background())
+	return value
+}
+
+func (s *SettingsStore) OperationsContext(ctx context.Context) (TelemetryConfig, error) {
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return TelemetryConfig{}, err
+	}
 	defer s.mu.RUnlock()
 	if s.settings.Telemetry == nil {
-		return DefaultTelemetryConfig()
+		return DefaultTelemetryConfig(), nil
 	}
-	return *s.settings.Telemetry
+	return *s.settings.Telemetry, nil
 }
 
 // Prices are explicitly entered by the administrator. A missing price is not
@@ -186,19 +194,26 @@ func normalizeOperations(p *Provider, previous Settings) error {
 
 // Captured at request start so later edits cannot alter historical estimates.
 func (s *SettingsStore) Accounting(providerID, model string) (string, *ModelPrice) {
-	s.mu.RLock()
+	name, price, _ := s.AccountingContext(context.Background(), providerID, model)
+	return name, price
+}
+
+func (s *SettingsStore) AccountingContext(ctx context.Context, providerID, model string) (string, *ModelPrice, error) {
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return "", nil, err
+	}
 	defer s.mu.RUnlock()
 	for _, p := range s.settings.Providers {
 		if p.ID == providerID {
 			for _, price := range clonePrices(p.Pricing) {
 				if price.Model == model && price.Enabled {
-					return p.Name, &price
+					return p.Name, &price, nil
 				}
 			}
-			return p.Name, nil
+			return p.Name, nil, nil
 		}
 	}
-	return "临时接口", nil
+	return "临时接口", nil, nil
 }
 
 type CostEstimate struct {

@@ -42,3 +42,22 @@ test('preview fetch failure and malformed success clear request timers and permi
   const third=f.api.fetchPreview('/preview',undefined,controller.signal);f.requests[2].reply({error:'preview_article_missing'},404);
   assert.equal((await third).error,'preview_article_missing');assert.equal(f.requests[2].options.method,'GET');assert.equal(f.timers.size,0);
 });
+
+test('a theme conflict gives reload guidance without exposing fields from another theme', async()=>{
+  const f=fixture(), controller=new AbortController();
+  const request=f.api.fetchPreview('/preview',new URLSearchParams('revision=old'),controller.signal);
+  f.requests[0].reply({error:'preview_theme_changed'},409);
+  const result=await request;
+  assert.equal(result.ok,false);assert.equal(result.status,409);assert.equal(result.field,'');
+  const message=f.api.previewErrorMessage(result,'旧主题颜色*');
+  assert.match(message,/保留未保存的修改/);assert.match(message,/重新加载设置页/);
+  assert.doesNotMatch(message,/旧主题颜色|重新登录/);assert.equal(f.timers.size,0);
+});
+
+test('preview messages retain missing article, field validation and generic retry guidance',()=>{
+  const {api}=fixture();
+  assert.match(api.previewErrorMessage(api.previewResponse({error:'preview_article_missing'},404)),/还没有公开文章/);
+  assert.match(api.previewErrorMessage(api.previewResponse({fields:{accent:'invalid'}},422),'颜色*'),/“颜色”.*当前画面未更新/);
+  assert.match(api.previewErrorMessage(api.previewResponse({},422)),/标记的设置/);
+  assert.match(api.previewErrorMessage(api.previewResponse({error:'preview_render_failed'},500)),/重试或重新登录/);
+});

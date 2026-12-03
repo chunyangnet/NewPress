@@ -36,7 +36,7 @@ func (s *Server) page(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	data := s.baseViewFor(writer, post.Title, post.Excerpt, s.contentPath(post))
-	data.Post = s.withTopicLinks(post)
+	data.Post = s.withTopicLinks(request.Context(), post)
 	if post.CoverURL != "" {
 		data.Site.SocialImageURL = s.publicResourceURL(post.CoverURL)
 	}

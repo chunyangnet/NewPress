@@ -18,6 +18,8 @@
 .nexora :is(.ui-button,input,select,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .nexora :is(.shell,.qa-page,.ui-modal,.ui-drawer) :is(input,select,textarea){max-width:100%;font:inherit;color:var(--ink);border-color:var(--line)}
 .nexora :is(.ui-modal,.ui-drawer)>section{background:var(--surface);color:var(--ink);font-family:var(--sans)}
+.nexora .interaction-login input{border:1px solid var(--line);border-radius:var(--control-radius,6px);background:var(--surface)}
+.nexora .interaction-login .password-input button{top:0;right:0;width:44px;height:44px}
 .nexora .account-profile-cover{height:120px;background:linear-gradient(120deg,var(--accent),#172a40);overflow:hidden}
 .docs-account-cover-text{display:block;padding:30px;color:#fff;font-size:clamp(16px,3vw,32px);letter-spacing:.14em;text-align:right;opacity:.6}
 .nexora :is(.account-profile-card,.account-library,.account-side-card,.account-rail,.access-card){background:var(--surface);box-shadow:none;border-radius:6px}

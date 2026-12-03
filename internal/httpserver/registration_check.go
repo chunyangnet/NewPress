@@ -101,5 +101,5 @@ func (s *Server) adminRegistrationCheck(w http.ResponseWriter, r *http.Request) 
 		}
 		add("provider_"+id, site.LoginProviderNames[id]+" 登录", !enabled || ready, message)
 	}
-	writeJSON(w, 200, map[string]any{"items": checks, "revision": snap.Revision, "checked_at": time.Now().UTC()})
+	s.writeRegistrationCodeJSON(w, r, map[string]any{"items": checks, "revision": snap.Revision, "checked_at": time.Now().UTC()})
 }

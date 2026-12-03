@@ -213,3 +213,33 @@ func TestRSSRepositoryFailure(t *testing.T) {
 		t.Fatalf("failure = %d %s", w.Code, w.Body)
 	}
 }
+
+func TestRSSUsesCapturedPermalinkSettings(t *testing.T) {
+	server, repository := newFeedServer(t)
+	wantLinks := map[string]bool{}
+	for _, slug := range []string{"first-feed-article", "second-feed-article"} {
+		post, err := repository.Create(t.Context(), content.PostInput{Title: slug, Slug: slug, Status: content.StatusPublish, PublishedAt: time.Now().Add(-time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantLinks[fmt.Sprintf("https://example.test/posts/id/%d", post.ID)] = true
+	}
+	// Middleware captured ID permalinks before the request reached the feed.
+	// The live manager now selects slugs. Every item must use the captured rule.
+	captured := server.siteSettings.Snapshot()
+	captured.Settings.Writing.PostPermalink = "id"
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), siteRequestKey{}, siteRequestState{snapshot: captured})
+		server.publicFeed(w, r.WithContext(ctx))
+	})
+	res, feed := getFeed(t, handler, "/feed.xml", http.MethodGet, "")
+	if res.Code != http.StatusOK || len(feed.Channel.Items) != len(wantLinks) {
+		t.Fatalf("unexpected feed: %d, %d items", res.Code, len(feed.Channel.Items))
+	}
+	for _, item := range feed.Channel.Items {
+		if !wantLinks[item.Link] {
+			t.Fatalf("link %q does not use captured permalink settings", item.Link)
+		}
+		delete(wantLinks, item.Link)
+	}
+}

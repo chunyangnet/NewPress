@@ -3,12 +3,14 @@ package httpserver
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
 	"newpress.local/newpress/internal/aieditor"
 	"newpress.local/newpress/internal/auth"
+	"newpress.local/newpress/internal/site"
 )
 
 func (s *Server) SetAITelemetry(store *aieditor.TelemetryStore) {
@@ -24,16 +26,33 @@ type aiRequestObservation struct {
 	price   *aieditor.ModelPrice
 }
 
-func (s *Server) observeAI(provider string, c aieditor.Connection, kind string, user int64) *aiRequestObservation {
+func (s *Server) observeAI(ctx context.Context, provider string, c aieditor.Connection, kind string, user int64) (*aiRequestObservation, error) {
 	now := time.Now()
-	name, price := s.aiSettings.Accounting(provider, c.Model)
+	name, price, err := s.aiSettings.AccountingContext(ctx, provider, c.Model)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := s.aiSettings.OperationsContext(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if provider == "" {
 		provider = "_temporary"
 	}
-	if !s.aiSettings.Operations().Costs {
+	if !cfg.Costs {
 		price = nil
 	}
-	return &aiRequestObservation{server: s, started: now, price: price, record: aieditor.RequestRecord{At: now, Day: now.In(s.siteLocation()).Format("2006-01-02"), ProviderID: provider, Provider: name, Model: c.Model, Protocol: c.Protocol, Kind: kind, UserID: user, Status: "error", ErrorCode: "interrupted"}}
+	location := time.UTC
+	if captured, ok := ctx.Value(siteRequestKey{}).(siteRequestState); ok {
+		location = captured.location
+	} else if s.siteSettings != nil {
+		settings, err := s.siteSettings.SnapshotContext(ctx)
+		if err != nil {
+			return nil, err
+		}
+		location = site.TimeLocation(settings.Settings)
+	}
+	return &aiRequestObservation{server: s, started: now, price: price, record: aieditor.RequestRecord{At: now, Day: now.In(location).Format("2006-01-02"), ProviderID: provider, Provider: name, Model: c.Model, Protocol: c.Protocol, Kind: kind, UserID: user, Status: "error", ErrorCode: "interrupted"}}, nil
 }
 func (o *aiRequestObservation) first() {
 	if o.record.FirstTokenMS == nil {
@@ -60,7 +79,13 @@ func (o *aiRequestObservation) finish(ctx context.Context) {
 	}
 	o.record.DurationMS = time.Since(o.started).Milliseconds()
 	o.record.Cost = aieditor.EstimateCost(o.price, o.record.Usage, o.record.Kind, o.record.Status, o.record.Images)
-	o.server.aiTelemetry.Record(o.record)
+	// Retain cancellation accounting, but bound cleanup so a settings writer
+	// cannot hold the user's generation slot indefinitely.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	if err := o.server.aiTelemetry.RecordContext(cleanup, o.record); err != nil {
+		slog.Warn("AI usage record unavailable after request cleanup")
+	}
 }
 func (s *Server) adminAIUsagePage(w http.ResponseWriter, r *http.Request) {
 	p, readOnly, ok := s.requireAdminPageCapability(w, r, auth.CapabilitySystemRead)
@@ -135,8 +160,12 @@ func (s *Server) adminAIUsage(w http.ResponseWriter, r *http.Request) {
 		}
 		f.Limit = n
 	}
-	report := s.aiTelemetry.Report(f)
+	report, err := s.aiTelemetry.ReportContext(r.Context(), f)
 	if !access.recheck(w) {
+		return
+	}
+	if err != nil {
+		access.fail(w, err)
 		return
 	}
 	report.Timezone = location.String()
@@ -148,7 +177,7 @@ func (s *Server) adminAIUsage(w http.ResponseWriter, r *http.Request) {
 		Balance bool     `json:"balance"`
 	}
 	providers := []providerOption{}
-	for _, p := range s.aiSettings.Snapshot().Providers {
+	for _, p := range s.aiSettingsSnapshotContext(r.Context()).Providers {
 		providers = append(providers, providerOption{p.ID, p.Name, p.Models, p.Balance.Enabled})
 	}
 	w.Header().Set("Cache-Control", "no-store")

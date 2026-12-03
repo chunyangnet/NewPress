@@ -14,6 +14,7 @@ import (
 	"newpress.local/newpress/internal/assetref"
 	"newpress.local/newpress/internal/content"
 	"newpress.local/newpress/internal/media"
+	"newpress.local/newpress/internal/site"
 )
 
 type pageSEOView struct {
@@ -61,8 +62,7 @@ func (s *Server) shareImage(value, basePath string) (string, int, int) {
 	return absolute.String(), 0, 0
 }
 
-func (s *Server) editorSEOPreview(input content.PostInput) editorSEOView {
-	settings := s.siteSettings.Snapshot().Settings
+func (s *Server) editorSEOPreview(postID int64, input content.PostInput, settings site.Settings, paths contentPathBuilder) editorSEOView {
 	normalized, fields := content.NormalizePostInput(input, time.Now())
 	preview := editorSEOView{SiteTitle: settings.Identity.Title, Separator: settings.Identity.TitleSeparator, DefaultImage: settings.Identity.SocialDefaultImage, Visible: settings.SEO.SearchEngineVisible, Cover: input.CoverURL}
 	title := input.Title
@@ -84,7 +84,7 @@ func (s *Server) editorSEOPreview(input content.PostInput) editorSEOView {
 	if slug == "" {
 		slug = "your-article"
 	}
-	path := s.contentPath(content.Post{Type: input.Type, Slug: slug, PublishedAt: input.PublishedAt})
+	path := paths(content.Post{ID: postID, Type: input.Type, Slug: slug, PublishedAt: input.PublishedAt})
 	preview.URL = s.absolutePublicURL(path)
 	// Invalid submitted covers remain editable, but must never become image
 	// requests in the error page before the client enhancement runs.
@@ -99,7 +99,7 @@ func (s *Server) editorSEOPreview(input content.PostInput) editorSEOView {
 	return preview
 }
 
-func (s *Server) preparePublicSEO(w http.ResponseWriter, status int, data *pageView) {
+func (s *Server) preparePublicSEO(w http.ResponseWriter, status int, data *pageView, indexable bool) {
 	data.SEO = pageSEOView{Kind: "website"}
 	if status != http.StatusOK || data.IsAdmin || data.IsPreview || !trackingPage(data.Kind) {
 		return
@@ -133,7 +133,7 @@ func (s *Server) preparePublicSEO(w http.ResponseWriter, status int, data *pageV
 	} else if data.Kind == "home" {
 		main = map[string]any{"@type": "WebSite", "@id": s.absolutePublicURL("/") + "#website", "url": s.absolutePublicURL("/"), "name": data.Site.Title, "description": data.Site.Description, "inLanguage": data.Site.Locale}
 	}
-	if main == nil || !s.siteSettings.Snapshot().Settings.SEO.SearchEngineVisible {
+	if main == nil || !indexable {
 		return
 	}
 	canonical, err := url.Parse(data.Canonical)

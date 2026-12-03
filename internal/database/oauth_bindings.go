@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+
 	"newpress.local/newpress/internal/auth"
 )
 
@@ -23,7 +24,11 @@ func (r *UserRepository) UpdateOAuthBinding(ctx context.Context, id, version int
 	}
 	old := u.OAuthBindings[provider]
 	if old == key {
-		return u, nil
+		users := []auth.User{u}
+		if err := hydrateUserRoles(ctx, tx, users); err != nil {
+			return auth.User{}, err
+		}
+		return users[0], nil
 	}
 	action := "user.oauth_bound"
 	if key != "" {
@@ -52,8 +57,16 @@ func (r *UserRepository) UpdateOAuthBinding(ctx context.Context, id, version int
 	if err = insertAuthAudit(ctx, tx, auth.UserMutation{Actor: actor}, action, id, map[string]any{"provider": provider, "version": version + 1}); err != nil {
 		return auth.User{}, err
 	}
+	updated, err := queryAuthUserByID(ctx, tx, id, false)
+	if err != nil {
+		return auth.User{}, err
+	}
+	users := []auth.User{updated}
+	if err := hydrateUserRoles(ctx, tx, users); err != nil {
+		return auth.User{}, err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return auth.User{}, err
 	}
-	return r.GetUser(ctx, id)
+	return users[0], nil
 }

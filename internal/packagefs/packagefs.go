@@ -597,7 +597,9 @@ func preflightZIP(archive *os.File, size int64, maxEntries int) (int, error) {
 		}
 		commentLength := int(binary.LittleEndian.Uint16(tail[index+20 : index+22]))
 		if index+22+commentLength != len(tail) {
-			continue
+			// archive/zip chooses the last end-record signature, including one
+			// inside a comment. Never validate a different, earlier footer.
+			return 0, errors.New("package ZIP end record or comment is ambiguous")
 		}
 		footer := tail[index : index+22]
 		entriesOnDisk := binary.LittleEndian.Uint16(footer[8:10])
@@ -618,6 +620,22 @@ func preflightZIP(archive *os.File, size int64, maxEntries int) (int, error) {
 		if directoryOffset > endOffset || directorySize > endOffset-directoryOffset ||
 			(entries == 0) != (directorySize == 0) {
 			return 0, errors.New("package ZIP directory bounds are inconsistent")
+		}
+		directoryStart := endOffset - directorySize
+		if directoryStart != directoryOffset {
+			// Preserve prepended archives, but reject a second possible start.
+			// Go may otherwise fall back to the unadjusted offset and parse a
+			// different directory from the one validated here.
+			var signature [4]byte
+			if _, err := archive.ReadAt(signature[:], int64(directoryOffset)); err != nil {
+				return 0, err
+			}
+			if binary.LittleEndian.Uint32(signature[:]) == 0x02014b50 {
+				return 0, errors.New("package ZIP directory offset is ambiguous")
+			}
+		}
+		if err := ValidateZIPCentralDirectory(archive, int64(directoryStart), int64(directorySize), int(entries)); err != nil {
+			return 0, fmt.Errorf("package ZIP preflight: %w", err)
 		}
 		return int(entries), nil
 	}

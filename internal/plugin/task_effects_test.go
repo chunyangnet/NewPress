@@ -128,9 +128,7 @@ func TestTaskEffectDenialCannotBecomeGuestSuccess(t *testing.T) {
 					t.Fatal("failed effect reported success")
 				}
 			}
-			m.mu.Lock()
-			state := m.execution[manifest.Slug]
-			m.mu.Unlock()
+			state := m.executionStatus(manifest.Slug)
 			if state.Failures != 0 || state.Consecutive != 0 || !state.BlockedUntil.IsZero() {
 				t.Fatal("business conflict poisoned plugin health", state)
 			}

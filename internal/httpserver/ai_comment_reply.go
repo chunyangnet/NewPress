@@ -37,7 +37,7 @@ func (s *Server) adminCommentReplyDraftAPI(w http.ResponseWriter, r *http.Reques
 		s.writeAPIError(w, r, http.StatusForbidden, "auth.cross_site_request_rejected", "请从本站评论编辑器生成草稿", nil)
 		return
 	}
-	lease, err := s.aiProMaxLease()
+	lease, err := s.aiProMaxLeaseContext(r.Context())
 	if err != nil {
 		s.writeAPIError(w, r, http.StatusNotFound, "ai_pro_max.inactive", "请先启用 AI Pro Max 和 AI 助手模块", nil)
 		return
@@ -95,12 +95,12 @@ func (s *Server) adminCommentReplyDraftAPI(w http.ResponseWriter, r *http.Reques
 		s.writeAPIError(w, r, http.StatusForbidden, "comments.private_context", "当前账号不能使用这篇未公开文章生成回复", nil)
 		return
 	}
-	settings := s.aiSettings.Snapshot()
+	settings := s.aiSettingsSnapshotContext(r.Context())
 	if settings.DefaultProvider == "" {
 		s.writeAPIError(w, r, http.StatusUnprocessableEntity, "ai.provider_required", "请先在 AI 设置中配置默认文本接口", nil)
 		return
 	}
-	connection, err := s.aiSettings.Resolve(aieditor.Connection{ProviderID: settings.DefaultProvider}, true)
+	connection, err := s.aiSettings.ResolveContext(r.Context(), aieditor.Connection{ProviderID: settings.DefaultProvider}, true)
 	if err != nil {
 		s.aiEditorError(w, r, err)
 		return
@@ -119,7 +119,11 @@ func (s *Server) adminCommentReplyDraftAPI(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(aiCommentReplyDraftTimeout + 5*time.Second))
-	observed := s.observeAI(settings.DefaultProvider, connection, "text", principal.UserID)
+	observed, err := s.observeAI(ctx, settings.DefaultProvider, connection, "text", principal.UserID)
+	if err != nil {
+		s.aiEditorError(w, r, err)
+		return
+	}
 	observed.record.Purpose = "comment_reply_draft"
 	defer observed.finish(ctx)
 	messages := aiCommentReplyMessages(item, post)

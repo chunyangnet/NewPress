@@ -95,6 +95,7 @@ func (s *Server) registerPluginRoutes(mux routeRegistrar) {
 	mux.HandleFunc("POST /api/v1/admin/plugins/{slug}/execute", s.pluginBusinessAction)
 	mux.HandleFunc("PUT /api/v1/admin/plugins/comment-origin/settings", s.pluginOriginSave)
 	mux.HandleFunc("POST /api/v1/admin/plugins/comment-origin/test", s.pluginOriginTest)
+	mux.HandleFunc("POST /api/v1/admin/plugins/comment-origin/proxy-check", s.pluginOriginProxyCheck)
 	mux.HandleFunc("GET /api/v1/admin/plugins/comment-origin/records/{id}", s.pluginOriginRecord)
 }
 
@@ -130,7 +131,10 @@ func (s *Server) adminPluginPage(w http.ResponseWriter, r *http.Request, editing
 		// A failed check keeps the last verified catalog and exposes its error.
 		_ = s.pluginMarket.RefreshIfStale(r.Context(), 30*time.Second)
 	}
-	items, err := s.plugins.List()
+	items, err := s.plugins.ListContext(r.Context())
+	if r.Context().Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
 	if err != nil {
 		s.renderError(w, 500, "无法读取已安装插件")
 		return
@@ -251,7 +255,7 @@ func (s *Server) adminPluginPage(w http.ResponseWriter, r *http.Request, editing
 	data := s.baseViewFor(w, "官方插件", "按需安装官方扩展。", "/admin/plugins/")
 	data.IsAdmin = true
 	data.BodyClass = "is-admin is-admin-plugins"
-	data.Admin = s.adminViewWithSnapshots("plugins", p, readOnly, nil, &items)
+	data.Admin = s.adminViewWithSnapshotsContext(r.Context(), "plugins", p, readOnly, nil, &items)
 	if view.Editing {
 		data.Admin.DetailTitle = "评论来源"
 		data.Admin.PluginSlug = "comment-origin"
@@ -328,7 +332,7 @@ func (s *Server) pluginAction(w http.ResponseWriter, r *http.Request) {
 		}
 	case "enable":
 		var items []plugin.Installed
-		items, err = s.plugins.List()
+		items, err = s.plugins.ListContext(r.Context())
 		allowed := false
 		for _, item := range items {
 			if item.Manifest.Slug == body.Slug && item.Official {
@@ -402,13 +406,17 @@ func (s *Server) pluginOriginSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if _, err := s.commentOriginResolverFor(body.Settings.TrustedProxies); err != nil {
+		s.pluginError(w, r, err)
+		return
+	}
 	settings, err := s.commentOrigin.Save(body.Settings, body.ClearKey)
 	if err != nil {
 		s.pluginError(w, r, err)
 		return
 	}
 	status, _ := s.commentOrigin.Status()
-	writeJSON(w, 200, map[string]any{"settings": settings, "key_saved": status.KeySaved, "notice": "评论来源设置已保存"})
+	writeJSON(w, 200, map[string]any{"settings": settings, "key_saved": status.KeySaved, "client_source": s.clientIPDiagnostic(r, p.Can(auth.CapabilityCommentsModerate)), "notice": "评论来源设置已保存"})
 }
 
 func (s *Server) pluginOriginTest(w http.ResponseWriter, r *http.Request) {
@@ -469,7 +477,11 @@ func (s *Server) pluginOriginRecord(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) captureCommentOrigin(r *http.Request, id int64) {
 	if s.commentOrigin != nil {
-		result := s.clientIPs.resolve(r)
+		resolver, err := s.commentOriginResolver()
+		result := clientIPResolution{Source: "proxy", Issue: "proxy_settings_unavailable"}
+		if err == nil {
+			result = resolver.resolve(r)
+		}
 		source := commentorigin.Source{Method: result.Source, Issue: result.Issue}
 		if result.Reliable {
 			source.IP = result.Address.String()

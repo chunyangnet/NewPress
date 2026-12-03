@@ -199,6 +199,7 @@ type Repository interface {
 
 	ListAdmin(context.Context, AdminQuery) (AdminList, error)
 	GetByID(context.Context, int64) (Post, error)
+	GetByIDs(context.Context, []int64) ([]Post, error)
 	Create(context.Context, PostInput) (Post, error)
 	Update(context.Context, int64, Mutation, PostInput) (Post, error)
 	ChangeStatus(context.Context, int64, Mutation, string) (Post, error)

@@ -1,12 +1,15 @@
 package httpserver
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,8 +28,11 @@ type storageAuthorityDAV struct {
 	objects map[string]string
 	puts    int
 	deletes int
+	moves   int
 	onRead  func(string, string, string)
 }
+
+func storageDAVETag(data string) string { return fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(data))) }
 
 func (d *storageAuthorityDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimPrefix(r.URL.Path, "/dav/")
@@ -48,6 +54,10 @@ func (d *storageAuthorityDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		d.objects[key] = string(data)
 		w.WriteHeader(http.StatusCreated)
 	case http.MethodDelete:
+		if match := r.Header.Get("If-Match"); match != "" && match != storageDAVETag(d.objects[key]) {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
+		}
 		d.deletes++
 		delete(d.objects, key)
 		w.WriteHeader(http.StatusNoContent)
@@ -58,7 +68,28 @@ func (d *storageAuthorityDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		w.Header().Set("ETag", storageDAVETag(data))
 		_, _ = io.WriteString(w, data)
+	case "MOVE":
+		target, err := url.Parse(r.Header.Get("Destination"))
+		if err != nil || target.Host != r.Host || r.Header.Get("Overwrite") != "F" || path.Dir(target.Path) != path.Dir(r.URL.Path) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		destination := strings.TrimPrefix(target.Path, "/dav/")
+		if _, exists := d.objects[destination]; exists {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
+		}
+		data, exists := d.objects[key]
+		if !exists {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		d.moves++
+		d.objects[destination] = data
+		delete(d.objects, key)
+		w.WriteHeader(http.StatusCreated)
 	case "PROPFIND":
 		if r.Header.Get("Depth") == "1" {
 			key = "assets/source.txt"
@@ -70,13 +101,13 @@ func (d *storageAuthorityDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		}
 		w.Header().Set("Content-Type", "application/xml")
 		w.WriteHeader(http.StatusMultiStatus)
-		_, _ = fmt.Fprintf(w, `<d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/%s</d:href><d:propstat><d:prop><d:getcontentlength>%d</d:getcontentlength><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`, key, len(data))
+		_, _ = fmt.Fprintf(w, `<d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/%s</d:href><d:propstat><d:prop><d:getcontentlength>%d</d:getcontentlength><d:getetag>&quot;%x&quot;</d:getetag><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`, key, len(data), sha256.Sum256([]byte(data)))
 	default:
 		http.Error(w, "unexpected method", http.StatusMethodNotAllowed)
 	}
 }
 
-func configureStorageAuthorityDAV(t *testing.T, s *Server, dav *storageAuthorityDAV) int64 {
+func configureStorageAuthorityDAV(t *testing.T, s *Server, dav http.Handler) int64 {
 	t.Helper()
 	remote := httptest.NewServer(dav)
 	t.Cleanup(remote.Close)
@@ -86,7 +117,7 @@ func configureStorageAuthorityDAV(t *testing.T, s *Server, dav *storageAuthority
 	s.SetObjectStorage(objectstorage.New(s.plugins, s.media))
 	config := objectstorage.Defaults()
 	config.ActiveProfile = "test"
-	config.Profiles = []objectstorage.Profile{{ID: "test", Name: "Local fixture", Provider: "webdav", Endpoint: remote.URL + "/dav", Prefix: "assets", Username: "fixture", Password: "fixture-password", AllowHTTP: true, AllowPrivate: true, TimeoutSeconds: 10}}
+	config.Profiles = []objectstorage.Profile{{ID: "test", Name: "Local fixture", Provider: "webdav", Endpoint: remote.URL + "/dav", Prefix: "assets", Username: "fixture", Password: "fixture-password", AllowHTTP: true, AllowPrivate: true, TimeoutSeconds: 10, FileConditions: "create-delete"}}
 	saved, err := s.objectStorage.Save(config, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +210,7 @@ func TestObjectStorageFilesRecheckAuthority(t *testing.T) {
 						t.Fatal("authorized read lost its result")
 					}
 					if operation == "upload" || operation == "copy-source" || operation == "move-verification" {
-						if dav.puts != 1 || dav.objects["assets/target.txt"] != secret {
+						if dav.puts != 1 || dav.moves != 1 || dav.objects["assets/target.txt"] != secret {
 							t.Fatal("authorized transfer did not store complete bytes")
 						}
 					}
@@ -204,6 +235,9 @@ func TestObjectStorageFilesRecheckAuthority(t *testing.T) {
 				}
 				if dav.puts != wantPuts {
 					t.Errorf("revoked request wrote remote objects: puts=%d want=%d", dav.puts, wantPuts)
+				}
+				if dav.moves != wantPuts {
+					t.Errorf("revoked request published remote objects: moves=%d want=%d", dav.moves, wantPuts)
 				}
 				if strings.Contains(response.Body.String(), secret) || strings.Contains(response.Body.String(), "assets/source.txt") {
 					t.Error("revoked request disclosed private cloud data")

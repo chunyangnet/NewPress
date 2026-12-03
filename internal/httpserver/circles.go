@@ -166,13 +166,10 @@ func (s *Server) circleCard(ctx context.Context, c community.Circle, a community
 	}
 	return v
 }
-func (s *Server) circleProjection(r *http.Request) (circlesPageView, error) {
-	return s.circleProjectionMode(r, true)
-}
 
 // Public screens only load personal records. The authenticated workspace and API
 // may project the full moderation data according to the circle's own roles.
-func (s *Server) circleProjectionMode(r *http.Request, management bool) (circlesPageView, error) {
+func (s *Server) circleProjectionMode(r *http.Request, management bool, versions map[string]int64) (circlesPageView, error) {
 	a, csrf := s.circleActor(r)
 	out := circlesPageView{SignedIn: a.ID > 0, CanCreate: a.Admin, CanManage: a.Admin, UserID: a.ID, CSRF: csrf, Items: []circleCard{}, Topics: []circleTopicView{}, Members: []circleMemberView{}, Page: 1, Pages: 1, MemberPage: 1, MemberPages: 1}
 	query, err := strictCircleQuery(r)
@@ -191,6 +188,7 @@ func (s *Server) circleProjectionMode(r *http.Request, management bool) (circles
 			return out, err
 		}
 		for _, c := range items {
+			versions[c.Slug] = c.Version
 			role := community.Role(c, a)
 			out.CanManage = out.CanManage || community.Manages(c, a)
 			if c.Archived {
@@ -215,6 +213,7 @@ func (s *Server) circleProjectionMode(r *http.Request, management bool) (circles
 	if err != nil {
 		return out, err
 	}
+	versions[c.Slug] = c.Version
 	out.Circle = s.circleCard(r.Context(), c, a)
 	s.circleManagementProjection(r, c, a, query, &out, management)
 	tid := int64(0)
@@ -401,12 +400,12 @@ func (s *Server) circlesAPI(w http.ResponseWriter, r *http.Request) {
 	if !s.circleEnabled(w, r) {
 		return
 	}
-	v, err := s.circleProjection(r)
+	v, access, err := s.circleProjection(r, true)
 	if err != nil {
-		s.circleError(w, r, err)
+		s.circleReadError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, v)
+	writePrivateJSON(w, r, http.StatusOK, v, nil, access, func(err error) { s.circleReadError(w, r, err) })
 }
 func (s *Server) circlesPage(w http.ResponseWriter, r *http.Request) {
 	if !s.config.CommunityEnabled {
@@ -420,16 +419,9 @@ func (s *Server) circlesPage(w http.ResponseWriter, r *http.Request) {
 	if !s.circleEnabled(w, r) {
 		return
 	}
-	v, err := s.circleProjectionMode(r, false)
+	v, access, err := s.circleProjection(r, false)
 	if err != nil {
-		status := 503
-		if errors.Is(err, community.ErrNotFound) {
-			status = 404
-		}
-		if errors.Is(err, community.ErrInvalid) {
-			status = 400
-		}
-		s.renderError(w, status, "圈子或话题暂时不可用")
+		s.circleReadError(w, r, err)
 		return
 	}
 	title, description := "圈子", "找到共同兴趣，分享值得继续的讨论。"
@@ -451,7 +443,7 @@ func (s *Server) circlesPage(w http.ResponseWriter, r *http.Request) {
 		data.Site.Robots = "noindex, nofollow, noarchive"
 		w.Header().Set("X-Robots-Tag", data.Site.Robots)
 	}
-	s.render(w, 200, "circles", data)
+	s.renderCircleRead(w, r, "circles", data, access)
 }
 func (s *Server) circlesWrite(w http.ResponseWriter, r *http.Request) {
 	if !s.circleEnabled(w, r) {
@@ -483,7 +475,11 @@ func (s *Server) circlesWrite(w http.ResponseWriter, r *http.Request) {
 		s.writeAPIError(w, r, 429, "community.rate_limited", "操作过于频繁，请稍后重试", nil)
 		return
 	}
-	actor := community.Actor{ID: p.UserID, Admin: p.Can(auth.CapabilitySettingsManage)}
+	actor, err := s.circleUploadActor(r.Context(), r)
+	if err != nil {
+		s.circleAttachmentError(w, r, err)
+		return
+	}
 	if cmd.Action == "create" {
 		if !actor.Admin {
 			s.circleError(w, r, community.ErrForbidden)
@@ -506,13 +502,14 @@ func (s *Server) circlesWrite(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	ctx = s.circleWriteContext(ctx, r)
 	var previous community.Circle
 	if cmd.Action == "delete_topic" || cmd.Action == "delete_reply" || cmd.Action == "remove_attachment" {
 		previous, _ = s.circles.Get(ctx, r.PathValue("circle"))
 	}
 	result, err := s.circles.Apply(ctx, r.PathValue("circle"), actor, cmd, time.Now().UTC())
 	if err != nil {
-		s.circleError(w, r, err)
+		s.circleAttachmentError(w, r, err)
 		return
 	}
 	if len(previous.Attachments) > 0 {

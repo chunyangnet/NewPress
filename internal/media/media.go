@@ -2,6 +2,7 @@ package media
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	_ "image/gif"
@@ -13,7 +14,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"newpress.local/newpress/internal/packagefs"
@@ -146,7 +146,7 @@ type document struct {
 }
 
 type Manager struct {
-	mu            sync.RWMutex
+	mu            storeRWMutex
 	processing    imageProcessingLimiter
 	root          string
 	indexPath     string
@@ -238,24 +238,42 @@ func (m *Manager) Ready() error {
 }
 
 func (m *Manager) Snapshot() Snapshot {
-	if m == nil {
-		return Snapshot{KindCounts: emptyKindCounts()}
+	snapshot, _ := m.SnapshotContext(context.Background())
+	return snapshot
+}
+
+func (m *Manager) SnapshotContext(ctx context.Context) (Snapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, err
 	}
-	m.mu.RLock()
+	if m == nil {
+		return Snapshot{KindCounts: emptyKindCounts()}, nil
+	}
+	if err := m.mu.RLockContext(ctx); err != nil {
+		return Snapshot{}, err
+	}
 	if m.snapshot != nil {
 		result := copySnapshot(*m.snapshot)
 		m.mu.RUnlock()
-		return result
+		if err := ctx.Err(); err != nil {
+			return Snapshot{}, err
+		}
+		return result, nil
 	}
 	m.mu.RUnlock()
 	// Only the first reader after an in-memory mutation rebuilds the snapshot.
-	m.mu.Lock()
+	if err := m.mu.LockContext(ctx); err != nil {
+		return Snapshot{}, err
+	}
 	defer m.mu.Unlock()
 	if m.snapshot == nil {
 		items := m.sortedItemsLocked()
 		m.cacheSnapshotLocked(items, libraryRevision(m.nextID, items))
 	}
-	return copySnapshot(*m.snapshot)
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, err
+	}
+	return copySnapshot(*m.snapshot), nil
 }
 
 func copySnapshot(snapshot Snapshot) Snapshot {
@@ -274,6 +292,13 @@ func (m *Manager) cacheSnapshotLocked(items []Item, revision string) {
 }
 
 func (m *Manager) List(query Query) (List, error) {
+	return m.ListContext(context.Background(), query)
+}
+
+func (m *Manager) ListContext(ctx context.Context, query Query) (List, error) {
+	if err := ctx.Err(); err != nil {
+		return List{}, err
+	}
 	if m == nil {
 		return List{}, errors.New("media manager is nil")
 	}
@@ -281,7 +306,9 @@ func (m *Manager) List(query Query) (List, error) {
 	if err != nil {
 		return List{}, err
 	}
-	m.mu.RLock()
+	if err := m.mu.RLockContext(ctx); err != nil {
+		return List{}, err
+	}
 	defer m.mu.RUnlock()
 	states := map[string]int{StatusActive: 0, StatusTrash: 0}
 	counts := emptyKindCounts()
@@ -294,7 +321,15 @@ func (m *Manager) List(query Query) (List, error) {
 		createdAt time.Time
 	}
 	var filtered []match
+	visited := 0
 	for _, item := range m.items {
+		// Keep cancellation responsive even for large filtered libraries.
+		if visited%256 == 0 {
+			if err := ctx.Err(); err != nil {
+				return List{}, err
+			}
+		}
+		visited++
 		status := item.Status()
 		states[status]++
 		if normalized.Status != StatusAll && status != normalized.Status {
@@ -318,6 +353,9 @@ func (m *Manager) List(query Query) (List, error) {
 		}
 		filtered = append(filtered, match{item.ID, item.CreatedAt})
 	}
+	if err := ctx.Err(); err != nil {
+		return List{}, err
+	}
 	result := List{Total: len(filtered), TotalBytes: totalBytes, KindCounts: counts, StatusCounts: states}
 	if normalized.Offset >= len(filtered) {
 		result.Items = []Item{}
@@ -329,6 +367,9 @@ func (m *Manager) List(query Query) (List, error) {
 		}
 		return cmp.Compare(b.id, a.id)
 	})
+	if err := ctx.Err(); err != nil {
+		return List{}, err
+	}
 	end := min(len(filtered), normalized.Offset+normalized.Limit)
 	result.Items = make([]Item, end-normalized.Offset)
 	for i, match := range filtered[normalized.Offset:end] {
@@ -338,10 +379,19 @@ func (m *Manager) List(query Query) (List, error) {
 }
 
 func (m *Manager) Get(id int64) (Item, error) {
+	return m.GetContext(context.Background(), id)
+}
+
+func (m *Manager) GetContext(ctx context.Context, id int64) (Item, error) {
+	if err := ctx.Err(); err != nil {
+		return Item{}, err
+	}
 	if m == nil || id <= 0 {
 		return Item{}, ErrNotFound
 	}
-	m.mu.RLock()
+	if err := m.mu.RLockContext(ctx); err != nil {
+		return Item{}, err
+	}
 	defer m.mu.RUnlock()
 	item, ok := m.items[id]
 	if !ok {

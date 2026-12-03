@@ -1,6 +1,6 @@
 # 开源发布准备
 
-当前发布版本为 **1.0.0-beta.4**，标签为 **v1.0.0-beta.4**。作者署名 ChunYang，公开联系邮箱 Chunnel@linux.do。主程序 GitHub： https://github.com/chunyangnet/NewPress ，Gitee： https://gitee.com/chunyangnet_0/newpress 。主题、插件保留现有独立 GitHub 账号和仓库。
+当前发布版本为 **1.0.0-beta.5**，标签为 **v1.0.0-beta.5**。作者署名 ChunYang，公开联系邮箱 Chunnel@linux.do。主程序 GitHub： https://github.com/chunyangnet/NewPress ，Gitee： https://gitee.com/chunyangnet_0/newpress 。主题、插件保留现有独立 GitHub 账号和仓库。
 
 ## 提交隐私与仓库身份
 
@@ -80,10 +80,10 @@ git archive --format=zip --output=newpress-source.zip HEAD
 
 源码只维护 `main` 分支。`v1.0.0-beta.N` 等版本标签固定到对应源码提交，不移动、不覆盖。`releases` 是可随签名发布推进的更新通道标签，指向产物提交；它不是开发分支，也不代表某个固定版本。安装器和后台先解析此引用，再按提交及签名摘要获取文件。
 
-1. 完成上述检查，审阅公开文件清单，在 main 分支提交源码；版本默认值、README 徽章、Docker / Compose 和部署构建均为 1.0.0-beta.4。
-2. 将同一份 main 提交推送到 origin 与 gitee，再在该提交建立 v1.0.0-beta.4 标签并推送两边。不得让同名标签指向不同源码，也不单独升级主题或插件版本。
+1. 完成上述检查，审阅公开文件清单，在 main 分支提交源码；版本默认值、README 徽章、Docker / Compose 和部署构建均为 1.0.0-beta.5。
+2. 将同一份 main 提交推送到 origin 与 gitee，再在该提交建立 v1.0.0-beta.5 标签并推送两边。不得让同名标签指向不同源码，也不单独升级主题或插件版本。
 3. 在 GitHub 与 Gitee 两种网络环境分别执行 README 的安装入口。确认 Gitee 入口从官方仓库获取安装器与校验值，部署包和镜像分片经 GitHub 及实测加速站下载；验证原生 / Docker 初始化、管理员登录、重启与健康检查。仓库和标签尚不可访问时，README 的公网安装命令不代表已验证可用。
-4. 使用已有 scripts/build_update.py 在发布机器生成并签名一次，--version 1.0.0-beta.4 --channel beta，并指定递增 --sequence、未来 --expires 和源码 --commit；签名密钥按上述本机配置读取，也可显式指定仓库外的 --signing-key。只有确认数据向后兼容时才添加 --data-compatible。不要在两个平台分别重新构建同一版本。
+4. 使用已有 scripts/build_update.py 在发布机器生成并签名一次，--version 1.0.0-beta.5 --channel beta，并指定递增 --sequence、未来 --expires 和源码 --commit；签名密钥按上述本机配置读取，也可显式指定仓库外的 --signing-key。只有确认数据向后兼容时才添加 --data-compatible。不要在两个平台分别重新构建同一版本。
 5. 发布产物包含 packages/、updates/beta.json、LICENSE 和 THIRD_PARTY_LICENSES.txt。从 `refs/tags/releases` 指向的产物提交以 detached HEAD 检出，在其后提交新产物并保留历史包，不创建发布分支。ZIP 需要 git add -f 精确添加指定文件，不能强制添加整个工作目录。记录并核对两端现有通道提交，在确认没有其他发布推进后，将两端 `refs/tags/releases` 同步更新到同一新产物提交。首次建立此标签时只需普通推送；后续更新只能针对该通道标签，并检查预期的旧引用，不能改动 `main` 或任何 `v*` 版本标签。不得先删除通道标签再重建，以免安装入口中断。源码镜像同步不代替发布文件同步。
 6. 核对生产签名密钥与内置官方公钥匹配。默认官方安装无需填写 NEWPRESS_UPDATE_PUBLIC_KEY；自定义发布者或私有源才需按受信渠道配置覆盖值。私钥始终保留在发布端，不能放进源码、产物提交或 Docker 上下文。未公开发布签名清单前，不宣称后台公网更新已经上线。
 7. 验证双源检查、单源不可达、镜像落后、下载失败切换、升级、撤回与回退、备份恢复，再对外宣布 beta。GitHub Release / Gitee 发行版可附加相同包供人工下载，但后台当前读取的是 `releases` 更新通道标签，不能仅上传 Release 附件。发布完成后确认两个远端都只保留 `main` 分支。

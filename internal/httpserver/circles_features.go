@@ -197,7 +197,7 @@ func (s *Server) circleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := s.circles.Get(r.Context(), r.PathValue("circle"))
 	if err != nil {
-		s.circleError(w, r, err)
+		s.circleAttachmentError(w, r, err)
 		return
 	}
 	a, _ := s.circleActor(r)
@@ -215,7 +215,7 @@ func (s *Server) circleDownload(w http.ResponseWriter, r *http.Request) {
 		data, err = s.circleFiles.Read(r.Context(), file)
 	}
 	if err != nil {
-		s.circleError(w, r, err)
+		s.circleAttachmentError(w, r, err)
 		return
 	}
 	access := func() error { return s.circleAttachmentAccess(r, c.Slug, file) }
@@ -239,7 +239,7 @@ func (s *Server) circlePreview(w http.ResponseWriter, r *http.Request) {
 	if !s.circleEnabled(w, r) {
 		return
 	}
-	p, ok := s.socialPrincipal(w, r, true)
+	_, ok := s.socialPrincipal(w, r, true)
 	if !ok {
 		return
 	}
@@ -258,12 +258,16 @@ func (s *Server) circlePreview(w http.ResponseWriter, r *http.Request) {
 		s.circleError(w, r, community.ErrInvalid)
 		return
 	}
-	c, err := s.circles.Get(r.Context(), r.PathValue("circle"))
+	a, err := s.circleUploadActor(r.Context(), r)
 	if err != nil {
-		s.circleError(w, r, err)
+		s.circleAttachmentError(w, r, err)
 		return
 	}
-	a := community.Actor{ID: p.UserID, Admin: p.Can(auth.CapabilitySettingsManage)}
+	c, err := s.circles.Get(r.Context(), r.PathValue("circle"))
+	if err != nil {
+		s.circleAttachmentError(w, r, err)
+		return
+	}
 	if !community.CanRead(c, a) {
 		s.circleError(w, r, community.ErrForbidden)
 		return
@@ -277,7 +281,8 @@ func (s *Server) circlePreview(w http.ResponseWriter, r *http.Request) {
 		}
 		files = append(files, f)
 	}
-	writeJSON(w, 200, map[string]string{"html": community.RenderBody(c.Slug, in.Body, in.Format, files)})
+	access := s.circlePreviewAccess(r, c, files)
+	writePrivateJSON(w, r, http.StatusOK, map[string]string{"html": community.RenderBody(c.Slug, in.Body, in.Format, files)}, nil, access, func(err error) { s.circleReadError(w, r, err) })
 }
 func (s *Server) circleExport(w http.ResponseWriter, r *http.Request) {
 	if !s.circleEnabled(w, r) {
@@ -292,7 +297,7 @@ func (s *Server) circleExport(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := s.circles.Get(r.Context(), r.PathValue("circle"))
 	if err != nil {
-		s.circleError(w, r, err)
+		s.circleAttachmentError(w, r, err)
 		return
 	}
 	r, ok = s.freshSessionRequest(w, r)
@@ -322,7 +327,9 @@ func (s *Server) circleExport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "circle-" + c.Slug + ".json"}))
 	w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
-	_, _ = privateResponse(w, r, access).Write(payload)
+	if _, err := privateResponse(w, r, access).Write(payload); err != nil {
+		panic(http.ErrAbortHandler)
+	}
 }
 func (s *Server) removeCircleOrphans(ctx context.Context, previous community.Circle) {
 	if s.circleFiles == nil {

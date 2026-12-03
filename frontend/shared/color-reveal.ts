@@ -4,7 +4,7 @@ import type { ColorReveal } from './color-types';
 (() => {
   const root = document.documentElement;
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-  if (!document.startViewTransition || !('pseudoElement' in (window.KeyframeEffect?.prototype || {}))) return;
+  if (window.ChunnelColorReveal || !document.startViewTransition || !('pseudoElement' in (window.KeyframeEffect?.prototype || {}))) return;
   let active: ViewTransition | null | undefined;
   reduced?.addEventListener('change', () => { if (reduced.matches) active?.skipTransition(); });
 

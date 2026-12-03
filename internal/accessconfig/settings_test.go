@@ -101,12 +101,12 @@ func TestStoreFailedPersistenceKeepsRevisionAndCredentials(t *testing.T) {
 }
 
 func TestSettingsRejectUnsafeAndMalformedConfigurations(t *testing.T) {
-	for _, base := range []string{"https://user:pass@example.com", "https://example.com/path", "https://example.com?q=x", "http://example.com", "https://example.com#fragment", "javascript:alert(1)"} {
+	for _, base := range []string{"https://user:pass@example.com", "https://example.com/path", "https://example.com?q=x", "http://example.com", "https://example.com#fragment", "https://example.com?", "https://example.com#", "https://example.com:", "https://example.com:0", "https://example.com:65536", "https://example.com//", "javascript:alert(1)"} {
 		if ValidCallbackBase(base) {
 			t.Fatal("unsafe callback accepted", base)
 		}
 	}
-	for _, base := range []string{"https://example.com", "http://localhost:8080", "http://[::1]:8080"} {
+	for _, base := range []string{"https://example.com", "https://example.com:65535/", "http://localhost:8080", "http://[::1]:8080"} {
 		if !ValidCallbackBase(base) {
 			t.Fatal(base)
 		}

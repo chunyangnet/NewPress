@@ -71,7 +71,7 @@ func (s *Server) pluginRender(ctx context.Context, p content.Post) []pluginFragm
 	}
 	ctx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
 	defer cancel()
-	items, e := s.plugins.List()
+	items, e := s.plugins.ListContext(ctx)
 	if e != nil {
 		return nil
 	}
@@ -104,7 +104,10 @@ func (s *Server) adminPluginRuntime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	manifest, c, status, e := s.plugins.Configuration(r.PathValue("slug"))
+	manifest, c, status, e := s.plugins.ConfigurationContext(r.Context(), r.PathValue("slug"))
+	if r.Context().Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
 	if e != nil {
 		s.renderError(w, 404, "此插件没有可配置的业务接口")
 		return
@@ -136,7 +139,7 @@ func (s *Server) adminPluginRuntime(w http.ResponseWriter, r *http.Request) {
 	if s.pluginTasks != nil && !ro {
 		v.TaskEnabled = len(manifest.Hooks["task.execute.v1"]) == 1
 		v.EventEnabled = len(manifest.Hooks["event.deliver.v1"]) == 1
-		if epoch, epochErr := s.plugins.CurrentTaskEpoch(manifest.Slug); epochErr == nil {
+		if epoch, epochErr := s.plugins.CurrentTaskEpochContext(r.Context(), manifest.Slug); epochErr == nil {
 			v.EventSubscribed = v.EventEnabled && epoch.ActorID > 0 && epoch.ActorID == p.UserID
 		}
 		v.Tasks, err = s.pluginTasks.List(r.Context(), pluginjobs.Query{Plugin: manifest.Slug})
@@ -148,7 +151,7 @@ func (s *Server) adminPluginRuntime(w http.ResponseWriter, r *http.Request) {
 	data := s.baseViewFor(w, manifest.Name+" · 插件配置", "配置官方扩展与权限。", "/admin/plugins/"+manifest.Slug+"/")
 	data.IsAdmin = true
 	data.BodyClass = "is-admin is-admin-plugins"
-	data.Admin = s.adminView("plugins", p, ro)
+	data.Admin = s.adminViewContext(r.Context(), "plugins", p, ro)
 	data.Admin.DetailTitle = manifest.Name
 	data.Admin.PluginSlug = manifest.Slug
 	data.PluginRuntime = v
@@ -214,7 +217,7 @@ func (s *Server) pluginBusinessAction(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	// Capture before guest execution: a settings/lifecycle race cannot grant
 	// this invocation a new authorization lifetime.
-	epoch, epochErr := s.plugins.CurrentTaskEpoch(slug)
+	epoch, epochErr := s.plugins.CurrentTaskEpochContext(r.Context(), slug)
 	enqueue := func(ctx context.Context, key string, payload json.RawMessage) (any, error) {
 		if epochErr != nil || s.pluginTasks == nil {
 			return nil, pluginjobs.ErrAuthorization
@@ -226,7 +229,7 @@ func (s *Server) pluginBusinessAction(w http.ResponseWriter, r *http.Request) {
 		if !pluginTaskUserAllowed(user) {
 			return nil, pluginjobs.ErrAuthorization
 		}
-		current, err := s.plugins.CurrentTaskEpoch(slug)
+		current, err := s.plugins.CurrentTaskEpochContext(ctx, slug)
 		if err != nil || current.Token != epoch.Token {
 			return nil, pluginjobs.ErrAuthorization
 		}

@@ -54,7 +54,9 @@ func (r *PostRepository) Submit(ctx context.Context, request content.Submission)
 		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, snippetWriteLock); err != nil {
 			return content.SubmissionResult{}, err
 		}
-		access, e := lockSnippetAccount(ctx, tx, g.Access)
+		original := g.Access
+		original.WriteOwn = original.WriteOwn || original.Manage
+		access, e := lockSnippetAccount(ctx, tx, original)
 		if e != nil {
 			return content.SubmissionResult{}, e
 		}
@@ -85,6 +87,9 @@ func (r *PostRepository) Submit(ctx context.Context, request content.Submission)
 			if err = checkSnippetDraftReplay(ctx, tx, receipt, g.Access); err != nil {
 				return content.SubmissionResult{}, err
 			}
+		}
+		if err := r.checkSnippetDraftAuthority(ctx, tx, request, receipt, true); err != nil {
+			return content.SubmissionResult{}, err
 		}
 		return content.SubmissionResult{Receipt: receipt, Replayed: true}, nil
 	}
@@ -133,6 +138,9 @@ func (r *PostRepository) Submit(ctx context.Context, request content.Submission)
 	receipt = content.SubmissionReceipt{Key: request.Key, Fingerprint: request.Fingerprint, PostID: post.ID, Version: post.Version, Action: request.Action, CreatedAt: now}
 	if _, err := tx.Exec(ctx, `INSERT INTO np_content_submissions(key_hash,fingerprint,post_id,version,action,created_at) VALUES($1,$2,$3,$4,$5,$6)`,
 		receipt.Key, receipt.Fingerprint, receipt.PostID, receipt.Version, receipt.Action, receipt.CreatedAt); err != nil {
+		return content.SubmissionResult{}, err
+	}
+	if err := r.checkSnippetDraftAuthority(ctx, tx, request, receipt, false); err != nil {
 		return content.SubmissionResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {

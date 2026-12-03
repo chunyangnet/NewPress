@@ -3,31 +3,42 @@ import { $ } from './home-dom';
 
 export function initHomeFeedLoader(load: HomeLoad): void {
   const feedLinks = '#latest .home-filters a, #latest .home-sort-links a, #latest .home-view-switch a, #latest .pagination a';
-  let feedIntent: HTMLAnchorElement | null | undefined;
+  // Fixed status markup belongs to the document. A custom template without it
+  // retains ordinary links, including when optional code cannot be downloaded.
+  const status = $('[data-home-feed-error]');
+  if (!status) return;
+  let feedIntent: object | null | undefined;
+  const clear = () => {
+    feedIntent = null;
+    status.hidden = true;
+    $('#latest')?.removeAttribute('aria-busy');
+  };
   document.addEventListener('click', async (event) => {
-    if (window.ChunnelHomeFeedReady || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>(feedLinks);
     if (!link || (link.target && link.target !== '_self') || link.hasAttribute('download')) return;
     const url = new URL(link.href, location.href);
     if (url.origin !== location.origin || url.pathname !== '/') return;
+    // The runtime may initialize before its script load callback. A new action
+    // already belongs to it and must retire any older pending replay.
+    if (window.ChunnelHomeFeedReady) { if (feedIntent) clear(); return; }
     event.preventDefault();
-    feedIntent = link;
+    clear();
+    const intent = {}; feedIntent = intent;
     $('#latest')?.setAttribute('aria-busy', 'true');
     try {
       await load('chunnel-home-feed.js', () => window.ChunnelHomeFeedReady);
-      if (feedIntent !== link || !link.isConnected) return;
-      feedIntent = null;
-      $('#latest')?.removeAttribute('aria-busy');
-      link.click();
+      if (feedIntent !== intent) return;
+      clear();
+      if (link.isConnected) link.click();
     } catch {
-      if (feedIntent === link) {
-        feedIntent = null;
-        const panel = $('#latest');
-        panel?.removeAttribute('aria-busy');
-        if (panel) window.ChunnelScroll?.error(panel, '列表切换暂时不可用，请再次点击重试。');
+      if (feedIntent === intent) {
+        clear();
+        if (window.Chunnel?.showToast) window.Chunnel.showToast(status.textContent || '', 'error');
+        else status.hidden = false;
       }
     }
   });
-  window.addEventListener('pagehide', () => { feedIntent = null; });
+  window.addEventListener('pagehide', clear);
 
 }

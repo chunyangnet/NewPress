@@ -582,7 +582,9 @@ func (m *Market) InstallWithProgress(ctx context.Context, slug, digest string, p
 	if err := WritePrivate(filepath.Join(prepared, ".official.json"), release); err != nil {
 		return err
 	}
-	m.manager.mu.Lock()
+	if err := m.manager.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer m.manager.mu.Unlock()
 	target := filepath.Join(m.manager.root, slug)
 	if _, err := packagefs.LstatNoSymlink(target); !os.IsNotExist(err) {
@@ -608,7 +610,9 @@ func (m *Market) Update(ctx context.Context, slug, digest, expected, revision st
 	if err != nil {
 		return err
 	}
-	m.manager.mu.Lock()
+	if err := m.manager.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	target, err := m.manager.captureUpdate(slug, expected, revision)
 	m.manager.mu.Unlock()
 	if err != nil {

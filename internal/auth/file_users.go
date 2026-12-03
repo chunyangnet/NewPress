@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -70,7 +69,7 @@ type userDocument struct {
 // registration codes live in the same private, atomically replaced document.
 type FileUserStore struct {
 	registrationCodes []RegistrationCode
-	mu                sync.RWMutex
+	mu                storeRWMutex
 	path              string
 	audit             *audit.Ledger
 	auditFault        error
@@ -78,6 +77,7 @@ type FileUserStore struct {
 	nextRoleID        int64
 	roles             map[string]Role
 	users             map[int64]storedUser
+	referralOwners    map[string]int64 // Derived code hash -> owner; zero marks an ambiguous legacy code.
 	accessTokens      map[string]AccessToken
 	updatedAt         time.Time
 }
@@ -90,6 +90,7 @@ func NewFileUserStore(path string, ledgers ...*audit.Ledger) (*FileUserStore, er
 	store := &FileUserStore{
 		path: path, audit: ledger, nextUserID: 1, nextRoleID: 1,
 		roles: make(map[string]Role), users: make(map[int64]storedUser), accessTokens: make(map[string]AccessToken),
+		referralOwners: make(map[string]int64),
 	}
 	if path == "" {
 		return store, nil
@@ -113,6 +114,14 @@ func NewFileUserStore(path string, ledgers ...*audit.Ledger) (*FileUserStore, er
 	}
 	for _, user := range document.Users {
 		store.users[user.ID] = user
+		for _, code := range user.Referral.Codes {
+			hash := RegistrationCodeHash(code.Code)
+			if _, exists := store.referralOwners[hash]; exists {
+				store.referralOwners[hash] = 0
+			} else {
+				store.referralOwners[hash] = user.ID
+			}
+		}
 	}
 	for _, token := range document.AccessTokens {
 		store.accessTokens[token.Hash] = token
@@ -120,8 +129,10 @@ func NewFileUserStore(path string, ledgers ...*audit.Ledger) (*FileUserStore, er
 	return store, nil
 }
 
-func (store *FileUserStore) Ready(context.Context) error {
-	store.mu.RLock()
+func (store *FileUserStore) Ready(ctx context.Context) error {
+	if err := store.mu.RLockContext(ctx); err != nil {
+		return err
+	}
 	defer store.mu.RUnlock()
 	if store.path == "" {
 		return nil
@@ -130,7 +141,7 @@ func (store *FileUserStore) Ready(context.Context) error {
 		return fmt.Errorf("user store audit failure: %w", store.auditFault)
 	}
 	if store.audit != nil {
-		if err := store.audit.Ready(); err != nil {
+		if err := store.audit.ReadyContext(ctx); err != nil {
 			return fmt.Errorf("user store audit is not ready: %w", err)
 		}
 	}
@@ -145,8 +156,10 @@ func (store *FileUserStore) Ready(context.Context) error {
 	return nil
 }
 
-func (store *FileUserStore) EnsureRoles(_ context.Context, roles []Role) error {
-	store.mu.Lock()
+func (store *FileUserStore) EnsureRoles(ctx context.Context, roles []Role) error {
+	if err := store.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer store.mu.Unlock()
 	candidateRoles := cloneRoleMap(store.roles)
 	nextRoleID := store.nextRoleID
@@ -175,7 +188,7 @@ func (store *FileUserStore) EnsureRoles(_ context.Context, roles []Role) error {
 	event := audit.Event{Action: "user.roles.ensure", ObjectType: "role_registry", ObjectID: "all", Actor: "system", Metadata: map[string]any{
 		"changed_roles": changedRoleSlugs(store.roles, candidateRoles), "role_count": len(candidateRoles),
 	}}
-	if err := store.persistCandidate(store.users, candidateRoles, store.nextUserID, nextRoleID, updatedAt, &event); err != nil {
+	if err := store.persistCandidate(ctx, store.users, candidateRoles, store.nextUserID, nextRoleID, updatedAt, &event); err != nil {
 		return err
 	}
 	store.roles = candidateRoles
@@ -184,8 +197,10 @@ func (store *FileUserStore) EnsureRoles(_ context.Context, roles []Role) error {
 	return nil
 }
 
-func (store *FileUserStore) CountManagedUsers(context.Context) (int, error) {
-	store.mu.RLock()
+func (store *FileUserStore) CountManagedUsers(ctx context.Context) (int, error) {
+	if err := store.mu.RLockContext(ctx); err != nil {
+		return 0, err
+	}
 	defer store.mu.RUnlock()
 	count := 0
 	for _, user := range store.users {
@@ -196,9 +211,11 @@ func (store *FileUserStore) CountManagedUsers(context.Context) (int, error) {
 	return count, nil
 }
 
-func (store *FileUserStore) FindUserByLogin(_ context.Context, login string) (User, error) {
+func (store *FileUserStore) FindUserByLogin(ctx context.Context, login string) (User, error) {
 	login = strings.ToLower(strings.TrimSpace(login))
-	store.mu.RLock()
+	if err := store.mu.RLockContext(ctx); err != nil {
+		return User{}, err
+	}
 	defer store.mu.RUnlock()
 	for _, user := range store.users {
 		if user.Status == UserStatusSystem {
@@ -211,9 +228,21 @@ func (store *FileUserStore) FindUserByLogin(_ context.Context, login string) (Us
 	return User{}, ErrUserNotFound
 }
 
-func (store *FileUserStore) GetUser(_ context.Context, id int64) (User, error) {
-	store.mu.RLock()
+func (store *FileUserStore) GetUser(ctx context.Context, id int64) (User, error) {
+	if err := ctx.Err(); err != nil {
+		return User{}, err
+	}
+	if locked, _ := ctx.Value(lockedUserReadKey{}).(*FileUserStore); locked == store {
+		return store.getUserLocked(id)
+	}
+	if err := store.mu.RLockContext(ctx); err != nil {
+		return User{}, err
+	}
 	defer store.mu.RUnlock()
+	return store.getUserLocked(id)
+}
+
+func (store *FileUserStore) getUserLocked(id int64) (User, error) {
 	user, ok := store.users[id]
 	if !ok || user.Status == UserStatusSystem {
 		return User{}, ErrUserNotFound
@@ -221,12 +250,14 @@ func (store *FileUserStore) GetUser(_ context.Context, id int64) (User, error) {
 	return store.userLocked(user), nil
 }
 
-func (store *FileUserStore) ListUsers(_ context.Context, query UserQuery) (UserList, error) {
+func (store *FileUserStore) ListUsers(ctx context.Context, query UserQuery) (UserList, error) {
 	normalized, err := NormalizeUserQuery(query)
 	if err != nil {
 		return UserList{}, err
 	}
-	store.mu.RLock()
+	if err := store.mu.RLockContext(ctx); err != nil {
+		return UserList{}, err
+	}
 	defer store.mu.RUnlock()
 	statusCounts := map[string]int{UserStatusActive: 0, UserStatusSuspended: 0}
 	roleCounts := make(map[string]int, len(store.roles))
@@ -279,8 +310,10 @@ func (store *FileUserStore) ListUsers(_ context.Context, query UserQuery) (UserL
 	return UserList{Items: items, Total: total, StatusCounts: statusCounts, RoleCounts: roleCounts}, nil
 }
 
-func (store *FileUserStore) ListRoles(context.Context) ([]Role, error) {
-	store.mu.RLock()
+func (store *FileUserStore) ListRoles(ctx context.Context) ([]Role, error) {
+	if err := store.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer store.mu.RUnlock()
 	counts := make(map[string]int, len(store.roles))
 	for _, user := range store.users {
@@ -301,7 +334,7 @@ func (store *FileUserStore) ListRoles(context.Context) ([]Role, error) {
 	return roles, nil
 }
 
-func (store *FileUserStore) CreateUser(_ context.Context, mutation UserMutation, input UserInput, passwordHash string) (User, error) {
+func (store *FileUserStore) CreateUser(ctx context.Context, mutation UserMutation, input UserInput, passwordHash string) (User, error) {
 	normalized, fields := NormalizeUserInput(input)
 	if len(fields) > 0 {
 		return User{}, &UserValidationError{Fields: fields}
@@ -309,7 +342,9 @@ func (store *FileUserStore) CreateUser(_ context.Context, mutation UserMutation,
 	if err := ValidatePasswordHash(passwordHash); err != nil {
 		return User{}, &UserValidationError{Fields: map[string]string{"password": "密码哈希格式不正确"}}
 	}
-	store.mu.Lock()
+	if err := store.mu.LockContext(ctx); err != nil {
+		return User{}, err
+	}
 	defer store.mu.Unlock()
 	if err := store.validateRolesLocked(normalized.RoleSlugs); err != nil {
 		return User{}, err
@@ -344,8 +379,7 @@ func (store *FileUserStore) CreateUser(_ context.Context, mutation UserMutation,
 	if normalized.PhoneVerified && normalized.Phone != "" {
 		user.PhoneVerifiedAt = &now
 	}
-	candidateUsers := cloneStoredUsers(store.users)
-	candidateUsers[user.ID] = user
+	candidateUsers := map[int64]storedUser{user.ID: user}
 	if err := store.applyReferral(candidateUsers, user.ID, normalized, now); err != nil {
 		return User{}, err
 	}
@@ -359,22 +393,26 @@ func (store *FileUserStore) CreateUser(_ context.Context, mutation UserMutation,
 	if err != nil {
 		return User{}, err
 	}
-	if err := store.persistCandidateWithCodes(candidateUsers, store.roles, store.nextUserID+1, store.nextRoleID, updatedAt, &event, store.accessTokens, candidateCodes); err != nil {
+	if err := store.persistCandidateWithUserChanges(ctx, store.users, store.roles, store.nextUserID+1, store.nextRoleID, updatedAt, &event, store.accessTokens, candidateCodes, candidateUsers); err != nil {
 		return User{}, err
 	}
 	store.registrationCodes = candidateCodes
-	store.users = candidateUsers
+	for id, changed := range candidateUsers {
+		store.users[id] = changed
+	}
 	store.nextUserID++
 	store.updatedAt = updatedAt
 	return store.userLocked(user), nil
 }
 
-func (store *FileUserStore) UpdateUser(_ context.Context, id int64, mutation UserMutation, input UserInput) (User, error) {
+func (store *FileUserStore) UpdateUser(ctx context.Context, id int64, mutation UserMutation, input UserInput) (User, error) {
 	normalized, fields := NormalizeUserInput(input)
 	if len(fields) > 0 {
 		return User{}, &UserValidationError{Fields: fields}
 	}
-	store.mu.Lock()
+	if err := store.mu.LockContext(ctx); err != nil {
+		return User{}, err
+	}
 	defer store.mu.Unlock()
 	current, ok := store.users[id]
 	if !ok || current.Status == UserStatusSystem {
@@ -432,7 +470,7 @@ func (store *FileUserStore) UpdateUser(_ context.Context, id int64, mutation Use
 	event := audit.Event{Action: "user.updated", ObjectType: "user", ObjectID: fmt.Sprint(id), Actor: normalizedAuditActor(mutation.Actor, "system"), Metadata: map[string]any{
 		"from_version": mutation.ExpectedVersion, "version": current.Version, "status": current.Status, "role_count": len(current.RoleSlugs),
 	}}
-	if err := store.persistCandidate(candidateUsers, store.roles, store.nextUserID, store.nextRoleID, now, &event); err != nil {
+	if err := store.persistCandidate(ctx, candidateUsers, store.roles, store.nextUserID, store.nextRoleID, now, &event); err != nil {
 		return User{}, err
 	}
 	store.users = candidateUsers
@@ -440,11 +478,13 @@ func (store *FileUserStore) UpdateUser(_ context.Context, id int64, mutation Use
 	return store.userLocked(current), nil
 }
 
-func (store *FileUserStore) UpdateUserPassword(_ context.Context, id int64, mutation UserMutation, passwordHash string) (User, error) {
+func (store *FileUserStore) UpdateUserPassword(ctx context.Context, id int64, mutation UserMutation, passwordHash string) (User, error) {
 	if err := ValidatePasswordHash(passwordHash); err != nil {
 		return User{}, &UserValidationError{Fields: map[string]string{"password": "密码哈希格式不正确"}}
 	}
-	store.mu.Lock()
+	if err := store.mu.LockContext(ctx); err != nil {
+		return User{}, err
+	}
 	defer store.mu.Unlock()
 	current, ok := store.users[id]
 	if !ok || current.Status == UserStatusSystem {
@@ -464,7 +504,7 @@ func (store *FileUserStore) UpdateUserPassword(_ context.Context, id int64, muta
 	event := audit.Event{Action: "user.password_changed", ObjectType: "user", ObjectID: fmt.Sprint(id), Actor: normalizedAuditActor(mutation.Actor, "system"), Metadata: map[string]any{
 		"from_version": mutation.ExpectedVersion, "version": current.Version,
 	}}
-	if err := store.persistCandidate(candidateUsers, store.roles, store.nextUserID, store.nextRoleID, now, &event); err != nil {
+	if err := store.persistCandidate(ctx, candidateUsers, store.roles, store.nextUserID, store.nextRoleID, now, &event); err != nil {
 		return User{}, err
 	}
 	store.users = candidateUsers
@@ -472,8 +512,10 @@ func (store *FileUserStore) UpdateUserPassword(_ context.Context, id int64, muta
 	return store.userLocked(current), nil
 }
 
-func (store *FileUserStore) RecordUserLogin(_ context.Context, id int64, at time.Time) error {
-	store.mu.Lock()
+func (store *FileUserStore) RecordUserLogin(ctx context.Context, id int64, at time.Time) error {
+	if err := store.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer store.mu.Unlock()
 	current, ok := store.users[id]
 	if !ok || current.Status == UserStatusSystem {
@@ -489,7 +531,7 @@ func (store *FileUserStore) RecordUserLogin(_ context.Context, id int64, at time
 	event := audit.Event{Action: "user.login_recorded", ObjectType: "user", ObjectID: fmt.Sprint(id), Actor: normalizedAuditActor(current.Username, "system"), Metadata: map[string]any{
 		"login_recorded": true,
 	}}
-	if err := store.persistCandidate(candidateUsers, store.roles, store.nextUserID, store.nextRoleID, updatedAt, &event); err != nil {
+	if err := store.persistCandidate(ctx, candidateUsers, store.roles, store.nextUserID, store.nextRoleID, updatedAt, &event); err != nil {
 		return err
 	}
 	store.users = candidateUsers
@@ -550,31 +592,63 @@ func (store *FileUserStore) activeAdministratorCountLocked() int {
 	return count
 }
 
-func (store *FileUserStore) persistCandidate(users map[int64]storedUser, roles map[string]Role, nextUserID, nextRoleID int64, updatedAt time.Time, event *audit.Event) error {
-	return store.persistCandidateWithAccess(users, roles, nextUserID, nextRoleID, updatedAt, event, store.accessTokens)
+func (store *FileUserStore) persistCandidate(ctx context.Context, users map[int64]storedUser, roles map[string]Role, nextUserID, nextRoleID int64, updatedAt time.Time, event *audit.Event) error {
+	return store.persistCandidateWithAccess(ctx, users, roles, nextUserID, nextRoleID, updatedAt, event, store.accessTokens)
 }
 
-func (store *FileUserStore) persistCandidateWithAccess(users map[int64]storedUser, roles map[string]Role, nextUserID, nextRoleID int64, updatedAt time.Time, event *audit.Event, tokens map[string]AccessToken) error {
-	return store.persistCandidateWithCodes(users, roles, nextUserID, nextRoleID, updatedAt, event, tokens, store.registrationCodes)
+func (store *FileUserStore) persistCandidateWithAccess(ctx context.Context, users map[int64]storedUser, roles map[string]Role, nextUserID, nextRoleID int64, updatedAt time.Time, event *audit.Event, tokens map[string]AccessToken) error {
+	return store.persistCandidateWithCodes(ctx, users, roles, nextUserID, nextRoleID, updatedAt, event, tokens, store.registrationCodes)
 }
 
-func (store *FileUserStore) persistCandidateWithCodes(users map[int64]storedUser, roles map[string]Role, nextUserID, nextRoleID int64, updatedAt time.Time, event *audit.Event, tokens map[string]AccessToken, codes []RegistrationCode) error {
+func (store *FileUserStore) persistCandidateWithCodes(ctx context.Context, users map[int64]storedUser, roles map[string]Role, nextUserID, nextRoleID int64, updatedAt time.Time, event *audit.Event, tokens map[string]AccessToken, codes []RegistrationCode) error {
+	return store.persistCandidateWithUserChanges(ctx, users, roles, nextUserID, nextRoleID, updatedAt, event, tokens, codes, nil)
+}
+
+func (store *FileUserStore) persistCandidateReplacingUser(ctx context.Context, users map[int64]storedUser, roles map[string]Role, nextUserID, nextRoleID int64, updatedAt time.Time, event *audit.Event, tokens map[string]AccessToken, codes []RegistrationCode, replacement *storedUser) error {
+	var changes map[int64]storedUser
+	if replacement != nil {
+		changes = map[int64]storedUser{replacement.ID: *replacement}
+	}
+	return store.persistCandidateWithUserChanges(ctx, users, roles, nextUserID, nextRoleID, updatedAt, event, tokens, codes, changes)
+}
+
+// Caller holds the user write lock throughout serialization and persistence.
+// Changes contain detached inserted/replaced users; nested data that is modified
+// must be cloned by the caller. Encoding only reads unchanged nested data, so
+// copying every account's roles and OAuth bindings here is unnecessary.
+// Callers publish changes after success; authorization still sees original users.
+func (store *FileUserStore) persistCandidateWithUserChanges(ctx context.Context, users map[int64]storedUser, roles map[string]Role, nextUserID, nextRoleID int64, updatedAt time.Time, event *audit.Event, tokens map[string]AccessToken, codes []RegistrationCode, changes map[int64]storedUser) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if store.path == "" {
-		return nil
+		return store.checkWriteAuthorizationLocked(ctx)
+	}
+	userCount := len(users)
+	for id := range changes {
+		if _, exists := users[id]; !exists {
+			userCount++
+		}
 	}
 	document := userDocument{
 		RegistrationCodes: CloneRegistrationCodes(codes),
 		Schema:            userDocumentSchema, Kind: userDocumentKind, NextUserID: nextUserID, NextRoleID: nextRoleID,
-		UpdatedAt: updatedAt, Roles: make([]Role, 0, len(roles)), Users: make([]storedUser, 0, len(users)),
+		UpdatedAt: updatedAt, Roles: make([]Role, 0, len(roles)), Users: make([]storedUser, 0, userCount),
 	}
 	for _, role := range roles {
 		document.Roles = append(document.Roles, cloneRoles([]Role{role})[0])
 	}
 	sortRoles(document.Roles)
-	for _, user := range users {
-		user.RoleSlugs = append([]string(nil), user.RoleSlugs...)
-		user.OAuthBindings = cloneOAuthBindings(user.OAuthBindings)
+	for id, user := range users {
+		if replacement, exists := changes[id]; exists {
+			user = replacement
+		}
 		document.Users = append(document.Users, user)
+	}
+	for id, user := range changes {
+		if _, exists := users[id]; !exists {
+			document.Users = append(document.Users, user)
+		}
 	}
 	sort.Slice(document.Users, func(left, right int) bool { return document.Users[left].ID < document.Users[right].ID })
 	for _, token := range tokens {
@@ -585,7 +659,7 @@ func (store *FileUserStore) persistCandidateWithCodes(users map[int64]storedUser
 	if err != nil {
 		return err
 	}
-	return store.persistEncoded(encoded, event)
+	return store.persistEncoded(ctx, encoded, event)
 }
 
 func normalizedRole(role Role) (Role, error) {
@@ -859,13 +933,28 @@ func encodeUserDocument(document userDocument) ([]byte, error) {
 	return encoded.Bytes(), nil
 }
 
-func (store *FileUserStore) persistEncoded(encoded []byte, event *audit.Event) error {
+func (store *FileUserStore) persistEncoded(ctx context.Context, encoded []byte, event *audit.Event) error {
 	write := func() error { return writeUserDocumentBytes(store.path, encoded) }
-	if store.audit == nil || event == nil {
+	if store.audit == nil {
+		if err := store.checkWriteAuthorizationLocked(ctx); err != nil {
+			return err
+		}
 		return write()
 	}
-	if _, err := store.audit.ApplyFile(audit.FactUsers, *event, encoded, store.path, write); err != nil {
-		store.auditFault = err
+	if event == nil {
+		return errors.New("audited user mutation requires an event")
+	}
+	var check func() error
+	if guard, _ := ctx.Value(writeAuthorizationKey{}).(func(context.Context) error); guard != nil {
+		// Checked admission validates here and repeats after protocol waits.
+		// An extra pre-check would duplicate file-backed session reads.
+		check = func() error { return store.checkWriteAuthorizationLocked(ctx) }
+	}
+	if _, err := store.audit.ApplyFileCheckedContext(ctx, audit.FactUsers, *event, encoded, store.path, check, write); err != nil {
+		var protocolErr *audit.ApplyError
+		if errors.As(err, &protocolErr) {
+			store.auditFault = err
+		}
 		return err
 	}
 	return nil

@@ -49,7 +49,7 @@ func (m *Manager) TaskSubscriptions(ctx context.Context) ([]pluginjobs.Subscript
 				Epoch: control.Epoch.Token, Since: control.Epoch.StartedAt, ActorID: control.Epoch.ActorID})
 		}
 	} else {
-		installed, err := m.List()
+		installed, err := m.ListContext(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -57,7 +57,7 @@ func (m *Manager) TaskSubscriptions(ctx context.Context) ([]pluginjobs.Subscript
 			if !item.Enabled || !item.Official || item.Error != "" || len(item.Manifest.Hooks["event.deliver.v1"]) != 1 {
 				continue
 			}
-			epoch, err := m.CurrentTaskEpoch(item.Slug)
+			epoch, err := m.CurrentTaskEpochContext(ctx, item.Slug)
 			if errors.Is(err, ErrInactive) {
 				continue
 			}
@@ -71,11 +71,14 @@ func (m *Manager) TaskSubscriptions(ctx context.Context) ([]pluginjobs.Subscript
 		}
 	}
 	sort.Slice(subscriptions, func(i, j int) bool { return subscriptions[i].Plugin < subscriptions[j].Plugin })
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return subscriptions, nil
 }
 
 func (m *Manager) taskClaimScopes(ctx context.Context) ([]pluginjobs.ClaimScope, error) {
-	installed, err := m.List()
+	installed, err := m.ListContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +90,7 @@ func (m *Manager) taskClaimScopes(ctx context.Context) ([]pluginjobs.ClaimScope,
 		if !item.Enabled || !item.Official || item.Error != "" || item.Manifest.Runtime != "wasm/core-v1" {
 			continue
 		}
-		epoch, err := m.CurrentTaskEpoch(item.Slug)
+		epoch, err := m.CurrentTaskEpochContext(ctx, item.Slug)
 		if errors.Is(err, ErrInactive) {
 			continue
 		}
@@ -95,6 +98,9 @@ func (m *Manager) taskClaimScopes(ctx context.Context) ([]pluginjobs.ClaimScope,
 			return nil, err
 		}
 		scopes = append(scopes, pluginjobs.ClaimScope{Plugin: item.Slug, Epoch: epoch.Token})
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return scopes, nil
 }

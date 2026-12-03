@@ -99,12 +99,12 @@ func TestCommentMutationCancellation(t *testing.T) {
 							s.mu.Unlock()
 						}()
 					case "prepared":
-						at := 3
+						at := 5 // Two lock-admission checks precede the existing prepared gate.
 						ctx = &commentReadCancelContext{Context: parent, cancel: cancel, at: at}
 					case "encoded":
-						at := 6
+						at := 8
 						if operation == "ack" {
-							at = 4
+							at = 6
 						}
 						ctx = &commentReadCancelContext{Context: parent, cancel: cancel, at: at}
 					}
@@ -166,19 +166,19 @@ func TestCommentMutationCommittedCancellation(t *testing.T) {
 				before := commentWriteState(t, s)
 				parent, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				at := 5
+				at := 7 // Includes both checks inside the uncontended mutex acquisition.
 				if disk {
-					at = 6
+					at = 8
 				}
 				if operation == "ack" {
-					at = 3
+					at = 5
 					if disk {
-						at = 4
+						at = 6
 					}
 				}
 				ctx := &commentCancelAfterGate{Context: parent, cancel: cancel, at: at}
 				_, err := commentCancelledMutation(ctx, s, c, operation)
-				if err != nil || !errors.Is(parent.Err(), context.Canceled) {
+				if err != nil || !errors.Is(parent.Err(), context.Canceled) || ctx.calls != at {
 					t.Fatal("commit gate did not preserve result", ctx.calls, err, parent.Err())
 				}
 				after := commentWriteState(t, s)

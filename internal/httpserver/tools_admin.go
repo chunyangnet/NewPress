@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -241,7 +242,7 @@ func (s *Server) renderAdminTools(writer http.ResponseWriter, request *http.Requ
 	data.BodyClass = "is-admin is-admin-tools"
 	data.ActiveNav = "account"
 	data.IsAdmin = true
-	data.Admin = s.adminView("tools", principal, readOnly)
+	data.Admin = s.adminViewContext(request.Context(), "tools", principal, readOnly)
 	auditQuery := audit.Query{Limit: adminAuditViewLimit}
 	if len(auditQueries) > 0 {
 		auditQuery = auditQueries[0]
@@ -302,11 +303,16 @@ func (s *Server) toolsView(ctx context.Context, admin adminView, auditQuery audi
 	mode := "local"
 	label := "LOCAL JSON + MEMORY"
 	contentPersistence := "内容与分类当前驻留内存；重启后会按 seed 策略重建"
-	localContentVolatile := true
-	if _, persistent := s.repository.(*content.FileRepository); persistent {
+	localBackupAvailable := false
+	localContentVolatile := s.localContentFile == nil
+	if s.localContentFile != nil {
 		label = "LOCAL PERSISTENT FILES"
-		contentPersistence = "文章、页面、分类、标签、修订与自动保存持久保存在 content.json；重启后继续使用"
-		localContentVolatile = false
+		localBackupAvailable = s.config.DataDir != "" && s.localContentFile.StoredAt(filepath.Join(s.config.DataDir, "content.json"))
+		if localBackupAvailable {
+			contentPersistence = "文章、页面、分类、标签、修订与自动保存持久保存在 content.json；重启后继续使用"
+		} else {
+			contentPersistence = "内容与分类保存在单独的 JSON 文件中，备份和恢复时请单独保存此文件"
+		}
 	}
 	if s.config.DatabaseURL != "" {
 		mode = "postgresql"
@@ -330,7 +336,7 @@ func (s *Server) toolsView(ctx context.Context, admin adminView, auditQuery audi
 	view := adminToolsView{
 		StorageMode: mode, StorageLabel: label, ContentPersistence: contentPersistence,
 		LocalContentVolatile: localContentVolatile, MaxUpload: formatBytes(s.effectiveMaxUploadBytes()),
-		LocalBackupAvailable: mode == "local" && !localContentVolatile,
+		LocalBackupAvailable: mode == "local" && localBackupAvailable,
 		AutoMigrate:          s.config.AutoMigrate, SeedDemo: s.config.SeedDemo,
 		SiteSettingsRevision: siteSettings.Revision, SiteSettingsFields: siteSettings.FieldCount,
 		ThemeSettingsRevision: themeSettings.Revision, ThemeSettingsFields: themeSettingsFieldCount(themeSettings.Groups),
@@ -409,8 +415,8 @@ func (s *Server) buildSupportReport(parent context.Context) supportReport {
 	}
 
 	sessionCount, sessionErr := s.auth.ActiveSessionCountContext(ctx)
-	plugins, pluginsErr := s.plugins.List()
-	themes, themesErr := s.themes.List()
+	plugins, pluginsErr := s.plugins.ListContext(ctx)
+	themes, themesErr := s.themes.ListContext(ctx)
 	activePlugins := 0
 	for _, installed := range plugins {
 		if installed.Enabled && installed.Error == "" {
@@ -449,7 +455,7 @@ func (s *Server) buildSupportReport(parent context.Context) supportReport {
 		Mode: "local", ContentTaxonomy: "memory", IdentityCommentsNavigation: "json_files",
 		Media: "filesystem", Settings: "json_files",
 	}
-	if _, persistent := s.repository.(*content.FileRepository); persistent {
+	if s.localContentFile != nil {
 		storage.ContentTaxonomy = "json_file"
 	}
 	if s.config.DatabaseURL != "" {

@@ -19,7 +19,10 @@ func (r *contentRepository) SaveSnippet(ctx context.Context, id int64, mutation 
 	if err != nil {
 		return content.Snippet{}, err
 	}
-	release, fields := r.usage.hold(r.usage.resolver.Content("", input.ContentSource, body, "/"))
+	release, fields, err := r.usage.holdContext(ctx, r.usage.resolver.Content("", input.ContentSource, body, "/"))
+	if err != nil {
+		return content.Snippet{}, err
+	}
 	defer release()
 	if len(fields) > 0 {
 		return content.Snippet{}, &content.ValidationError{Fields: fields}
@@ -40,7 +43,9 @@ func (r *contentRepository) Submit(ctx context.Context, request content.Submissi
 		return result, err
 	}
 	if g := request.SnippetDraft; g != nil {
-		r.usage.gate.RLock()
+		if err := r.usage.gate.RLockContext(ctx); err != nil {
+			return content.SubmissionResult{}, err
+		}
 		defer r.usage.gate.RUnlock()
 		// Another same-key request can commit between the first receipt lookup
 		// and this preview. Confirm that receipt before reporting a stale source
@@ -64,27 +69,39 @@ func (r *contentRepository) Submit(ctx context.Context, request content.Submissi
 		if plan.Digest != g.Request.Digest {
 			return failedPreview(content.ErrVersionConflict)
 		}
-		if fields := r.usage.validate(r.usage.resolver.Content(plan.CoverURL, plan.ContentHTML, "", contentPath(plan.Type, "snippet-draft-"+request.Key))); len(fields) > 0 {
+		fields, err := r.usage.validateContext(ctx, r.usage.resolver.Content(plan.CoverURL, plan.ContentHTML, "", contentPath(plan.Type, "snippet-draft-"+request.Key)))
+		if err != nil {
+			return content.SubmissionResult{}, err
+		}
+		if len(fields) > 0 {
 			return failedPreview(&content.ValidationError{Fields: fields})
 		}
 		// Submit rebuilds and checks this same digest under the storage lock.
 		return r.Repository.Submit(ctx, request)
 	}
 	if request.Action == "create" || request.MutationAction() == "save" {
-		release, fields := r.hold(request.Input)
+		release, fields, err := r.hold(ctx, request.Input)
+		if err != nil {
+			return content.SubmissionResult{}, err
+		}
 		defer release()
 		if len(fields) > 0 {
 			return content.SubmissionResult{}, &content.ValidationError{Fields: fields}
 		}
 	} else if request.Action == "restore_revision" {
-		r.usage.gate.RLock()
+		if err := r.usage.gate.RLockContext(ctx); err != nil {
+			return content.SubmissionResult{}, err
+		}
 		defer r.usage.gate.RUnlock()
 		revision, err := r.Repository.GetRevision(ctx, request.PostID, request.RevisionID)
 		if err != nil {
 			return content.SubmissionResult{}, err
 		}
 		snapshot := revision.Snapshot
-		fields := r.usage.validate(r.usage.resolver.Content(snapshot.CoverURL, snapshot.ContentSource, snapshot.ContentHTML, contentPath(snapshot.Type, snapshot.Slug)))
+		fields, err := r.usage.validateContext(ctx, r.usage.resolver.Content(snapshot.CoverURL, snapshot.ContentSource, snapshot.ContentHTML, contentPath(snapshot.Type, snapshot.Slug)))
+		if err != nil {
+			return content.SubmissionResult{}, err
+		}
 		if len(fields) > 0 {
 			return content.SubmissionResult{}, &content.ValidationError{Fields: fields}
 		}
@@ -96,7 +113,10 @@ func (r *contentRepository) Submit(ctx context.Context, request content.Submissi
 }
 
 func (r *contentRepository) SaveSeries(ctx context.Context, id int64, mutation content.Mutation, input content.SeriesInput) (content.Series, error) {
-	release, fields := r.usage.hold(r.usage.resolver.Content(input.CoverURL, "", "", "/series/"+input.Slug+"/"))
+	release, fields, err := r.usage.holdContext(ctx, r.usage.resolver.Content(input.CoverURL, "", "", "/series/"+input.Slug+"/"))
+	if err != nil {
+		return content.Series{}, err
+	}
 	defer release()
 	if len(fields) > 0 {
 		return content.Series{}, &content.ValidationError{Fields: fields}
@@ -104,8 +124,8 @@ func (r *contentRepository) SaveSeries(ctx context.Context, id int64, mutation c
 	return r.Repository.SaveSeries(ctx, id, mutation, input)
 }
 
-func (r *contentRepository) hold(input content.PostInput) (func(), map[string]string) {
-	return r.usage.hold(r.usage.resolver.Content(input.CoverURL, input.ContentSource, "", contentPath(input.Type, input.Slug)))
+func (r *contentRepository) hold(ctx context.Context, input content.PostInput) (func(), map[string]string, error) {
+	return r.usage.holdContext(ctx, r.usage.resolver.Content(input.CoverURL, input.ContentSource, "", contentPath(input.Type, input.Slug)))
 }
 
 // previewImport runs with the media gate held. Retained import identities do
@@ -125,18 +145,26 @@ func (r *contentRepository) previewImport(ctx context.Context, batch content.Imp
 			links[field] = append(links[field], items...)
 		}
 	}
-	if fields := r.usage.validate(links); len(fields) > 0 {
+	fields, err := r.usage.validateContext(ctx, links)
+	if err != nil {
+		return content.ImportPlan{}, err
+	}
+	if len(fields) > 0 {
 		return content.ImportPlan{}, &content.ValidationError{Fields: fields}
 	}
 	return plan, nil
 }
 func (r *contentRepository) PreviewImport(ctx context.Context, batch content.ImportBatch) (content.ImportPlan, error) {
-	r.usage.gate.RLock()
+	if err := r.usage.gate.RLockContext(ctx); err != nil {
+		return content.ImportPlan{}, err
+	}
 	defer r.usage.gate.RUnlock()
 	return r.previewImport(ctx, batch)
 }
 func (r *contentRepository) ApplyImport(ctx context.Context, batch content.ImportBatch, revision string) (content.ImportPlan, error) {
-	r.usage.gate.RLock()
+	if err := r.usage.gate.RLockContext(ctx); err != nil {
+		return content.ImportPlan{}, err
+	}
 	defer r.usage.gate.RUnlock()
 	if _, err := r.previewImport(ctx, batch); err != nil {
 		return content.ImportPlan{}, err
@@ -147,7 +175,10 @@ func (r *contentRepository) ApplyImport(ctx context.Context, batch content.Impor
 }
 
 func (r *contentRepository) Create(ctx context.Context, input content.PostInput) (content.Post, error) {
-	release, fields := r.hold(input)
+	release, fields, err := r.hold(ctx, input)
+	if err != nil {
+		return content.Post{}, err
+	}
 	defer release()
 	if err := ctx.Err(); err != nil {
 		return content.Post{}, err
@@ -159,7 +190,10 @@ func (r *contentRepository) Create(ctx context.Context, input content.PostInput)
 }
 
 func (r *contentRepository) Update(ctx context.Context, id int64, mutation content.Mutation, input content.PostInput) (content.Post, error) {
-	release, fields := r.hold(input)
+	release, fields, err := r.hold(ctx, input)
+	if err != nil {
+		return content.Post{}, err
+	}
 	defer release()
 	if err := ctx.Err(); err != nil {
 		return content.Post{}, err
@@ -171,7 +205,9 @@ func (r *contentRepository) Update(ctx context.Context, id int64, mutation conte
 }
 
 func (r *contentRepository) RestoreRevision(ctx context.Context, id, revisionID int64, mutation content.Mutation) (content.Post, error) {
-	r.usage.gate.RLock()
+	if err := r.usage.gate.RLockContext(ctx); err != nil {
+		return content.Post{}, err
+	}
 	defer r.usage.gate.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return content.Post{}, err
@@ -181,7 +217,10 @@ func (r *contentRepository) RestoreRevision(ctx context.Context, id, revisionID 
 		return content.Post{}, err
 	}
 	snapshot := revision.Snapshot
-	fields := r.usage.validate(r.usage.resolver.Content(snapshot.CoverURL, snapshot.ContentSource, snapshot.ContentHTML, contentPath(snapshot.Type, snapshot.Slug)))
+	fields, err := r.usage.validateContext(ctx, r.usage.resolver.Content(snapshot.CoverURL, snapshot.ContentSource, snapshot.ContentHTML, contentPath(snapshot.Type, snapshot.Slug)))
+	if err != nil {
+		return content.Post{}, err
+	}
 	if len(fields) > 0 {
 		return content.Post{}, &content.ValidationError{Fields: fields}
 	}
@@ -190,7 +229,10 @@ func (r *contentRepository) RestoreRevision(ctx context.Context, id, revisionID 
 
 func (r *contentRepository) SaveAutosave(ctx context.Context, autosave content.Autosave) (content.Autosave, error) {
 	snapshot := autosave.Snapshot
-	release, fields := r.usage.hold(r.usage.resolver.Content(snapshot.CoverURL, snapshot.ContentSource, snapshot.ContentHTML, contentPath(snapshot.Type, snapshot.Slug)))
+	release, fields, err := r.usage.holdContext(ctx, r.usage.resolver.Content(snapshot.CoverURL, snapshot.ContentSource, snapshot.ContentHTML, contentPath(snapshot.Type, snapshot.Slug)))
+	if err != nil {
+		return content.Autosave{}, err
+	}
 	defer release()
 	if err := ctx.Err(); err != nil {
 		return content.Autosave{}, err
@@ -217,7 +259,10 @@ func (r *navigationStore) fields(items []navigation.ItemInput) assetref.Fields {
 }
 
 func (r *navigationStore) ReplaceItems(ctx context.Context, id int64, mutation navigation.Mutation, items []navigation.ItemInput) (navigation.Menu, error) {
-	release, fields := r.usage.hold(r.fields(items))
+	release, fields, err := r.usage.holdContext(ctx, r.fields(items))
+	if err != nil {
+		return navigation.Menu{}, err
+	}
 	defer release()
 	if err := ctx.Err(); err != nil {
 		return navigation.Menu{}, err
@@ -233,7 +278,10 @@ func (r *navigationStore) ReplaceAll(ctx context.Context, mutation navigation.Re
 	for _, menu := range menus {
 		links["items"] = append(links["items"], r.fields(menu.Items)["items"]...)
 	}
-	release, fields := r.usage.hold(links)
+	release, fields, err := r.usage.holdContext(ctx, links)
+	if err != nil {
+		return navigation.Snapshot{}, err
+	}
 	defer release()
 	if err := ctx.Err(); err != nil {
 		return navigation.Snapshot{}, err

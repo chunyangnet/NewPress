@@ -76,14 +76,17 @@ func TestFrontendPageResourceAndLandmarkContract(t *testing.T) {
 			if test.reader && !strings.Contains(body, "chunnel-series.css") {
 				t.Error("article must retain its series styles when components add a body class")
 			}
-			if !strings.Contains(body, "chunnel-color-mode.css") || !strings.Contains(body, "data-color-mode-control") {
+			if (test.path != "/" && !strings.Contains(body, "chunnel-color-mode.css")) || !strings.Contains(body, "data-color-mode-control") {
 				t.Error("page must expose shared appearance styles and controls")
 			}
 			if test.path != "/" && !strings.Contains(body, "chunnel-color-mode.js") {
 				t.Error("page is missing the pre-paint appearance controller")
 			}
 			if test.path == "/" {
-				if !strings.Contains(body, "chunnel-home.css") || !strings.Contains(body, "chunnel-home.js") {
+				if strings.Contains(body, "chunnel-color-mode.css") {
+					t.Error("home must use the appearance styles in its compiled route sheet")
+				}
+				if !strings.Contains(body, "data-home-styles") || !strings.Contains(body, "chunnel-home-consent.js") {
 					t.Error("home must load its compiled route assets")
 				}
 				for _, eager := range []string{"chunnel-home-features.js", "chunnel-home-search.js", "chunnel-ui.css", "chunnel-pages.css", "chunnel-experience.js", "chunnel-motion.js", "chunnel-foundation.css"} {
@@ -157,9 +160,9 @@ func TestHomepageResourceBudget(t *testing.T) {
 				t.Fatalf("home: HTTP %d", response.Code)
 			}
 			body := noscript.ReplaceAllString(response.Body.String(), "")
-			entry := "chunnel-home.js"
+			entry := "chunnel-home-consent.js"
 			if style == "liquid-glass" {
-				entry = "chunnel-home-glass.js"
+				entry = "chunnel-home-glass-consent.js"
 			}
 			if !strings.Contains(body, "/js/"+entry+"?v=") {
 				t.Fatalf("%s must load %s", style, entry)
@@ -207,7 +210,10 @@ func TestHomepageResourceBudget(t *testing.T) {
 						}
 						size = compressed.Len()
 					}
-					if strings.Contains(path, "/css/cookie-consent.css?") || strings.Contains(path, "/js/cookie-consent.js?") {
+					if increment := homepageBundledConsentBytes(t, handler, path, size); increment > 0 {
+						consentTotal += increment
+						total += size - increment
+					} else if strings.Contains(path, "/css/cookie-consent.css?") || strings.Contains(path, "/js/cookie-consent.js?") {
 						consentTotal += size
 					} else if strings.Contains(path, "/js/newpress-feedback-loader.js") {
 						feedbackTotal += size
@@ -219,13 +225,48 @@ func TestHomepageResourceBudget(t *testing.T) {
 				if total >= group.limit {
 					t.Errorf("%s exceeds homepage budget: %d >= %d", group.name, total, group.limit)
 				}
-				if group.name == "JS" && (feedbackTotal == 0 || feedbackTotal >= 1536) {
+				bundledFeedback := feedbackBundle.MatchString(body)
+				if group.name == "JS" && ((!bundledFeedback && feedbackTotal == 0) || feedbackTotal >= 1536) {
 					t.Errorf("feedback bridge must fit its 1.5 KiB allowance: %d", feedbackTotal)
 				}
-				if consentTotal == 0 || consentTotal >= 2*1024 {
+				bundledConsent := group.name != "JS" && strings.Contains(body, "-consent.css")
+				// Bundled CSS is already included in total and receives no extra allowance.
+				if (!bundledConsent && consentTotal == 0) || consentTotal >= 2*1024 {
 					t.Errorf("%s consent resources missing or exceed their 2 KiB budget: %d", group.name, consentTotal)
 				}
 			}
 		})
 	}
+}
+
+// Preserve the legacy shell + optional-consent ceilings after bundling. The
+// increment is the difference between the two actual deployment responses;
+// shell + increment still equals every downloaded byte. The aggregate DESIGN
+// check measures the combined entry directly and never uses this allocation.
+func homepageBundledConsentBytes(t *testing.T, handler http.Handler, target string, combined int) int {
+	t.Helper()
+	if !strings.Contains(target, "-consent.js?") {
+		return 0
+	}
+	target = strings.Replace(target, "-consent.js?", ".js?", 1)
+	response := serveCookieRequest(handler, http.MethodGet, "https://example.test"+target, nil, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("homepage without consent: HTTP %d", response.Code)
+	}
+	var compressed bytes.Buffer
+	writer, err := gzip.NewWriterLevel(&compressed, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = writer.Write(response.Body.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	increment := combined - compressed.Len()
+	if increment <= 0 {
+		t.Fatalf("consent entry has no measurable consent code: %d", increment)
+	}
+	return increment
 }

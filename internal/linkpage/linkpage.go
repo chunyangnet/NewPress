@@ -114,7 +114,7 @@ func NormalizeURL(raw string) (string, error) {
 	}
 	u, e := safehttp.ValidateURL(raw)
 	if e != nil {
-		return "", e
+		return "", ErrInvalid
 	}
 	host := strings.ToLower(u.Hostname())
 	if !strings.Contains(host, ".") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".localhost") {

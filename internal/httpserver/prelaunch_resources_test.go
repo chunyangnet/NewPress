@@ -74,6 +74,9 @@ func TestPrelaunchPageResourceBudgets(t *testing.T) {
 				if page.path == "/" && (strings.Contains(target, "/css/cookie-consent.css?") || strings.Contains(target, "/js/cookie-consent.js?")) {
 					consentSizes[kind] += compressed.Len()
 				}
+				if page.path == "/" {
+					consentSizes[kind] += homepageBundledConsentBytes(t, handler, target, compressed.Len())
+				}
 				raw[kind] += asset.Body.Len()
 				count++
 			}
@@ -81,13 +84,15 @@ func TestPrelaunchPageResourceBudgets(t *testing.T) {
 			if page.path == "/" {
 				for _, kind := range []string{"CSS", "JS"} {
 					t.Logf("%s: shell=%d B; consent=%d B", kind, sizes[kind]-consentSizes[kind], consentSizes[kind])
-					if consentSizes[kind] == 0 || consentSizes[kind] >= 2*1024 {
+					bundledConsent := kind == "CSS" && strings.Contains(body, "-consent.css")
+					// A combined homepage sheet stays fully within sizes["CSS"].
+					if (!bundledConsent && consentSizes[kind] == 0) || consentSizes[kind] >= 2*1024 {
 						t.Errorf("%s consent resources missing or exceed their 2 KiB budget: %d", kind, consentSizes[kind])
 					}
 				}
 			}
 			t.Logf("shared feedback bridge=%d B (included in total JS, separate 1.5 KiB allowance)", feedbackBytes)
-			if feedbackBytes == 0 || feedbackBytes >= 1536 {
+			if (!feedbackBundle.MatchString(body) && feedbackBytes == 0) || feedbackBytes >= 1536 {
 				t.Errorf("feedback bridge missing or over budget: %d", feedbackBytes)
 			}
 			if sizes["CSS"]-consentSizes["CSS"] >= page.css || sizes["JS"]-consentSizes["JS"]-feedbackBytes >= page.js {

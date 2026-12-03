@@ -4,13 +4,14 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { transform } from 'esbuild';
-import { minify as compressJavaScript } from 'terser';
 import { PurgeCSS } from 'purgecss';
 import { motionCSS } from './motion.mjs';
-import { splitHomeOverlays } from './home_resources.mjs';
+import { splitHomeOverlays, splitHomeSearch, splitHomeReading, splitCookieDialog, deduplicateHomeCSS, pruneHomeLegacy, pruneOtherHomeStyle } from './home_resources.mjs';
+import { minifyHomeCSS } from './home_css_minify.mjs';
+import { minifyHomeJavaScript } from './home_js_minify.mjs';
 import { buildIconSprite } from './build_icons.mjs';
 import './build_core_ui.mjs';
-import { frontendEntries, compileFrontendEntry, browserTargets } from './frontend_entries.mjs';
+import { frontendEntries, compileFrontendEntry, compileHomeEntry, browserTargets } from './frontend_entries.mjs';
 import { buildIndependentEntries } from './theme_entries.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -24,10 +25,7 @@ const products = new Map();
 const minify = async (source, loader) => banner + (await transform(source, {
   loader, minify: true, target: ['chrome100', 'firefox110', 'safari16'], legalComments: 'none', charset: 'utf8',
 })).code;
-// Composite resources compile their shared entries from the same TS sources.
-const sharedScriptSources = new Map();
 products.set('assets/css/chunnel-color-mode.css', await minify(await read('assets/css/chunnel-color-mode.source.css'), 'css'));
-const colorMode = (await compileFrontendEntry('color-mode', { minify: false })).code;
 products.set('assets/css/chunnel-navigation-badges.css', await minify(await read('assets/css/chunnel-navigation-badges.source.css'), 'css'));
 const articleBadges = await readFile(resolve(root, 'internal/coreui/assets/css/newpress-article-badges.source.css'), 'utf8');
 products.set('assets/css/chunnel-article-badges.css', await minify(articleBadges, 'css'));
@@ -65,7 +63,7 @@ const contentFiles = [
   ...['header', 'footer', 'navigation', 'interaction-hub', 'oauth-logos', 'icons', 'color-mode', 'home-modules', 'home-creative', 'content-pagination'].map((name) => `templates/partials/${name}.html`),
 ];
 const content = await Promise.all(contentFiles.map(async (path) => ({ raw: await read(path), extension: path.split('.').at(-1) })));
-for (const entry of ['shell', 'mobile-nav', 'search', 'interactions', 'interaction-notices', 'emoji', 'emoji-editor']) {
+for (const entry of ['shell', 'mobile-nav', 'search-controller', 'interactions', 'interaction-notices', 'emoji', 'emoji-editor']) {
   content.push({ raw: await readFile(resolve(root, `frontend/shared/${entry}.ts`), 'utf8'), extension: 'ts' });
 }
 for (const name of ['home', 'home-features-loader', 'home-search-loader', 'home-session', 'home-feed-loader']) {
@@ -83,6 +81,9 @@ const common = (await Promise.all(cssFiles.map((name) => read(`assets/css/${name
 const homeInputs = (await read('assets/css/chunnel-inputs.css')).replaceAll(', [data-choice]', '');
 const foundation = await read('assets/css/chunnel-foundation.source.css') + '\n' + motionCSS;
 const homePortal = await read('assets/css/chunnel-home-portal.source.css');
+const homeColorMode = pruneHomeLegacy(await read('assets/css/chunnel-color-mode.source.css'));
+const homeConsent = splitCookieDialog(await read('assets/css/cookie-consent.source.css'));
+products.set('assets/css/cookie-dialog.css', await minify(homeConsent.overlays, 'css'));
 const homePurge = {
   content,
   // Provider IDs are supplied by backend settings, so their color attributes
@@ -115,34 +116,39 @@ for (const glass of [false, true]) {
   // browser validation cannot be inferred from template text.
   // All portal rules belong to this route, including configurable/device states.
   // Append after pruning legacy pagination so shared drawers keep their styling.
-  const { initial, overlays } = splitHomeOverlays(result.css + '\n' + homePortal + '\n' + homeSkin.css);
-  products.set(`assets/css/chunnel-home${glass ? '-glass' : ''}.css`, await minify(initial, 'css'));
+  const { initial, overlays } = splitHomeOverlays(pruneHomeLegacy(result.css + '\n' + homePortal + '\n' + homeSkin.css));
+  const search = splitHomeSearch(initial);
+  const reading = splitHomeReading(search.initial);
+  // Home shares the compression dictionary with its appearance controls. Saved
+  // settings contain :root variables only; the explicit html[data-theme] dark
+  // and forced-color selectors retain precedence over that later palette.
+  // SSR picks one complete sheet. Optional blocks share its compression
+  // dictionary when enabled, and contribute no request or bytes when absent.
+  for (const withReading of [false, true]) for (const withConsent of [false, true]) {
+    const suffix = (glass ? '-glass' : '') + (withReading ? '-reading' : '') + (withConsent ? '-consent' : '');
+    const css = (withReading ? search.initial : reading.initial) + (withConsent ? '\n' + homeConsent.initial : '') + '\n' + homeColorMode;
+    const filename = `chunnel-home${suffix}.css`;
+    const partitioned = deduplicateHomeCSS(await minify(pruneOtherHomeStyle(css, glass ? 'liquid-glass' : 'classic'), 'css'));
+    products.set(`assets/css/${filename}`, banner + await minifyHomeCSS(partitioned, filename) + '\n');
+  }
+  products.set(`assets/css/chunnel-home-search${glass ? '-glass' : ''}.css`, await minify(search.overlays, 'css'));
   products.set(`assets/css/chunnel-home-overlays${glass ? '-glass' : ''}.css`, await minify(overlays, 'css'));
 }
-const shell = (await compileFrontendEntry('shell', { minify: false })).code;
-const scroll = (await compileFrontendEntry('scroll', { minify: false })).code;
-const navigation = (await compileFrontendEntry('mobile-nav', { minify: false })).code;
-const home = (await compileFrontendEntry('home-controller', { minify: false })).code;
-const time = (await compileFrontendEntry('site-time', { minify: false })).code;
-
-
-for (const glass of [false, true]) {
-  const shared = shell + (glass ? '\n' + navigation : '');
-  const suffix = glass ? '-glass' : '';
+for (const consent of [false, true]) for (const glass of [false, true]) {
+  const { filename, code: home } = await compileHomeEntry(glass, consent);
   // Resolve appearance before first paint; bind homepage controls once the DOM exists.
   // Sharing one compressed entry keeps glass + appearance within the existing budget.
-  const compiled = (await transform(colorMode + '\ndocument.addEventListener("DOMContentLoaded", () => {\n' + scroll + '\n' + shared + '\n' + home + '\n}, { once: true });', {
+  // Scroll transactions belong to explicit feed/dialog interactions. Ordinary
+  // document navigation already uses the browser's native scroll restoration.
+  const compiled = (await transform(home, {
     loader: 'js', target: browserTargets, legalComments: 'none', charset: 'utf8',
   })).code;
-  // The homepage has a strict 7 KiB gzip budget. Compress the combined program
-  // once after esbuild's browser-target lowering; property names and unsafe transforms
+  // Compress the combined program after esbuild's browser-target lowering.
+  // DESIGN.md counts every initial dependency toward 5 KiB, including the
+  // consent. Core bridges share this entry. Property mangling and unsafe transforms
   // stay disabled so DOM and public API contracts retain their original meaning.
-  const compressed = await compressJavaScript(compiled, {
-    ecma: 2022, compress: { passes: 1 }, mangle: true,
-    format: { comments: false, ascii_only: false },
-  });
-  if (!compressed.code) throw new Error(`Homepage compression produced no code: ${suffix || 'classic'}`);
-  products.set(`assets/js/chunnel-home${suffix}.js`, banner + compressed.code + '\n');
+  const compressed = await minifyHomeJavaScript(compiled);
+  products.set(`assets/js/${filename}`, banner + compressed);
 }
 // Shared picker scripts come from the TS manifest; the two CSS copies still
 // share the existing source-equality check until their separate consolidation.
@@ -153,19 +159,6 @@ for (const [asset, extension] of [['chunnel-selects.css', 'css'], ['chunnel-choi
   }
   products.set(`assets/${extension}/${asset}`, await minify(sharedSource, extension));
 }
-const client = (await compileFrontendEntry('newpress-client', { minify: false })).code;
-for (const [asset, entry] of [['chunnel', 'chunnel'], ['chunnel-emoji', 'emoji'], ['chunnel-emoji-editor', 'emoji-editor']]) {
-  sharedScriptSources.set(asset, (await compileFrontendEntry(entry, { minify: false })).code);
-}
-sharedScriptSources.set('chunnel-motion', (await compileFrontendEntry('motion', { minify: false })).code);
-sharedScriptSources.set('chunnel-engagement', (await compileFrontendEntry('engagement', { minify: false })).code);
-sharedScriptSources.set('chunnel-interactions', (await compileFrontendEntry('interactions', { minify: false })).code);
-sharedScriptSources.set('chunnel-experience', (await compileFrontendEntry('experience', { minify: false })).code);
-sharedScriptSources.set('chunnel-currency-shared', (await compileFrontendEntry('currency-shared', { minify: false })).code);
-sharedScriptSources.set('chunnel-home-widgets', (await compileFrontendEntry('home-widgets', { minify: false })).code);
-const features = (await Promise.all(['chunnel-motion', 'chunnel', 'chunnel-emoji-editor', 'chunnel-emoji', 'chunnel-interactions', 'chunnel-engagement', 'chunnel-experience', 'chunnel-currency-shared', 'chunnel-home-widgets'].map((name) => sharedScriptSources.get(name) ?? read(`assets/js/${name}.js`)))).join('\n');
-products.set('assets/js/chunnel-home-features.js', await minify(`if (!window.ChunnelHomeFeaturesReady) { window.ChunnelHome?.stop();\n${client}\n${time}\n${features}\nwindow.ChunnelHomeFeaturesReady = true; }`, 'js'));
-
 for (const [path, value] of products) {
   const gzip = gzipSync(value, { level: 5 }).length;
   console.log(`${path}: ${Buffer.byteLength(value)} B / gzip ${gzip} B`);

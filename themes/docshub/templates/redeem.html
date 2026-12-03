@@ -1,0 +1,8 @@
+{{define "content"}}
+<section class="redeem-room shell" aria-labelledby="redeem-page-heading">
+  <nav aria-label="当前位置"><a href="/account/">个人中心</a><span aria-hidden="true"> / </span><span aria-current="page">兑换码</span></nav>
+  <h1 id="redeem-page-heading">兑换中心</h1>
+  {{template "redemption-ticket" .}}
+  <a class="redeem-wallet-link" href="/account/?view=wallet">查看我的钱包</a>
+</section>
+{{end}}

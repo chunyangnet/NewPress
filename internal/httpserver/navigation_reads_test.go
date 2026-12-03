@@ -77,6 +77,20 @@ func (r *navigationTermsRepository) ListTerms(ctx context.Context, _ content.Ter
 	return content.TermList{Items: []content.Term{{ID: 1, Taxonomy: content.TaxonomyCategory, Slug: "canonical", Name: "Alias", Count: 1}}}, r.err
 }
 
+// The page layer aborts rendering when the request itself ends; a timeout
+// limited to navigation still leaves the rest of the page available.
+func renderNavigationForReadTest(s *Server, ctx context.Context, path string) (view navigationView, aborted bool) {
+	defer func() {
+		if value := recover(); value != nil {
+			if value != http.ErrAbortHandler {
+				panic(value)
+			}
+			aborted = true
+		}
+	}()
+	return s.baseViewContext(ctx, "Navigation", "", path).Navigation, false
+}
+
 func TestPublicNavigationReadContext(t *testing.T) {
 	for _, change := range []string{"allowed", "cancel-before", "cancel-snapshot", "cancel-terms", "deadline-snapshot", "deadline-terms", "snapshot-error", "terms-error"} {
 		t.Run(change, func(t *testing.T) {
@@ -106,7 +120,10 @@ func TestPublicNavigationReadContext(t *testing.T) {
 			case "terms-error":
 				terms.err = errors.New("PRIVATE-TERMS-READ-DETAIL")
 			}
-			view := s.baseViewContext(ctx, "Navigation", "", "/explore/?category=canonical").Navigation
+			view, aborted := renderNavigationForReadTest(s, ctx, "/explore/?category=canonical")
+			if aborted != (ctx.Err() != nil) {
+				t.Fatalf("page abort=%t with request error %v", aborted, ctx.Err())
+			}
 			if change == "cancel-before" {
 				if store.calls != 0 || terms.calls != 0 {
 					t.Fatal("cancelled view started reads", store.calls, terms.calls)
@@ -142,7 +159,10 @@ func TestPublicNavigationReadHonorsShortDeadline(t *testing.T) {
 	ctx, cancel := context.WithDeadline(t.Context(), deadline)
 	defer cancel()
 	store.after = func(ctx context.Context) { <-ctx.Done() }
-	view := s.baseViewContext(ctx, "Navigation", "", "/").Navigation
+	view, aborted := renderNavigationForReadTest(s, ctx, "/")
+	if !aborted || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("expired page returned: aborted=%t err=%v", aborted, ctx.Err())
+	}
 	if store.calls == 0 {
 		if time.Now().Before(deadline) || len(view.Primary) != 0 {
 			t.Fatal("live navigation skipped its read")
@@ -169,9 +189,10 @@ func TestPublicNavigationReadCancellationInterruptsStore(t *testing.T) {
 		}
 	}
 	var view navigationView
+	var aborted bool
 	go func() {
 		defer close(done)
-		view = s.baseViewContext(ctx, "Navigation", "", "/").Navigation
+		view, aborted = renderNavigationForReadTest(s, ctx, "/")
 	}()
 	defer func() { cancel(); close(stop); <-done }()
 	select {
@@ -185,7 +206,7 @@ func TestPublicNavigationReadCancellationInterruptsStore(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("navigation read did not stop")
 	}
-	if !errors.Is(store.ctx.Err(), context.Canceled) || len(view.Primary) != 0 {
+	if !aborted || !errors.Is(store.ctx.Err(), context.Canceled) || len(view.Primary) != 0 {
 		t.Fatal("store waited for its own deadline instead of request cancellation", store.ctx.Err(), len(view.Primary))
 	}
 }
@@ -256,6 +277,34 @@ func TestPublicNavigationExploreReusesCategories(t *testing.T) {
 }
 
 func TestPublicNavigationEndpointReadBoundaries(t *testing.T) {
+	for _, mode := range []string{"filtered-menu", "empty-menu"} {
+		t.Run("api/settings-writer/"+mode, func(t *testing.T) {
+			s, _, backing, _, _ := newNavigationHTTPTestServer(t)
+			store := &navigationReadStore{Store: backing, snapshot: navigationReadSnapshot()}
+			if mode == "empty-menu" {
+				store.snapshot.Menus[0].Items = nil
+			}
+			s.navigation = store
+			start, release, _ := holdExportSiteSettings(t, s)
+			start()
+			defer release()
+			r := httptest.NewRequestWithContext(t.Context(), "GET", "/api/v1/navigation/primary", nil)
+			r.SetPathValue("location", navigation.LocationPrimary)
+			w := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() { defer close(done); s.publicNavigationLocationAPI(w, r) }()
+			select {
+			case <-done:
+			case <-time.After(3 * navigationReadTimeout):
+				release()
+				<-done
+				t.Fatal("navigation response outlived its read budget behind a settings writer")
+			}
+			if w.Code != http.StatusServiceUnavailable || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("ETag") != "" || strings.Contains(w.Body.String(), "NAV-READ-MARKER") {
+				t.Fatalf("navigation response on settings timeout: status=%d headers=%v body=%s", w.Code, w.Header(), w.Body.String())
+			}
+		})
+	}
 	for _, surface := range []string{"api", "css"} {
 		for _, change := range []string{"allowed", "cached", "error", "missing", "cancel-before", "cancel-after", "cancel-error", "deadline-before", "read-deadline", "deadline-error"} {
 			t.Run(surface+"/"+change, func(t *testing.T) {

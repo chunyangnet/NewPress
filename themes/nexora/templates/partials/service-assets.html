@@ -1,4 +1,5 @@
 {{define "service-styles"}}
+{{if and (or (eq .Kind "billing") (eq .Kind "redeem")) (index .Modules "redemptions")}}<link rel="stylesheet" href="/core-assets/css/newpress-redemption.css">{{end}}
 {{if eq .BodyClass "is-page is-announcements"}}<link rel="stylesheet" href="{{asset "css/service-announcements.css"}}">{{end}}
 <link rel="stylesheet" href="/core-assets/css/chunnel-ui.css">
 <link rel="stylesheet" href="/core-assets/css/chunnel-interactions.css">
@@ -19,6 +20,7 @@
 {{end}}
 
 {{define "service-scripts"}}
+{{if and (not .IsPreview) (or (eq .Kind "billing") (eq .Kind "redeem")) (index .Modules "redemptions")}}<script src="/core-assets/js/newpress-redemption.js" defer></script>{{end}}
 {{if not .IsPreview}}
 <script src="/core-assets/js/newpress-dialogs.js" defer></script>
 <script src="/core-assets/js/chunnel-time.js" defer></script>

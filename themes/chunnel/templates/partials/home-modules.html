@@ -39,6 +39,7 @@
     </article>{{else}}<div class="home-empty"><span>{{template "icon" "coffee"}}</span><h3>{{if or .SearchQuery .Category}}这里还没有匹配的文章{{else}}还没有公开内容{{end}}</h3><p>{{if or .SearchQuery .Category}}换个分类，或看看站点里的其他内容。{{else}}发布后的公开文章会显示在这里。{{end}}</p><a class="ui-button ui-button-outline" href="{{if or .SearchQuery .Category}}{{.Home.ResetURL}}{{else}}/explore/{{end}}">{{if or .SearchQuery .Category}}查看全部文章{{else}}去发现页看看{{end}}{{template "icon" "arrow-right"}}</a></div>{{end}}
   </div>
   {{template "content-pagination" .Discovery}}
+  <p data-home-feed-error role="status" hidden>列表切换暂时不可用，请再次点击重试。</p>
 </div>
 {{end}}
 
@@ -83,7 +84,7 @@
 {{end}}
 
 {{define "home-checkin"}}
-<article class="home-panel home-checkin-card" data-home-checkin-card data-checkin-source="{{.Home.CheckIn.Source}}" data-palette="{{index .ThemeValues "home_checkin_palette"}}">
+<article class="home-panel home-checkin-card" data-home-checkin-card{{if eq .Home.CheckIn.Source "progression"}} data-home-progression{{end}} data-checkin-source="{{.Home.CheckIn.Source}}" data-palette="{{index .ThemeValues "home_checkin_palette"}}">
   <header class="home-card-head">
     <a class="home-card-brand" href="/" aria-label="{{.Site.Title}}首页"><span class="home-card-brand-mark"><img src="{{assetOr .Site.IconURL "images/favicon.svg"}}" alt="" width="26" height="26"></span><span class="home-card-brand-copy"><b>{{.Site.Title}}</b><small>每日签到</small></span></a>
     <a class="home-card-head-link" href="{{.Home.CheckIn.AccountURL}}">签到记录 {{template "icon" "chevron-right"}}</a>

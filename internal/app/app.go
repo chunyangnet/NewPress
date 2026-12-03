@@ -140,7 +140,7 @@ func New(ctx context.Context, cfg config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load writing templates: %w", err)
 	}
-	aiTelemetry, err := aieditor.NewTelemetryStore(filepath.Join(cfg.DataDir, "ai-usage.json"), aiSettings.Operations)
+	aiTelemetry, err := aieditor.NewTelemetryStoreContext(filepath.Join(cfg.DataDir, "ai-usage.json"), aiSettings.OperationsContext)
 	if err != nil {
 		return nil, fmt.Errorf("load AI usage: %w", err)
 	}
@@ -530,6 +530,8 @@ func New(ctx context.Context, cfg config.Config) (*App, error) {
 	commerceService.ReviewShop = func(ctx context.Context, receipt commerce.ShopSettlement) error {
 		return shopService.ReviewPayment(ctx, shop.PaymentReceipt{OrderID: receipt.OrderID, UserID: receipt.UserID, Index: receipt.Installment - 1, Reference: receipt.PaymentID, Amount: receipt.Amount, Currency: receipt.Currency})
 	}
+	commerceService.Recognition = recognitionService
+	commerceService.Shop = shopService
 	server.SetShopService(shopService)
 	collector := analytics.NewCollector(statistics)
 	// The server binds both collector and store to the site's live calendar;

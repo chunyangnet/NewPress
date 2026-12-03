@@ -2,6 +2,7 @@
 // Firefox may perform native submission for a synthetic SubmitEvent. All POSTs
 // are intercepted before reaching the fixture and acknowledged with HTTP 204.
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium, firefox, webkit } from 'playwright';
@@ -163,7 +164,12 @@ for (const name of process.argv[3] ? [process.argv[3]] : Object.keys(engines)) {
 
     await page.screenshot({ path: resolve(directory, `business-${name}-comments.png`), fullPage: true });
     const loginContext = await browser.newContext();
-    await loginContext.route('**/*', interceptWrites);
+    const loginSubmissions = new EventEmitter();
+    await loginContext.route('**/*', async route => {
+      const request = route.request();
+      await interceptWrites(route);
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/admin/login/') loginSubmissions.emit('complete');
+    });
     const login = await loginContext.newPage();
     login.on('pageerror', error => errors.push(error.message));
     login.on('request', request => { if (!['GET', 'HEAD'].includes(request.method())) writes.push({ method: request.method(), url: request.url() }); });
@@ -181,7 +187,11 @@ for (const name of process.argv[3] ? [process.argv[3]] : Object.keys(engines)) {
       await button.click(); await login.waitForTimeout(50);
       assert.equal(intercepted.length, before); assert.equal(await button.textContent(), original);
       assert.notEqual(await login.locator('.admin-login-form').getAttribute('aria-busy'), 'true');
+      // The pending UI can render before WebKit dispatches its navigation request.
+      // Await the route acknowledgement: native HTTP 204 emits no response in Firefox.
+      const submitted = once(loginSubmissions, 'complete', { signal: AbortSignal.timeout(12000) });
       await button.click();
+      await submitted;
       await login.waitForFunction(() => document.querySelector('.admin-login-form button[type=submit]').dataset.submitState === 'pending');
       assert.equal(intercepted.length, before + 1);
       await button.click({ force: true }); await login.waitForTimeout(50); assert.equal(intercepted.length, before + 1);

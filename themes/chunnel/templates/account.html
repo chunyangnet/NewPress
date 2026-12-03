@@ -87,6 +87,7 @@
     <aside class="account-side" aria-label="收藏夹与快捷入口">
       <section class="account-side-card account-folders" data-account-folders hidden><h2>{{template "icon" "bookmark"}}我的收藏夹</h2><nav data-collection-list aria-label="选择收藏夹"></nav><p>在文章下方点击「整理」可更换收藏夹。</p></section>
       <section class="account-side-card"><h2>快捷入口</h2><div class="account-shortcuts">
+        {{if .ModuleEnabled "redemptions"}}<a href="/redeem/">{{template "icon" "key-round"}}<span>兑换码</span></a>{{end}}
         {{if .Account.CanWrite}}<a href="/admin/content/new/">{{template "icon" "pen-line"}}<span>撰写文章</span>{{template "icon" "chevron-right"}}</a>{{end}}
         {{if $.ModuleEnabled "messaging"}}<button type="button" data-drawer-open="message-drawer">{{template "icon" "message-square"}}<span>我的私信</span>{{template "icon" "chevron-right"}}</button>{{end}}
         <button type="button" data-drawer-open="notification-drawer">{{template "icon" "bell-ring"}}<span>通知中心</span>{{template "icon" "chevron-right"}}</button>

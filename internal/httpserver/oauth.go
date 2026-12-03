@@ -18,6 +18,7 @@ import (
 
 type oauthState struct {
 	BindingUser                                                  int64
+	BindingVersion                                               int64
 	BindingSession                                               string
 	Browser, Provider, ClientID, Fingerprint, Verifier, Redirect string
 	Expires                                                      time.Time
@@ -91,6 +92,8 @@ func (s *Server) oauthFailure(w http.ResponseWriter, r *http.Request) {
 func (s *Server) oauthStart(w http.ResponseWriter, r *http.Request) {
 	var bindingUser int64
 	var bindingSession string
+	var bindingPrincipal auth.Principal
+	var bindingToken string
 	if r.Method == http.MethodPost {
 		p, ok := s.socialPrincipal(w, r, true)
 		if !ok {
@@ -101,6 +104,7 @@ func (s *Server) oauthStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		bindingUser, bindingSession = p.UserID, secretDigest(token)
+		bindingPrincipal, bindingToken = p, token
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -132,14 +136,16 @@ func (s *Server) oauthStart(w http.ResponseWriter, r *http.Request) {
 		s.oauthFailure(w, r)
 		return
 	}
-	s.registration.mu.Lock()
+	if !s.lockRegistration(w, r) {
+		return
+	}
 	s.registration.prepare()
 	if len(s.registration.states) >= 1000 {
 		s.registration.mu.Unlock()
 		s.oauthFailure(w, r)
 		return
 	}
-	state := oauthState{Browser: browser, Provider: id, ClientID: provider.ClientID, Fingerprint: secretDigest(provider.ClientID + ":" + provider.Secret), Verifier: verifier, Redirect: s.oauthRedirect(id), Expires: time.Now().Add(10 * time.Minute), BindingUser: bindingUser, BindingSession: bindingSession}
+	state := oauthState{Browser: browser, Provider: id, ClientID: provider.ClientID, Fingerprint: secretDigest(provider.ClientID + ":" + provider.Secret), Verifier: verifier, Redirect: s.oauthRedirect(id), Expires: time.Now().Add(10 * time.Minute), BindingUser: bindingUser, BindingSession: bindingSession, BindingVersion: bindingPrincipal.AccountVersion}
 	s.registration.states[secretDigest(raw)] = state
 	s.registration.mu.Unlock()
 	endpoint := oauthEndpoints[id]
@@ -160,6 +166,14 @@ func (s *Server) oauthStart(w http.ResponseWriter, r *http.Request) {
 	}
 	u.RawQuery = q.Encode()
 	if bindingUser > 0 {
+		// Refresh older Strict cookies only after an authenticated, CSRF-
+		// checked start. The same token retains its original server lifetime.
+		remaining := int(time.Until(bindingPrincipal.ExpiresAt).Seconds())
+		if remaining <= 0 {
+			s.oauthFailure(w, r)
+			return
+		}
+		s.setAdminCookieMaxAge(w, bindingToken, remaining)
 		writeJSON(w, 200, map[string]string{"url": u.String()})
 		return
 	}
@@ -180,7 +194,9 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	browser := s.accessBrowser(w, r, false)
-	s.registration.mu.Lock()
+	if !s.lockRegistration(w, r) {
+		return
+	}
 	s.registration.prepare()
 	state, valid := s.registration.states[secretDigest(q.Get("state"))]
 	if valid && browser != "" && state.Browser == browser && state.Provider == id {
@@ -191,7 +207,7 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	s.registration.mu.Unlock()
 	if valid && state.BindingUser > 0 {
 		p, token, ok := s.currentAdminSession(r)
-		if !ok || p.UserID != state.BindingUser || !secretEqual(state.BindingSession, secretDigest(token)) {
+		if !ok || p.UserID != state.BindingUser || p.AccountVersion != state.BindingVersion || !secretEqual(state.BindingSession, secretDigest(token)) {
 			http.Redirect(w, r, "/account/?view=security#binding_error", http.StatusSeeOther)
 			return
 		}
@@ -212,15 +228,20 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	external := secretDigest(id + ":" + provider.ClientID + ":" + subject)
 	if state.BindingUser > 0 {
-		p, token, ok := s.currentAdminSession(r)
-		if !ok || p.UserID != state.BindingUser || !secretEqual(state.BindingSession, secretDigest(token)) {
+		// External requests can outlive a logout or account change. Re-resolve
+		// the original session, never another cookie or the request snapshot.
+		user, err := s.auth.GetUser(r.Context(), state.BindingUser)
+		p, sessionErr := s.originalSessionPrincipal(r.Context(), r)
+		_, token, ok := s.currentAdminSession(r)
+		if sessionErr != nil && !errors.Is(sessionErr, auth.ErrSessionForbidden) {
+			s.sessionStorageError(w, r)
+			return
+		}
+		if err != nil || sessionErr != nil || !ok || p.UserID != state.BindingUser || p.AccountVersion != state.BindingVersion || user.Version != state.BindingVersion || !secretEqual(state.BindingSession, secretDigest(token)) {
 			http.Redirect(w, r, "/account/?view=security#binding_error", http.StatusSeeOther)
 			return
 		}
-		user, err := s.auth.GetUser(r.Context(), state.BindingUser)
-		if err == nil {
-			_, err = s.auth.UpdateOAuthBinding(r.Context(), user, id, external)
-		}
+		_, err = s.auth.UpdateOAuthBinding(r.Context(), user, id, external)
 		result := "binding_success"
 		if err != nil {
 			result = "binding_error"
@@ -250,7 +271,9 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 			s.oauthFailure(w, r)
 			return
 		}
-		s.registration.mu.Lock()
+		if !s.lockRegistration(w, r) {
+			return
+		}
 		s.registration.prepare()
 		if len(s.registration.pending) >= 1000 {
 			s.registration.mu.Unlock()
@@ -322,7 +345,9 @@ func (s *Server) socialOAuthPending(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	browser := s.accessBrowser(w, r, false)
-	s.registration.mu.Lock()
+	if !s.lockRegistration(w, r) {
+		return
+	}
 	s.registration.prepare()
 	pending, ok := s.registration.pending[browser]
 	s.registration.mu.Unlock()

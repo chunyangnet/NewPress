@@ -1,4 +1,5 @@
 {{define "content"}}
+{{if eq (index .ThemeValues "visual_style") "renewed"}}{{template "home-renewed" .}}{{else}}
 <div class="home-portal shell" data-home-portal>
   <header class="home-masthead">
     <div class="home-masthead-copy"><span class="home-edition">站点首页</span><h1>最新内容</h1></div>
@@ -23,5 +24,6 @@
     </aside>{{end}}
   </div>
 </div>
+{{end}}
 <div class="home-feature-status" data-home-feature-status hidden><span role="status"></span><button type="button">重试</button><button type="button">取消</button></div>
 {{end}}

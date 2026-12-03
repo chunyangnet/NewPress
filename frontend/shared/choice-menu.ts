@@ -1,4 +1,4 @@
-// The rich picker is loaded on first use. The select owns the submitted values.
+// Rich controls prepare this picker before use. The select owns submitted values.
 import type { ChoiceMenuAPI, ChoiceOpenOptions } from './choice-types';
 
 interface ChipView {
@@ -27,6 +27,8 @@ interface ActiveMenu {
 
 (() => {
   'use strict';
+  const entry = document.currentScript;
+  if (entry?.hasAttribute('data-choice-runtime') && !entry.isConnected || window.NewPressChoiceMenu) return;
   const chips = new WeakMap<HTMLSelectElement, ChipView>();
   let active: ActiveMenu | null = null;
   let sequence = 0;
@@ -194,15 +196,17 @@ interface ActiveMenu {
     let frameStyle: CSSStyleDeclaration;
     let fontSize: number;
     let labelWidth = 0, aboveAnchor = false;
+    let measuredFont = '', measureLabels = true;
     function syncMetrics() {
       frameStyle = syncAppearance(frame, panel);
       fontSize = parseFloat(frameStyle.fontSize);
-      if (ruler) {
-        ruler.font = `${frameStyle.fontWeight} ${frameStyle.fontSize} ${frameStyle.fontFamily}`;
+      const font = `${frameStyle.fontWeight} ${frameStyle.fontSize} ${frameStyle.fontFamily}`;
+      if (ruler && (measureLabels || font !== measuredFont)) {
+        ruler.font = font;
         labelWidth = [...select.options].reduce((width, option) => option.hidden || option.parentElement?.hidden ? width : Math.max(width, ruler.measureText(option.label).width), 0);
+        measuredFont = font; measureLabels = false;
       }
     }
-    syncMetrics();
     const focusOwner = filterable ? search : list;
     let rows: ChoiceRow[] = [];
     let cursor = -1, prefix = '', lastKey = 0;
@@ -247,7 +251,8 @@ interface ActiveMenu {
       row.el.dataset.current = ''; focusOwner.setAttribute('aria-activedescendant', row.el.id);
       if (scroll) row.el.scrollIntoView({block: 'nearest', inline: 'nearest'});
     }
-    function render(preferred: HTMLOptionElement | null | undefined = rows[cursor]?.option) {
+    function render(preferred: HTMLOptionElement | null | undefined = rows[cursor]?.option, optionsChanged = true) {
+      if (optionsChanged) measureLabels = true;
       syncMetrics();
       const query = normalize(search.value);
       const content = document.createDocumentFragment();
@@ -298,7 +303,7 @@ interface ActiveMenu {
         closeMenu(true);
         if (next) setValue(select, next, true);
       }
-      if (active?.panel === panel) { if (frame.isConnected) render(row.option); else closeMenu(); }
+      if (active?.panel === panel) { if (frame.isConnected) render(row.option, false); else closeMenu(); }
     }
     listen(panel, 'pointermove', () => panel.removeAttribute('data-keyboard'));
     listen(list,'mousedown', event => event.preventDefault());
@@ -306,7 +311,7 @@ interface ActiveMenu {
       const row = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-row]') : null;
       if (row) choose(Number(row.dataset.row));
     });
-    listen(search,'input', () => { render(null); if (cursor < 0) point(rows.findIndex(row => !row.disabled), false); });
+    listen(search,'input', () => { render(null, false); if (cursor < 0) point(rows.findIndex(row => !row.disabled), false); });
     listen(panel,'keydown', event => {
       if (event.isComposing || event.keyCode === 229) return;
       panel.setAttribute('data-keyboard', '');

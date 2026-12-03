@@ -24,6 +24,15 @@ func (b *progressionBackend) Ready(ctx context.Context) error {
 	return b.Read(ctx, func(t progression.Transaction) error { _, err := t.Settings(); return err })
 }
 func (b *progressionBackend) Read(ctx context.Context, fn func(progression.Transaction) error) error {
+	if checkout := shopCheckoutTransaction(ctx, b.pool); checkout != nil {
+		// Every progression mutation locks this row before changing settings
+		// or accounts. Hold a shared lock through the coupon reservation.
+		var id int
+		if err := checkout.QueryRow(ctx, `SELECT id FROM np_progress_settings WHERE id=1 FOR SHARE`).Scan(&id); err != nil {
+			return err
+		}
+		return fn(&progressionTx{ctx: ctx, tx: checkout})
+	}
 	return b.run(ctx, false, fn)
 }
 func (b *progressionBackend) Write(ctx context.Context, fn func(progression.Transaction) error) error {
@@ -34,7 +43,7 @@ func (b *progressionBackend) run(ctx context.Context, write bool, fn func(progre
 	if write {
 		options = pgx.TxOptions{}
 	}
-	tx, err := b.pool.BeginTx(ctx, options)
+	tx, err := beginRedemptionLedger(ctx, b.pool, options)
 	if err != nil {
 		return err
 	}

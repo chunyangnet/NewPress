@@ -142,9 +142,11 @@ func PublicOrder(o Order) map[string]any {
 }
 
 type State struct {
-	Schema   int              `json:"schema"`
-	Settings Settings         `json:"settings"`
-	Orders   map[string]Order `json:"orders"`
+	Codes    map[string]RedemptionCode  `json:"redemption_codes,omitempty"`
+	Claims   map[string]RedemptionClaim `json:"redemption_claims,omitempty"`
+	Schema   int                        `json:"schema"`
+	Settings Settings                   `json:"settings"`
+	Orders   map[string]Order           `json:"orders"`
 }
 
 func InitialState() State { return State{Schema: 1, Settings: Defaults(), Orders: map[string]Order{}} }
@@ -232,6 +234,9 @@ func Exponent(c string) (int, error) {
 func ValidateState(s State) error {
 	if s.Schema != 1 || ValidateSettings(s.Settings) != nil || s.Orders == nil || len(s.Orders) > 100000 {
 		return ErrInvalid
+	}
+	if err := validateRedemptions(s); err != nil {
+		return err
 	}
 	requests, transactions := map[string]bool{}, map[string]bool{}
 	for id, o := range s.Orders {

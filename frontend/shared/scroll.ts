@@ -1,9 +1,11 @@
 import type { ScrollAPI, ScrollPosition } from './scroll-types';
+import { navigationError } from './navigation-error';
 
 // One owner for scroll positioning. Full document navigation uses the browser;
 // local updates commit their DOM and position together, before the next paint.
 (() => {
   'use strict';
+  if (window.ChunnelScroll) return;
   const root = document.documentElement;
   try { history.scrollRestoration = 'auto'; } catch {}
 
@@ -38,20 +40,9 @@ import type { ScrollAPI, ScrollPosition } from './scroll-types';
       root.style.scrollBehavior = behavior;
     }
   };
-  const error = (region: Element, message: string) => {
-    if (window.Chunnel?.showToast) { window.Chunnel.showToast(message, 'error'); return; }
-    let status = region.querySelector<HTMLElement>('[data-navigation-error]');
-    if (!status) {
-      status = document.createElement('p');
-      status.dataset.navigationError = '';
-      status.setAttribute('role', 'status');
-      region.append(status);
-    }
-    status.textContent = message;
-  };
   window.addEventListener('pagehide', () => {
     remember();
     try { history.scrollRestoration = 'auto'; } catch {}
   });
-  window.ChunnelScroll = { keep, restore, remember, error } satisfies ScrollAPI;
+  window.ChunnelScroll = { keep, restore, remember, error: navigationError } satisfies ScrollAPI;
 })();

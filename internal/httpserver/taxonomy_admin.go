@@ -3,6 +3,7 @@ package httpserver
 import (
 	"errors"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -94,6 +95,9 @@ func (s *Server) adminTaxonomy(writer http.ResponseWriter, request *http.Request
 			return
 		}
 		term, loadErr := s.repository.GetTermByID(request.Context(), id)
+		if s.taxonomyAuthorityError(writer, request, loadErr) {
+			return
+		}
 		if errors.Is(loadErr, content.ErrTermNotFound) {
 			s.renderError(writer, http.StatusNotFound, "分类或标签没有找到")
 			return
@@ -115,6 +119,7 @@ func (s *Server) adminTaxonomySubmit(writer http.ResponseWriter, request *http.R
 	if !ok {
 		return
 	}
+	request = s.bindTaxonomyWrite(request, form.Get("csrf_token"))
 	if invalidTaxonomyForm(form) != "" {
 		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid_taxonomy_form_shape"})
 		return
@@ -182,6 +187,10 @@ func (s *Server) adminTaxonomySubmit(writer http.ResponseWriter, request *http.R
 	} else if action == "delete" {
 		notice = "deleted"
 	}
+	if err := content.CheckTaxonomyWrite(request.Context()); err != nil {
+		s.taxonomyAuthorityError(writer, request, err)
+		return
+	}
 	http.Redirect(writer, request, taxonomyAdminURL(taxonomy, "", 1, 0)+"&notice="+notice, http.StatusSeeOther)
 }
 
@@ -189,12 +198,18 @@ func (s *Server) renderAdminTaxonomy(writer http.ResponseWriter, request *http.R
 	pageSize := max(1, s.siteSnapshot(request.Context()).Settings.Reading.AdminPageSize)
 	query := content.TermQuery{Taxonomy: taxonomy, Search: search, Limit: pageSize, Offset: (page - 1) * pageSize}
 	result, err := s.repository.ListTerms(request.Context(), query)
+	if s.taxonomyAuthorityError(writer, request, err) {
+		return
+	}
 	if err != nil {
 		slog.Error("list taxonomy terms", "taxonomy", taxonomy, "error", err)
 		s.renderError(writer, http.StatusInternalServerError, "分类与标签暂时不可用")
 		return
 	}
 	parents, err := s.repository.ListTerms(request.Context(), content.TermQuery{Taxonomy: content.TaxonomyCategory, Limit: 500})
+	if s.taxonomyAuthorityError(writer, request, err) {
+		return
+	}
 	if err != nil {
 		slog.Error("list category parents", "error", err)
 		s.renderError(writer, http.StatusInternalServerError, "分类层级暂时不可用")
@@ -232,7 +247,14 @@ func (s *Server) renderAdminTaxonomy(writer http.ResponseWriter, request *http.R
 		PreviousURL: taxonomyAdminURL(taxonomy, search, max(1, page-1), 0),
 		NextURL:     taxonomyAdminURL(taxonomy, search, min(pageCount, page+1), 0),
 	}
-	s.render(writer, status, "admin-taxonomy", data)
+	access := func() error { return s.taxonomyPageAccess(request, principal, readOnly) }
+	s.renderChecked(writer, status, "admin-taxonomy", data, request, func() bool {
+		if err := access(); err != nil {
+			s.taxonomyAuthorityError(writer, request, err)
+			return false
+		}
+		return true
+	}, access)
 }
 
 func (s *Server) requireTaxonomyWrite(writer http.ResponseWriter, request *http.Request) (auth.Principal, url.Values, bool) {
@@ -248,7 +270,8 @@ func (s *Server) requireTaxonomyWrite(writer http.ResponseWriter, request *http.
 		writeJSON(writer, http.StatusForbidden, map[string]string{"error": "cross_site_request_rejected"})
 		return auth.Principal{}, nil, false
 	}
-	if !strings.HasPrefix(strings.ToLower(request.Header.Get("Content-Type")), "application/x-www-form-urlencoded") {
+	mediaType, _, typeErr := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	if typeErr != nil || mediaType != "application/x-www-form-urlencoded" {
 		writeJSON(writer, http.StatusUnsupportedMediaType, map[string]string{"error": "form_content_type_required"})
 		return auth.Principal{}, nil, false
 	}
@@ -265,6 +288,10 @@ func (s *Server) requireTaxonomyWrite(writer http.ResponseWriter, request *http.
 	form := request.PostForm
 	if len(form["csrf_token"]) != 1 || !s.auth.CheckCSRF(principal, form.Get("csrf_token")) {
 		writeJSON(writer, http.StatusForbidden, map[string]string{"error": "csrf_validation_failed"})
+		return auth.Principal{}, nil, false
+	}
+	if err := s.taxonomyWriteAccess(request.Context(), request, form.Get("csrf_token")); err != nil {
+		s.taxonomyAuthorityError(writer, request, err)
 		return auth.Principal{}, nil, false
 	}
 	return principal, form, true
@@ -317,6 +344,9 @@ func invalidTaxonomyForm(form url.Values) string {
 }
 
 func (s *Server) handleTaxonomyMutationError(writer http.ResponseWriter, request *http.Request, principal auth.Principal, taxonomy, action string, form adminTermForm, err error) {
+	if s.taxonomyAuthorityError(writer, request, err) {
+		return
+	}
 	status := http.StatusUnprocessableEntity
 	fields := content.FieldErrors(err)
 	notice := adminNotice{Message: "分类或标签没有通过服务端校验", Tone: "error"}

@@ -110,15 +110,15 @@ func (s *Server) renderContentList(writer http.ResponseWriter, request *http.Req
 	pageCount := max(1, (result.Total+pageSize-1)/pageSize)
 	rows := make([]adminContentRow, 0, len(result.Items))
 	now := time.Now()
-	location := site.TimeLocation(s.siteSnapshot(responseContext(writer)).Settings)
+	settings := s.siteSnapshot(request.Context()).Settings
+	location := site.TimeLocation(settings)
+	paths := permalinkBuilderFor(settings)
 	for _, post := range result.Items {
-		publicURL := ""
-		publicURL = s.contentPath(post)
 		rows = append(rows, adminContentRow{
 			Post: post, TypeLabel: contentTypeLabel(post.Type), StatusLabel: contentStatusLabel(post.Status),
 			StatusTone: contentStatusTone(post.Status), UpdatedLabel: post.UpdatedAt.In(location).Format("2006-01-02 15:04"),
 			EditURL:   "/admin/content/" + strconv.FormatInt(post.ID, 10) + "/edit/",
-			PublicURL: publicURL, IsPublic: content.PublicAt(post, now),
+			PublicURL: paths(post), IsPublic: content.PublicAt(post, now),
 		})
 	}
 	statusFilters := make([]adminContentFilter, 0, 7)
@@ -144,11 +144,11 @@ func (s *Server) renderContentList(writer http.ResponseWriter, request *http.Req
 		{Value: content.TypePage, Label: "页面", Count: result.TypeCounts[content.TypePage], URL: contentListURL(content.TypePage, query.Status, query.Search, 1), Active: query.Type == content.TypePage},
 	}
 	data := s.baseViewFor(writer, "内容与页面", "统一管理文章、页面、草稿、定时发布与修订", "/admin/content/")
-	data.AIProMax.Enabled = !readOnly && principal.Can(auth.CapabilityContentWrite) && principal.Can(auth.CapabilityPluginsManage) && s.aiActive()
+	data.AIProMax.Enabled = !readOnly && principal.Can(auth.CapabilityContentWrite) && principal.Can(auth.CapabilityPluginsManage) && s.aiActiveContext(request.Context())
 	if data.AIProMax.Enabled {
-		st, err := s.aiJobs.Snapshot()
+		st, err := s.aiJobs.SnapshotContext(request.Context())
 		if err == nil {
-			r := s.defaultProRules(st.Rules, s.aiSettings.Snapshot())
+			r := s.defaultProRules(st.Rules, s.aiSettingsSnapshotContext(request.Context()))
 			for i := range rows {
 				row := &rows[i]
 				row.AIAction = row.Post.Status != content.StatusTrash && wantsEnrichment(row.Post, r)
@@ -171,7 +171,7 @@ func (s *Server) renderContentList(writer http.ResponseWriter, request *http.Req
 	data.BodyClass = "is-admin is-admin-content"
 	data.ActiveNav = "account"
 	data.IsAdmin = true
-	data.Admin = s.adminView("content", principal, readOnly)
+	data.Admin = s.adminViewContext(request.Context(), "content", principal, readOnly)
 	data.Admin.PostCount = allCount
 	data.Admin.Notice = notice.Message
 	data.Admin.NoticeTone = notice.Tone
@@ -203,6 +203,7 @@ func (s *Server) renderContentEditor(writer http.ResponseWriter, request *http.R
 	availableTags := make([]content.Term, 0)
 	settings := s.siteSnapshot(request.Context()).Settings
 	location := site.TimeLocation(settings)
+	paths := permalinkBuilderFor(settings)
 	recovery := adminEditorRecoveryView{}
 	autosaveURL := ""
 	if post.ID > 0 && !readOnly && s.auth.Configured() && canWriteContentObject(principal, post) {
@@ -290,7 +291,7 @@ func (s *Server) renderContentEditor(writer http.ResponseWriter, request *http.R
 	}
 	publicURL := ""
 	if post.ID > 0 {
-		publicURL = s.contentPath(post)
+		publicURL = paths(post)
 	}
 	publishedLocal := siteTime(location, input.PublishedAt, publishedLocalLayout)
 	publishedSource := "canonical"
@@ -316,11 +317,11 @@ func (s *Server) renderContentEditor(writer http.ResponseWriter, request *http.R
 		action = "/admin/content/" + strconv.FormatInt(post.ID, 10) + "/edit/"
 	}
 	data := s.baseViewFor(writer, title, description, request.URL.Path)
-	data.AIProMax.Enabled = !readOnly && s.aiActive()
+	data.AIProMax.Enabled = !readOnly && s.aiActiveContext(request.Context())
 	if data.AIProMax.Enabled {
-		settings := s.aiSettings.Snapshot()
+		settings := s.aiSettingsSnapshotContext(request.Context())
 		for _, provider := range settings.Providers {
-			if _, err := s.aiSettings.Resolve(aieditor.Connection{ProviderID: provider.ID}, true); err != nil {
+			if _, err := s.aiSettings.ResolveContext(request.Context(), aieditor.Connection{ProviderID: provider.ID}, true); err != nil {
 				continue
 			}
 			for _, model := range provider.Models {
@@ -334,7 +335,7 @@ func (s *Server) renderContentEditor(writer http.ResponseWriter, request *http.R
 	data.BodyClass = "is-admin is-admin-editor"
 	data.ActiveNav = "account"
 	data.IsAdmin = true
-	data.Admin = s.adminView("content", principal, readOnly)
+	data.Admin = s.adminViewContext(request.Context(), "content", principal, readOnly)
 	data.Admin.FieldErrors = fieldErrors
 	data.Admin.Notice = notice.Message
 	data.Admin.NoticeTone = notice.Tone
@@ -352,7 +353,7 @@ func (s *Server) renderContentEditor(writer http.ResponseWriter, request *http.R
 		AutosaveInterval:       settings.Writing.AutosaveIntervalSeconds,
 		AutosaveRetention:      settings.Writing.AutosaveRetentionHours,
 		PreviewMinutes:         settings.Writing.PreviewTokenMinutes,
-		SEO:                    s.editorSEOPreview(input),
+		SEO:                    s.editorSEOPreview(post.ID, input, settings, paths),
 	}
 	if data.Editor.Input.ArticleBadge == nil {
 		badge := content.ArticleBadgeConfig(post)

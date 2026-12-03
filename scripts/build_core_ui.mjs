@@ -17,7 +17,7 @@ const read = name => readFile(resolve(root, name), 'utf8');
 const products = new Map();
 const bundled = new Set(['css/chunnel-admin.css', ...['shared', 'directory', 'sessions', 'workflows'].map(name => `css/chunnel-admin-${name}.css`),
   'js/chunnel-component-library.js']);
-const combined = new Set(['chunnel-admin-workspace', 'chunnel-admin-components', 'chunnel-home-editor', 'chunnel-foundation', 'chunnel-shell', 'chunnel-nav', 'newpress-component-view', 'newpress-components-chunnel']);
+const combined = new Set(['chunnel-admin-workspace', 'chunnel-admin-components', 'chunnel-home-editor', 'chunnel-foundation', 'chunnel-shell', 'chunnel-nav', 'newpress-component-view', 'newpress-components-chunnel', 'newpress-waf-insights']);
 for (const folder of ['css', 'js']) {
   for (const file of await readdir(resolve(root, folder))) {
     if (!file.endsWith(`.source.${folder}`)) continue;
@@ -26,6 +26,7 @@ for (const folder of ['css', 'js']) {
   }
 }
 const workspaceStyles = (await Promise.all(['admin-workspace', 'admin-components'].map(name => read(`css/chunnel-${name}.source.css`)))).join('\n');
+products.set('css/newpress-waf.css', await read('css/newpress-waf.source.css') + '\n' + await read('css/newpress-waf-insights.source.css'));
 products.set('css/chunnel-account.css', await read('css/chunnel-account.source.css') + '\n' + await read('css/referrals.source.css'));
 products.set('css/chunnel-admin-workspace.css', workspaceStyles);
 // Homepage module controls exist only in the appearance/layout workspaces.

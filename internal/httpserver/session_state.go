@@ -61,6 +61,9 @@ func (s *Server) freshSessionRequest(w http.ResponseWriter, r *http.Request) (*h
 	state := requestSessionState{}
 	if previous, cached := r.Context().Value(sessionStateKey{}).(requestSessionState); cached {
 		principal, err := s.originalSessionPrincipal(r.Context(), r)
+		if r.Context().Err() != nil {
+			panic(http.ErrAbortHandler)
+		}
 		if errors.Is(err, auth.ErrSessionForbidden) {
 			s.writeAPIError(w, r, http.StatusForbidden, "auth.identity_changed", "当前登录身份已变化，请重新发起请求", nil)
 			return nil, false
@@ -82,6 +85,9 @@ func (s *Server) freshSessionRequest(w http.ResponseWriter, r *http.Request) (*h
 		}
 		for _, token := range tokens {
 			principal, err := s.auth.ResolveSession(r.Context(), token)
+			if r.Context().Err() != nil {
+				panic(http.ErrAbortHandler)
+			}
 			if errors.Is(err, auth.ErrSessionNotFound) {
 				continue
 			}

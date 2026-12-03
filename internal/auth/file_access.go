@@ -37,9 +37,14 @@ func (s *FileUserStore) IssueAccess(ctx context.Context, input AccessToken, acto
 	if !ValidAccessRecord(input) || input.ConsumedAt != nil || input.Requests != 1 || !input.WindowAt.Equal(input.CreatedAt) {
 		return ErrAccessInvalid
 	}
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	previous := []AccessToken{}
+	if err := s.checkWriteAuthorizationLocked(ctx); err != nil {
+		return err
+	}
 	candidate := map[string]AccessToken{}
 	for key, old := range s.accessTokens {
 		if old.Email == input.Email {
@@ -58,7 +63,7 @@ func (s *FileUserStore) IssueAccess(ctx context.Context, input AccessToken, acto
 	}
 	candidate[input.Hash] = input
 	event := audit.Event{Action: "user.access_issued", ObjectType: "user", ObjectID: strconv.FormatInt(input.UserID, 10), Actor: normalizedAuditActor(actor, "self-service"), Metadata: map[string]any{"kind": input.Kind}}
-	if err := s.persistCandidateWithAccess(s.users, s.roles, s.nextUserID, s.nextRoleID, input.CreatedAt, &event, candidate); err != nil {
+	if err := s.persistCandidateWithAccess(ctx, s.users, s.roles, s.nextUserID, s.nextRoleID, input.CreatedAt, &event, candidate); err != nil {
 		return err
 	}
 	s.accessTokens, s.updatedAt = candidate, input.CreatedAt
@@ -66,13 +71,16 @@ func (s *FileUserStore) IssueAccess(ctx context.Context, input AccessToken, acto
 }
 
 func (s *FileUserStore) LookupAccess(ctx context.Context, hash, kind string, now time.Time) (AccessToken, error) {
+	started := time.Now()
 	if err := ctx.Err(); err != nil {
 		return AccessToken{}, err
 	}
-	s.mu.RLock()
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return AccessToken{}, err
+	}
 	defer s.mu.RUnlock()
 	t, ok := s.accessTokens[hash]
-	if !ok || !AccessUsable(t, kind, now) {
+	if !ok || !AccessUsable(t, kind, now.Add(time.Since(started))) {
 		return AccessToken{}, ErrAccessInvalid
 	}
 	if kind == AccessRecover {
@@ -86,18 +94,22 @@ func (s *FileUserStore) LookupAccess(ctx context.Context, hash, kind string, now
 }
 
 func (s *FileUserStore) RedeemAccess(ctx context.Context, hash, kind string, input UserInput, passwordHash string, now time.Time) (User, error) {
+	started := time.Now()
 	if err := ctx.Err(); err != nil {
 		return User{}, err
 	}
 	if err := ValidatePasswordHash(passwordHash); err != nil {
 		return User{}, ErrAccessInvalid
 	}
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return User{}, err
+	}
 	defer s.mu.Unlock()
 	t, ok := s.accessTokens[hash]
-	if !ok || !AccessUsable(t, kind, now) {
+	if !ok || !AccessUsable(t, kind, now.Add(time.Since(started))) {
 		return User{}, ErrAccessInvalid
 	}
+	ctx = WithAccessDeadline(ctx, started.Add(t.ExpiresAt.Sub(now)))
 	now = now.UTC().Truncate(time.Second)
 	nextID := s.nextUserID
 	var u storedUser
@@ -136,8 +148,7 @@ func (s *FileUserStore) RedeemAccess(ctx context.Context, hash, kind string, inp
 		nextID++
 	}
 	u.EmailVerifiedAt = &now
-	candidateUsers := cloneStoredUsers(s.users)
-	candidateUsers[u.ID] = u
+	candidateUsers := map[int64]storedUser{u.ID: u}
 	if kind != AccessRecover {
 		if err := s.applyReferral(candidateUsers, u.ID, input, now); err != nil {
 			return User{}, err
@@ -156,11 +167,14 @@ func (s *FileUserStore) RedeemAccess(ctx context.Context, hash, kind string, inp
 			return User{}, err
 		}
 	}
-	if err := s.persistCandidateWithCodes(candidateUsers, s.roles, nextID, s.nextRoleID, now, &event, candidateTokens, candidateCodes); err != nil {
+	if err := s.persistCandidateWithUserChanges(ctx, s.users, s.roles, nextID, s.nextRoleID, now, &event, candidateTokens, candidateCodes, candidateUsers); err != nil {
 		return User{}, err
 	}
 	s.registrationCodes = candidateCodes
-	s.users, s.accessTokens, s.nextUserID, s.updatedAt = candidateUsers, candidateTokens, nextID, now
+	for id, changed := range candidateUsers {
+		s.users[id] = changed
+	}
+	s.accessTokens, s.nextUserID, s.updatedAt = candidateTokens, nextID, now
 	return s.userLocked(u), nil
 }
 
@@ -168,7 +182,9 @@ func (s *FileUserStore) ListInvitations(ctx context.Context, now time.Time) ([]A
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	s.mu.RLock()
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer s.mu.RUnlock()
 	items := []AccessToken{}
 	for _, t := range s.accessTokens {
@@ -185,8 +201,13 @@ func (s *FileUserStore) RevokeInvitation(ctx context.Context, hash, actor string
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
+	if err := s.checkWriteAuthorizationLocked(ctx); err != nil {
+		return err
+	}
 	t, ok := s.accessTokens[hash]
 	if !ok || t.Kind != AccessInvite {
 		return ErrAccessInvalid
@@ -199,7 +220,7 @@ func (s *FileUserStore) RevokeInvitation(ctx context.Context, hash, actor string
 	t.ConsumedAt = &now
 	candidate[hash] = t
 	event := audit.Event{Action: "user.invitation_revoked", ObjectType: "user", ObjectID: "0", Actor: normalizedAuditActor(actor, "system"), Metadata: map[string]any{"kind": AccessInvite}}
-	if err := s.persistCandidateWithAccess(s.users, s.roles, s.nextUserID, s.nextRoleID, now, &event, candidate); err != nil {
+	if err := s.persistCandidateWithAccess(ctx, s.users, s.roles, s.nextUserID, s.nextRoleID, now, &event, candidate); err != nil {
 		return err
 	}
 	s.accessTokens, s.updatedAt = candidate, now

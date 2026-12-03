@@ -96,7 +96,38 @@ func (s *Server) refreshCommentWrite(w http.ResponseWriter, r *http.Request) (au
 		}
 		return auth.Principal{}, false
 	}
+	s.bindCommentWriteAuthorization(r, p, tokens[0])
 	return p, true
+}
+
+type commentWriteBoundKey struct{}
+
+// Keep the session selected on entry, including when several cookies exist.
+// A store may call this guard with its transaction-bound context, so use that
+// context for session/user reads rather than closing over r.Context().
+func (s *Server) bindCommentWriteAuthorization(r *http.Request, previous auth.Principal, csrf string) {
+	if bound, _ := r.Context().Value(commentWriteBoundKey{}).(bool); bound {
+		return
+	}
+	_, token, hadSession := s.currentAdminSession(r)
+	ctx := comment.WithWriteAuthorization(r.Context(), func(ctx context.Context) error {
+		if !hadSession {
+			return auth.ErrSessionNotFound
+		}
+		current, err := s.auth.ResolveSession(ctx, token)
+		if err != nil {
+			return err
+		}
+		if current.UserID != previous.UserID || current.Username != previous.Username ||
+			!current.Can(auth.CapabilityAdminAccess) || !current.Can(auth.CapabilityCommentsModerate) || !s.auth.CheckCSRF(current, csrf) {
+			return auth.ErrSessionForbidden
+		}
+		if !s.moduleEnabled("comments") {
+			return errCommentModuleDisabled
+		}
+		return ctx.Err()
+	})
+	*r = *r.WithContext(context.WithValue(ctx, commentWriteBoundKey{}, true))
 }
 
 func (s *Server) commentAccessError(w http.ResponseWriter, r *http.Request, err error) {

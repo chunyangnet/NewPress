@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -31,6 +32,12 @@ func (s *Server) snippetDraftInput(w http.ResponseWriter, r *http.Request) (cont
 		s.writeAPIError(w, r, 400, "snippet_draft.id_mismatch", "文章编号与请求路径不一致", nil)
 		return u, a, false
 	}
+	var err error
+	a, err = s.snippetDraftAccess(r.Context(), r)
+	if err != nil {
+		s.snippetDraftError(w, r, err)
+		return u, a, false
+	}
 	return u, a, true
 }
 
@@ -39,12 +46,17 @@ func (s *Server) adminSnippetDraftPreviewAPI(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
+	r = r.WithContext(content.WithSnippetDraftAccess(r.Context(), func(ctx context.Context) (content.SnippetAccess, error) {
+		return s.snippetDraftAccess(ctx, r)
+	}))
 	plan, err := s.repository.PreviewSnippetDraft(r.Context(), u, a)
 	if err != nil {
 		s.snippetDraftError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, plan)
+	writePrivateJSON(w, r, 200, plan, nil, func() error {
+		return s.repository.CheckSnippetDraftPreview(r.Context(), plan, a)
+	}, func(err error) { s.snippetDraftError(w, r, err) })
 }
 
 func (s *Server) adminSnippetDraftCreateAPI(w http.ResponseWriter, r *http.Request) {
@@ -52,6 +64,9 @@ func (s *Server) adminSnippetDraftCreateAPI(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	r = r.WithContext(content.WithSnippetDraftAccess(r.Context(), func(ctx context.Context) (content.SnippetAccess, error) {
+		return s.snippetDraftAccess(ctx, r)
+	}))
 	request, err := content.NewSnippetDraftSubmission(u, a)
 	if err != nil {
 		s.snippetDraftError(w, r, err)
@@ -62,15 +77,33 @@ func (s *Server) adminSnippetDraftCreateAPI(w http.ResponseWriter, r *http.Reque
 		s.snippetDraftError(w, r, err)
 		return
 	}
-	if result.Replayed {
-		w.Header().Set("Idempotency-Replayed", "true")
-	}
-	w.Header().Set("Location", fmt.Sprintf("/api/v1/admin/contents/%d", result.Receipt.PostID))
-	writeJSON(w, 201, map[string]any{"id": result.Receipt.PostID, "version": result.Receipt.Version,
-		"request_key": u.RequestKey, "replayed": result.Replayed, "editor_url": fmt.Sprintf("/admin/content/%d/edit/", result.Receipt.PostID)})
+	writePrivateJSON(w, r, 201, map[string]any{"id": result.Receipt.PostID, "version": result.Receipt.Version,
+		"request_key": u.RequestKey, "replayed": result.Replayed, "editor_url": fmt.Sprintf("/admin/content/%d/edit/", result.Receipt.PostID)}, func() {
+		if result.Replayed {
+			w.Header().Set("Idempotency-Replayed", "true")
+		}
+		w.Header().Set("Location", fmt.Sprintf("/api/v1/admin/contents/%d", result.Receipt.PostID))
+	}, func() error { return s.repository.CheckSnippetDraftReceipt(r.Context(), result.Receipt.PostID, a) }, func(err error) { s.snippetDraftError(w, r, err) })
 }
 
 func (s *Server) snippetDraftError(w http.ResponseWriter, r *http.Request, err error) {
+	if _, accessErr := s.snippetDraftAccess(r.Context(), r); accessErr != nil {
+		err = accessErr
+	}
+	if s.snippetDraftAccessError(w, r, err) {
+		return
+	}
+	respond := func(status int, code, message string, details any) {
+		payload := apiErrorEnvelope{Error: apiErrorBody{Code: code, Message: message, RequestID: r.Header.Get("X-Request-ID"), Details: details}}
+		writePrivateJSON(w, r, status, payload, nil, func() error {
+			_, err := s.snippetDraftAccess(r.Context(), r)
+			return err
+		}, func(err error) {
+			if !s.snippetDraftAccessError(w, r, err) {
+				s.writeAPIError(w, r, 503, "snippet_draft.result_unconfirmed", "结果暂时无法确认，请保留页面并核对同一次请求", nil)
+			}
+		})
+	}
 	status, code, message := 503, "result_unconfirmed", "结果暂时无法确认，请保留页面并核对同一次请求"
 	switch {
 	case errors.Is(err, content.ErrSnippetPermission):
@@ -91,10 +124,10 @@ func (s *Server) snippetDraftError(w http.ResponseWriter, r *http.Request, err e
 		status, code, message = 409, "slug_conflict", "草稿地址已被使用，请核对后重新预览"
 	default:
 		if fields := content.FieldErrors(err); len(fields) > 0 {
-			s.writeAPIError(w, r, 422, "snippet_draft.invalid_input", "请检查正文和预览请求", map[string]any{"fields": fields})
+			respond(422, "snippet_draft.invalid_input", "请检查正文和预览请求", map[string]any{"fields": fields})
 			return
 		}
 		slog.Error("snippet draft result not confirmed", "error", err)
 	}
-	s.writeAPIError(w, r, status, "snippet_draft."+code, message, nil)
+	respond(status, "snippet_draft."+code, message, nil)
 }

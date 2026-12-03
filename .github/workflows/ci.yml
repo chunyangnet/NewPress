@@ -95,6 +95,10 @@ jobs:
           npm run test:frontend
       - name: Screenshot network isolation
         run: npm run test:security:browser
+      - name: OAuth cross-site browser cookies
+        env:
+          NEWPRESS_OAUTH_BROWSER: '1'
+        run: go test ./internal/httpserver -run '^TestOAuthBindingCrossSiteBrowser$' -count=1 -timeout=3m
       - name: Independent theme contracts
         run: |
           npm run build:theme -- --source themes/starter --check

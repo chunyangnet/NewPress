@@ -92,11 +92,18 @@ func (r *CommunityRepository) Apply(ctx context.Context, slug string, a communit
 			return community.Result{}, community.ErrCapacity
 		}
 	}
+	a, err = community.ResolveWriteActor(communityWriteContext(ctx, r.pool, tx), a)
+	if err != nil {
+		return community.Result{}, err
+	}
 	next, result, err := community.Mutate(current, slug, a, cmd, now)
 	if err != nil {
 		return community.Result{}, err
 	}
 	if result.Replay {
+		if err := community.RecheckWriteActor(communityWriteContext(ctx, r.pool, tx), current, slug, a, cmd, now, result); err != nil {
+			return community.Result{}, err
+		}
 		return result, nil
 	}
 	b, err = json.Marshal(next)
@@ -116,7 +123,7 @@ func (r *CommunityRepository) Apply(ctx context.Context, slug string, a communit
 	if _, err = tx.Exec(ctx, `INSERT INTO np_audit_events(actor_label,action,object_type,object_id,metadata) VALUES($1,$2,$3,$4,$5)`, event.Actor, event.Action, event.ObjectType, event.ObjectID, metadata); err != nil {
 		return community.Result{}, err
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err = commitCommunityWrite(ctx, r.pool, tx, current, slug, a, cmd, now, result); err != nil {
 		return community.Result{}, err
 	}
 	return result, nil

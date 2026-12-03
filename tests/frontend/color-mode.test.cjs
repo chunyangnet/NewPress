@@ -13,15 +13,15 @@ for (const entry of ['TypeScript', 'generated']) {
   const reveal = entry === 'TypeScript' ? compile('frontend/shared/color-reveal.ts') : fs.readFileSync('themes/chunnel/assets/js/chunnel-color-reveal.js', 'utf8');
   class Element {}
 
-  function fixture({saved = null, dark = false, blocked = false, ready = 'loading', viewTransitions = false, reducedMotion = false, siteReduced = false, animationSupport = true, animationLoaded = true, narrow = false, mediaSupport = true, legacyMedia = false, entryURL = '/assets/js/chunnel-color-reveal.js', metadata = true} = {}) {
+  function fixture({saved = null, dark = false, blocked = false, ready = 'loading', viewTransitions = false, reducedMotion = false, siteReduced = false, animationSupport = true, animationLoaded = true, narrow = false, mediaSupport = true, legacyMedia = false, entryURL = '/assets/js/chunnel-color-reveal.js', metadata = true, focusEvents = false} = {}) {
     const emitter = () => ({ listeners: {}, addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }, dispatchEvent(event) { for (const fn of this.listeners[event.type] || []) fn(event); } });
-    const buttons = ['light','dark'].map((mode,index)=>Object.assign(new Element(),{dataset:{colorMode:mode},attributes:{},setAttribute(k,v){this.attributes[k]=v;},closest(){return this;},focus(){this.focused=true;document.activeElement=this;},getBoundingClientRect(){return {left:10+index*42,top:20,width:40,height:40};}}));
+    const buttons = ['light','dark'].map((mode,index)=>Object.assign(new Element(),{dataset:{colorMode:mode},attributes:{},setAttribute(k,v){this.attributes[k]=v;},closest(){return this;},focus(){this.focused=true;document.activeElement=this;if(focusEvents)control.dispatchEvent({type:'focusin',target:this});},getBoundingClientRect(){return {left:10+index*42,top:20,width:40,height:40};}}));
     const control = {...emitter(), hidden:true, dataset:{colorModeControl:entryURL}, querySelectorAll:()=>buttons, contains:target=>buttons.includes(target)};
     const meta = {content:'#f7f9fc'};
     const animations = [], scripts = [], transitions = [];
     const root = {dataset:{},animate(frames,timing){const a={frames,timing,cancel(){this.cancelled=true;}};animations.push(a);return a;}};
-    const document = {...emitter(), readyState:ready, documentElement:root, body:{matches:()=>siteReduced}, querySelector:()=>metadata?meta:null, querySelectorAll:()=>ready==='loading'?[]:[control],
-      createElement:()=>({remove(){}}),head:{append:el=>scripts.push(el)},getAnimations:()=>[]};
+    const document = {...emitter(), baseURI:'https://appearance.test/', readyState:ready, documentElement:root, body:{matches:()=>siteReduced}, querySelector:()=>metadata?meta:null, querySelectorAll:()=>ready==='loading'?[]:[control],
+      createElement:()=>({remove(){this.removed=true;this.isConnected=false;}}),head:{append(el){el.isConnected=true;scripts.push(el);}},getAnimations:()=>[]};
     if(viewTransitions) document.startViewTransition = update => {
       let captured, skipped, finish;
       const transition = {update, ready:new Promise((resolve,reject)=>{captured=resolve;skipped=reject;}), finished:new Promise(resolve=>{finish=resolve;}),
@@ -34,14 +34,15 @@ for (const entry of ['TypeScript', 'generated']) {
     const window = {...emitter(), innerWidth:1200,innerHeight:800,KeyframeEffect:{prototype:animationSupport?{pseudoElement:null}:{}},matchMedia:query=>query.includes('reduced-motion')?reduced:query.includes('max-width')?{matches:narrow}:media};
     if(!mediaSupport) delete window.matchMedia;
     const storage = {getItem(){if(blocked)throw new Error('denied');return saved;},setItem(k,v){if(blocked)throw new Error('denied');saved=v;}};
-    const timers = new Set();
-    const context = vm.createContext({document,window,Element,localStorage:storage,setTimeout(fn){timers.add(fn);return fn;},clearTimeout(fn){timers.delete(fn);},CustomEvent:class{constructor(type,options){this.type=type;Object.assign(this,options);}}});
+    const timers = new Map();
+    const context = vm.createContext({document,window,Element,URL,localStorage:storage,setTimeout(fn,delay){timers.set(fn,delay);return fn;},clearTimeout(fn){timers.delete(fn);},CustomEvent:class{constructor(type,options){this.type=type;Object.assign(this,options);}}});
     vm.runInContext(source,context);
     if(animationLoaded)vm.runInContext(reveal,context);
     return {document,window,media,control,buttons,meta,root,scripts,transitions,animations,reduced, get saved(){return saved;},
       ready(){ready='complete';document.dispatchEvent({type:'DOMContentLoaded'});},
-      loadReveal(){vm.runInContext(reveal,context);scripts.at(-1)?.onload();},
-      expire(){for(const timer of timers)timer();timers.clear();},
+      loadReveal(){vm.runInContext(reveal,context);scripts.at(-1)?.onload?.();},
+      expire(delay){for(const [timer,wait] of [...timers])if(delay===undefined||delay===wait){timers.delete(timer);timer();}},
+      get pendingDelays(){return [...timers.values()];},
       system(value){media.matches=value;media.dispatchEvent({type:'change'});},
       storage(value,key='newpress.colorMode',newValue=value){if(key==='newpress.colorMode'||key===null)saved=value;window.dispatchEvent({type:'storage',key,newValue});},
       restore(value){saved=value;window.dispatchEvent({type:'pageshow',persisted:true});},
@@ -124,6 +125,15 @@ for (const entry of ['TypeScript', 'generated']) {
     }
   });
 
+  test('repeated runtime execution retains one animation owner and later choices can cancel it',async()=>{
+    const f=fixture({viewTransitions:true});f.ready();const original=f.window.ChunnelColorReveal;
+    f.click('dark');const first=f.transitions[0];
+    f.loadReveal();assert.equal(f.window.ChunnelColorReveal,original);
+    f.click('light');assert.equal(first.skipped,true);
+    first.update();first.finish();await new Promise(setImmediate);
+    assert.equal(f.root.dataset.theme,'light');assert.equal(f.animations.length,0);
+  });
+
   test('compact controls transfer focus to the opposite-mode button after each switch',()=>{
     const f=fixture({narrow:true});f.ready();f.click('dark');
     assert.equal(f.document.activeElement,f.buttons[0]);assert.equal(f.root.dataset.theme,'dark');
@@ -185,6 +195,53 @@ for (const entry of ['TypeScript', 'generated']) {
     f.click('dark');assert.equal(f.scripts.length,2);
     f.loadReveal();await new Promise(setImmediate);f.transitions[0].capture();
     assert.equal(f.root.dataset.theme,'dark');
+  });
+
+  test('an uninitialized reveal load releases its request so the next choice retries',async()=>{
+    const f=fixture({viewTransitions:true,animationLoaded:false,narrow:true,focusEvents:true});f.ready();f.click('dark');
+    f.scripts[0].onload();await new Promise(setImmediate);
+    assert.equal(f.root.dataset.theme,'dark');assert.equal(f.scripts[0].removed,true);
+    assert.deepEqual(f.pendingDelays,[]);
+    f.click('light');assert.equal(f.scripts.length,2);
+    f.loadReveal();await new Promise(setImmediate);assert.equal(f.transitions.length,1);
+    f.transitions[0].capture();assert.equal(f.root.dataset.theme,'light');
+  });
+
+  test('the 200ms choice fallback retains one bounded request and its later deadline permits retry',async()=>{
+    const f=fixture({viewTransitions:true,animationLoaded:false,entryURL:'https://cdn.appearance.test/ui/reveal.js?v=7'});f.ready();f.click('dark');
+    const first=f.scripts[0],staleLoad=first.onload,staleError=first.onerror;
+    f.expire(200);await new Promise(setImmediate);
+    assert.equal(f.root.dataset.theme,'dark');assert.notEqual(first.removed,true);
+    f.control.dispatchEvent({type:'focusin'});assert.equal(f.scripts.length,1);
+    f.expire(15000);assert.equal(first.removed,true);
+    assert.deepEqual(f.pendingDelays,[]);assert.equal(first.onload,null);assert.equal(first.onerror,null);
+    f.click('light');assert.equal(f.scripts.length,2);
+    const second=f.scripts[1],url=new URL(second.src);
+    assert.equal(url.origin,'https://cdn.appearance.test');assert.equal(url.pathname,'/ui/reveal.js');
+    assert.equal(url.searchParams.get('v'),'7');assert.equal(url.searchParams.get('_np_color_retry'),'1');
+    staleLoad();staleError();await new Promise(setImmediate);
+    assert.notEqual(second.removed,true);assert.equal(f.root.dataset.theme,'dark');
+    f.control.dispatchEvent({type:'pointerdown'});assert.equal(f.scripts.length,2);
+    f.loadReveal();await new Promise(setImmediate);assert.equal(f.transitions.length,1);
+    f.transitions[0].capture();assert.equal(f.root.dataset.theme,'light');
+  });
+
+  test('a late ready reveal does not replay the fallback choice and stays available for later choices',async()=>{
+    const f=fixture({viewTransitions:true,animationLoaded:false});f.ready();f.click('dark');
+    f.expire(200);await new Promise(setImmediate);assert.equal(f.root.dataset.theme,'dark');
+    f.loadReveal();await new Promise(setImmediate);assert.equal(f.transitions.length,0);
+    assert.notEqual(f.scripts[0].removed,true);assert.deepEqual(f.pendingDelays,[]);
+    f.click('light');assert.equal(f.scripts.length,1);assert.equal(f.transitions.length,1);
+    f.transitions[0].capture();assert.equal(f.root.dataset.theme,'light');
+  });
+
+  test('unavailable snapshot animation and site motion overrides do not request a reveal',()=>{
+    for(const options of [{animationSupport:false},{siteReduced:true},{reducedMotion:true}]){
+      const f=fixture({viewTransitions:true,animationLoaded:false,...options});f.ready();
+      f.control.dispatchEvent({type:'focusin'});f.control.dispatchEvent({type:'pointerdown'});f.click('dark');
+      assert.equal(f.scripts.length,0);assert.equal(f.root.dataset.theme,'dark');
+      assert.deepEqual(f.pendingDelays,[]);
+    }
   });
 
   test('a BFCache restoration reads the current preference and invalidates a pending reveal',async()=>{

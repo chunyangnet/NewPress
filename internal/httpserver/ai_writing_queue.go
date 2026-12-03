@@ -56,7 +56,7 @@ func (s *Server) writingQueueView(r *http.Request, p auth.Principal, ro, enabled
 		v.Message = "当前账号没有排程写作权限。"
 		return v
 	}
-	state, err := s.aiJobs.Snapshot()
+	state, err := s.aiJobs.SnapshotContext(r.Context())
 	if err != nil {
 		v.Message = "队列记录暂时不可读；已有记录保留在插件数据目录中。"
 		return v
@@ -69,7 +69,12 @@ func (s *Server) writingQueueView(r *http.Request, p auth.Principal, ro, enabled
 	v.Rules = s.defaultProRules(state.Rules, settings)
 	v.Schedules = state.Schedules
 	v.Ready, v.Paused, v.ControlVersion, v.Epoch, v.Key = true, state.Paused, state.ControlVersion, state.Epoch, rand.Text()
-	v.Models = s.writingModels(settings)
+	v.Models, err = s.writingModels(r.Context(), settings)
+	if err != nil {
+		v.Ready = false
+		v.Message = "AI 接口设置暂时不可读，请稍后重试。"
+		return v
+	}
 	switch {
 	case v.Paused:
 		v.Status = "已暂停领取；恢复队列后才会处理新任务。"
@@ -125,7 +130,7 @@ func (s *Server) adminAIWritingQueueAction(w http.ResponseWriter, r *http.Reques
 		s.renderError(w, 400, "队列表单不接受查询参数")
 		return
 	}
-	lease, err := s.aiProMaxLease()
+	lease, err := s.aiProMaxLeaseContext(r.Context())
 	if err != nil || !lease.active() {
 		s.queueError(w, plugin.ErrInactive)
 		return
@@ -149,7 +154,7 @@ func (s *Server) adminAIWritingQueueAction(w http.ResponseWriter, r *http.Reques
 			s.queueError(w, aijobs.ErrModel)
 			return
 		}
-		if _, err = s.aiSettings.Resolve(aieditor.Connection{ProviderID: provider, Model: model}, true); err != nil {
+		if _, err = s.aiSettings.ResolveContext(r.Context(), aieditor.Connection{ProviderID: provider, Model: model}, true); err != nil {
 			s.queueError(w, aijobs.ErrModel)
 			return
 		}
@@ -191,7 +196,7 @@ func (s *Server) adminAIWritingQueueAction(w http.ResponseWriter, r *http.Reques
 			s.queueError(w, plugin.ErrInactive)
 			return
 		}
-		if err = s.aiJobs.Enqueue(epoch, plan, now); err != nil {
+		if err = s.aiJobs.EnqueueContext(r.Context(), epoch, plan, now); err != nil {
 			s.queueError(w, err)
 			return
 		}
@@ -205,7 +210,7 @@ func (s *Server) adminAIWritingQueueAction(w http.ResponseWriter, r *http.Reques
 			s.queueError(w, aijobs.ErrInvalid)
 			return
 		}
-		if err = s.aiJobs.Action(epoch, form.Get("id"), version, action, now); err != nil {
+		if err = s.aiJobs.ActionContext(r.Context(), epoch, form.Get("id"), version, action, now); err != nil {
 			s.queueError(w, err)
 			return
 		}
@@ -242,12 +247,12 @@ func (s *Server) adminAIWritingQueueDraft(w http.ResponseWriter, r *http.Request
 		s.queueError(w, aijobs.ErrInvalid)
 		return
 	}
-	lease, err := s.aiProMaxLease()
+	lease, err := s.aiProMaxLeaseContext(r.Context())
 	if err != nil {
 		s.queueError(w, err)
 		return
 	}
-	st, err := s.aiJobs.Snapshot()
+	st, err := s.aiJobs.SnapshotContext(r.Context())
 	if err != nil {
 		s.queueError(w, err)
 		return

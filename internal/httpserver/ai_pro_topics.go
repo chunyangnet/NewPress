@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -18,9 +19,9 @@ func relatedTopics(p content.Post) []aiRelatedTopic {
 	}
 	return items
 }
-func (s *Server) withTopicLinks(p content.Post) content.Post {
+func (s *Server) withTopicLinks(ctx context.Context, p content.Post) content.Post {
 	items := relatedTopics(p)
-	if len(items) == 0 || !s.aiActive() {
+	if len(items) == 0 || !s.aiActiveContext(ctx) {
 		return p
 	}
 	var b strings.Builder
@@ -34,7 +35,7 @@ func (s *Server) withTopicLinks(p content.Post) content.Post {
 }
 func (s *Server) publicAITopic(w http.ResponseWriter, r *http.Request) {
 	id, err := positivePathID(r.PathValue("id"))
-	if err != nil || !s.aiActive() {
+	if err != nil || !s.aiActiveContext(r.Context()) {
 		s.renderError(w, 404, "没有找到话题")
 		return
 	}

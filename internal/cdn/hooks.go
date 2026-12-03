@@ -35,6 +35,10 @@ type contentHooks struct {
 
 func (r *contentHooks) UnderlyingRepository() content.Repository { return r.Repository }
 
+func (r *contentHooks) GetPostHeaders(ctx context.Context, ids []int64) (map[int64]content.PostHeader, error) {
+	return content.ReadPostHeaders(ctx, r.Repository, ids)
+}
+
 func WrapRepository(r content.Repository, s *Service) content.Repository { return &contentHooks{r, s} }
 func (r *contentHooks) changed(before, after content.Post, err error) {
 	if err == nil && (content.PublicAt(before, time.Now()) || content.PublicAt(after, time.Now())) {

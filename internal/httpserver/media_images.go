@@ -88,6 +88,7 @@ func (s *Server) adminMediaProcessAPI(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdminJSONWrite(w, r, auth.CapabilityMediaWrite); !ok {
 		return
 	}
+	r = r.WithContext(s.mediaMutationContext(r, r.Header.Get("X-CSRF-Token")))
 	if _, ok := s.strictAPIQuery(w, r, nil); !ok {
 		return
 	}
@@ -107,6 +108,9 @@ func (s *Server) adminMediaProcessAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	updated, err := s.media.ProcessImage(r.Context(), current.ID, current.Version, media.ImageInput{FocalX: *body.FocalX, FocalY: *body.FocalY})
+	if s.mediaWorkAccessError(w, r, err) {
+		return
+	}
 	if errors.Is(err, media.ErrVersionConflict) {
 		s.handleMediaAPIError(w, r, current.ID, err)
 		return
@@ -122,12 +126,16 @@ func (s *Server) adminMediaProcessAPI(w http.ResponseWriter, r *http.Request) {
 		s.writeAPIError(w, r, status, code, message, nil)
 		return
 	}
-	writeMediaAPISuccess(w, updated)
+	s.writeMediaWorkJSON(w, r, http.StatusOK, mediaAPIItem(updated), func() { w.Header().Set("ETag", mediaAPIETag(updated)) })
 }
 
 func (s *Server) adminMediaProcess(w http.ResponseWriter, r *http.Request) {
 	principal, form, ok := s.requireMediaWrite(w, r)
 	if !ok {
+		return
+	}
+	r = r.WithContext(s.mediaMutationContext(r, form.Get("csrf_token")))
+	if s.mediaMutationAccessError(w, r, nil) {
 		return
 	}
 	allowed := map[string]bool{"csrf_token": true, "version": true, "focal_x": true, "focal_y": true}
@@ -146,8 +154,11 @@ func (s *Server) adminMediaProcess(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, 400, "媒体版本不正确")
 		return
 	}
-	item, err := s.media.Get(id)
+	item, err := s.media.GetContext(r.Context(), id)
 	if err != nil {
+		if s.mediaWorkAccessError(w, r, err) {
+			return
+		}
 		s.handleMediaLoadError(w, id, err)
 		return
 	}
@@ -158,16 +169,22 @@ func (s *Server) adminMediaProcess(w http.ResponseWriter, r *http.Request) {
 	} else {
 		_, err = s.media.ProcessImage(r.Context(), id, version, media.ImageInput{FocalX: x, FocalY: y})
 	}
+	if s.mediaWorkAccessError(w, r, err) {
+		return
+	}
 	if err == nil {
-		http.Redirect(w, r, fmt.Sprintf("/admin/media/%d/edit/?notice=processed#media-image-processing", id), http.StatusSeeOther)
+		s.redirectMediaWork(w, r, fmt.Sprintf("/admin/media/%d/edit/?notice=processed#media-image-processing", id))
 		return
 	}
 	status, _, message := imageProcessingError(err)
 	if status == 500 {
 		slog.Error("process media image form", "id", id, "error", err)
 	}
-	if latest, loadErr := s.media.Get(id); loadErr == nil {
+	if latest, loadErr := s.media.GetContext(r.Context(), id); loadErr == nil {
 		item = latest
+	}
+	if s.mediaWorkAccessError(w, r, nil) {
+		return
 	}
 	s.renderMediaLibrary(w, r, status, principal, false, media.Query{Status: item.Status(), Limit: mediaPageSize}, 1, &item, media.UpdateInput{Title: item.Title, AltText: item.AltText, Caption: item.Caption}, media.UploadInput{}, nil, adminNotice{Message: message, Tone: "error"})
 }

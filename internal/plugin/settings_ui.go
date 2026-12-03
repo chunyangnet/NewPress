@@ -105,6 +105,11 @@ func SettingsPageFor(m Manifest) (SettingsPage, error) {
 		return SettingsPage{}, err
 	}
 	page := SettingsPage{Slug: m.Slug, Title: m.Name, URL: "/admin/plugins/" + m.Slug + "/", Adapter: "configuration"}
+	if isBuiltin(m) && m.Slug == WAF {
+		page.Adapter, page.URL = WAF, "/admin/waf/"
+		page.Groups = []SettingsGroup{{ID: "overview", Title: "安全概览", Icon: "shield-check"}, {ID: "rules", Title: "防护策略", Icon: "sliders-horizontal"}, {ID: "access", Title: "访问控制", Icon: "network"}, {ID: "events", Title: "事件日志", Icon: "activity"}}
+		return page, nil
+	}
 	if isBuiltin(m) && m.Slug == CDN {
 		page.Adapter = CDN
 		page.Groups = []SettingsGroup{{ID: "connections", Title: "服务连接", Icon: "globe-2"}, {ID: "policy", Title: "加速与联动", Icon: "sliders-horizontal"}, {ID: "operations", Title: "缓存任务", Icon: "refresh-cw"}, {ID: "routing", Title: "接入与分流", Icon: "network"}, {ID: "optimizer", Title: "Cloudflare 优选", Icon: "activity"}, {ID: "records", Title: "运行记录", Icon: "database"}}
@@ -126,6 +131,7 @@ func SettingsPageFor(m Manifest) (SettingsPage, error) {
 			{ID: "display", Title: "展示内容", Icon: "message-circle"},
 			{ID: "roles", Title: "作者显示规则", Icon: "users"},
 			{ID: "provider", Title: "归属地服务", Icon: "globe-2"},
+			{ID: "proxy", Title: "真实 IP 与代理", Icon: "globe-2"},
 			{ID: "retention", Title: "记录保留", Icon: "database"},
 			{ID: "diagnostics", Title: "预览与运行记录", Icon: "activity"},
 		}
@@ -184,6 +190,9 @@ func (m *Manager) SettingsPages() []SettingsPage {
 func SettingsPagesFromInstalled(items []Installed) []SettingsPage {
 	registry := NewSettingsRegistry()
 	for _, item := range items {
+		if item.Manifest.Slug == WAF && !item.Enabled {
+			continue
+		}
 		if item.Error != "" || !item.Official {
 			continue
 		}

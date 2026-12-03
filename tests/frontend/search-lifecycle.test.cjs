@@ -10,6 +10,7 @@ const { compile } = require('./helpers/typescript.cjs');
 for (const entry of ['TypeScript', 'generated']) {
 const test = (name, fn) => nodeTest(entry + ': ' + name, fn);
 const source = entry === 'TypeScript' ? compile('frontend/shared/search.ts') : fs.readFileSync(process.env.CHUNNEL_SEARCH_SOURCE || path.join(__dirname, '../../themes/chunnel/assets/js/chunnel-search.js'), 'utf8');
+const homeRuntime = entry === 'TypeScript' ? compile('frontend/themes/chunnel/home-search.ts') : fs.readFileSync(path.join(__dirname, '../../themes/chunnel/assets/js/chunnel-home-search.js'), 'utf8');
 const {loadModules} = require('./helpers/typescript.cjs');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const posts = term => ({ items: Array.from({ length: 5 }, (_, i) => ({ slug: `${term}-${i}`, title: `${term}文章 ${i}`, author_name: '作者' })), total: 9 });
@@ -24,7 +25,10 @@ function fixture({ composing = false, dismissed = false, initialFocus = false, b
       this.dataset = {}; this.hidden = false; this.value = ''; this.textContent = ''; this.scrollTop = 0; this.isConnected = true;
       this.bounds = { top: 0, bottom: 100 }; this.clicks = 0;
     }
-    addEventListener(type, fn) { this.listeners.set(type, [...(this.listeners.get(type) || []), fn]); }
+    addEventListener(type, fn, options) {
+      this.listeners.set(type, [...(this.listeners.get(type) || []), fn]);
+      options?.signal?.addEventListener('abort', () => this.listeners.set(type, this.listeners.get(type).filter(listener => listener !== fn)), { once: true });
+    }
     emit(type, extra = {}) {
       const event = { type, target: this, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...extra };
       let target = this;
@@ -35,6 +39,7 @@ function fixture({ composing = false, dismissed = false, initialFocus = false, b
       return event;
     }
     append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
+    insertBefore(child) { this.append(child); }
     get firstChild() { return this.children[0]; }
     get lastChild() { return this.children.at(-1); }
     remove() { this.isConnected = false; if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); }
@@ -102,7 +107,16 @@ function fixture({ composing = false, dismissed = false, initialFocus = false, b
     get list() { return this.panel.children[2]; },
     get retry() { return this.panel.children[3]; },
     get all() { return this.panel.children[4].children[0]; },
-    finishScript() { vm.runInContext(source, context); document.head.lastChild.onload(); },
+    finishRuntime() {
+      vm.runInContext(homeRuntime, context);
+      document.head.children.findLast(node => node.tag === 'script' && node.isConnected).onload();
+    },
+    async finishScript() {
+      const style = document.head.children.findLast(node => node.tag === 'link' && node.isConnected);
+      style.onload?.();
+      if (!window.ChunnelHomeSearch) this.finishRuntime();
+      await flush();
+    },
   };
 }
 
@@ -241,16 +255,90 @@ test('late initialization respects dismissal and inherited composition before an
   assert.equal(f.requests.length, 1);
 });
 
+test('failed preview CSS retains native search and retries before initializing results', async () => {
+  const f = fixture({ bootstrap: true });
+  f.input.focus(); f.type('保留搜索');
+  const [style, script] = f.document.head.children;
+  assert.equal(style.tag, 'link'); assert.equal(script.tag, 'script');
+  f.finishRuntime(); await flush(); f.advance(240);
+  assert.equal(f.input.getAttribute('role'), null); assert.equal(f.requests.length, 0);
+  style.onerror(); await flush();
+  assert.equal(f.panel.lastChild.hidden, false);
+  assert.equal(f.form.emit('submit').defaultPrevented, undefined);
+  assert.equal(f.input.value, '保留搜索');
+  f.panel.lastChild.click();
+  assert.equal(f.document.head.lastChild.tag, 'link');
+  await f.finishScript(); await flush(); f.advance(240);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.form.getAttribute('aria-busy'), null);
+});
+
+test('dismissal ignores unchanged input and new text restores loading feedback before either asset arrives', async () => {
+  const f = fixture({ bootstrap: true }); f.input.focus(); f.type('原查询');
+  f.input.emit('keydown', { key: 'Escape' }); f.type('原查询');
+  assert.equal(f.panel.hidden, true);
+  f.type('新查询'); assert.equal(f.panel.hidden, false);
+  f.input.emit('keydown', { key: 'Escape' });
+  await f.finishScript(); f.type('新查询'); f.advance(240);
+  assert.equal(f.panel.hidden, true); assert.equal(f.requests.length, 0);
+  f.type('修改'); f.advance(240); assert.equal(f.requests.length, 1);
+});
+
 test('Escape while the lazy search script loads preserves text and suppresses late initialization', async () => {
   const f = fixture({ bootstrap: true }); f.input.focus(); f.type('准备收起');
   const event = f.input.emit('keydown', { key: 'Escape' });
   // A native search input clears itself and emits input when Escape is not canceled.
   if (!event.defaultPrevented) f.type('');
   assert.equal(f.input.value, '准备收起'); assert.equal(f.panel.hidden, true);
-  f.finishScript(); await flush(); f.advance(240);
+  await f.finishScript(); await flush(); f.advance(240);
   assert.equal(f.panel.hidden, true); assert.equal(f.requests.length, 0);
   assert.equal(f.form.getAttribute('aria-busy'), null);
   assert.equal(f.input.emit('keydown', { key: 'Escape' }).defaultPrevented, undefined);
+});
+
+for (const arrival of ['while composing', 'after compositionend', 'after trailing input']) {
+  test(`a dismissed lazy composition stays closed when the runtime arrives ${arrival}`, async () => {
+    const f = fixture({ bootstrap: true }); f.input.focus();
+    f.input.emit('compositionstart'); f.type('zhong', { isComposing: true });
+    f.document.emit('pointerdown', { target: f.outside });
+    f.type('zhongwen', { isComposing: true });
+    if (arrival === 'while composing') { await f.finishScript(); await flush(); }
+    f.input.value = '中文'; f.input.emit('compositionend');
+    if (arrival === 'after compositionend') { await f.finishScript(); await flush(); }
+    f.type('中文', { inputType: 'insertText' });
+    if (arrival === 'after trailing input') { await f.finishScript(); await flush(); }
+    f.advance(240);
+    assert.equal(f.input.value, '中文');
+    assert.equal(f.panel.hidden, true); assert.equal(f.requests.length, 0);
+    f.type('中文继续', { inputType: 'insertFromPaste' }); f.advance(240);
+    assert.equal(f.requests.length, 1);
+  });
+}
+
+for (const reason of ['outside pointer', 'pagehide', 'overlay', 'submit']) {
+  test(`${reason} during lazy search loading cannot reopen or fetch on late initialization`, async () => {
+    const f = fixture({ bootstrap: true }); f.input.focus(); f.type('保留但收起');
+    if (reason === 'outside pointer') f.document.emit('pointerdown', { target: f.outside });
+    if (reason === 'pagehide') f.window.emit('pagehide');
+    if (reason === 'overlay') f.document.emit('chunnel:overlay', { detail: { open: true } });
+    if (reason === 'submit') assert.equal(f.form.emit('submit').defaultPrevented, undefined);
+    assert.equal(f.document.activeElement, f.input, 'dismissal must also work without a focus change');
+    assert.equal(f.input.value, '保留但收起'); assert.equal(f.panel.hidden, true);
+    await f.finishScript(); await flush(); f.advance(240);
+    assert.equal(f.panel.hidden, true); assert.equal(f.requests.length, 0);
+    assert.equal(f.form.getAttribute('aria-busy'), null);
+    f.type('新的明确输入'); f.advance(240);
+    assert.equal(f.requests.length, 1, 'fresh editing can use the initialized preview');
+  });
+}
+
+test('pointer interactions within the pending search form do not cancel initialization', async () => {
+  const f = fixture({ bootstrap: true }); f.input.focus(); f.type('仍在编辑');
+  f.document.emit('pointerdown', { target: f.input });
+  f.document.emit('chunnel:overlay', { detail: { open: false } });
+  assert.equal(f.panel.hidden, false);
+  await f.finishScript(); await flush(); f.advance(240);
+  assert.equal(f.requests.length, 1); assert.equal(f.input.value, '仍在编辑');
 });
 
 test('IME Escape during lazy loading stays inside search without canceling the input method', async () => {
@@ -270,7 +358,7 @@ test('failed lazy search can retry without scrolling or losing the query', async
   const retry = f.panel.lastChild; assert.equal(retry.hidden, false);
   retry.focus(); retry.click();
   assert.equal(f.input.lastFocus.preventScroll, true); assert.equal(f.input.value, '保留关键词');
-  f.finishScript(); await flush(); f.advance(240);
+  await f.finishScript(); await flush(); f.advance(240);
   assert.equal(f.requests.length, 1); assert.equal(f.form.getAttribute('aria-busy'), null);
 });
 
@@ -291,7 +379,7 @@ for (const bootstrap of [false, true]) test(`pointer retry survives a browser th
   }
   assert.equal(panel.hidden, false, 'the retry button disappeared before click');
   retry.click();
-  if (bootstrap) { f.finishScript(); await flush(); f.advance(240); }
+  if (bootstrap) { await f.finishScript(); await flush(); f.advance(240); }
   assert.equal(f.input.value, '保留关键词');
   assert.equal(f.requests.length, bootstrap ? 1 : 2);
 });

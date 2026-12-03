@@ -12,7 +12,9 @@ import (
 )
 
 func (s *Server) RunAIWritingQueue(ctx context.Context) {
-	s.aiJobs.Run(ctx, func() bool { return s.moduleEnabled("ai") }, s.generateAIWritingJob)
+	s.aiJobs.Run(ctx, func(ctx context.Context) (bool, error) {
+		return s.siteSettings.ModuleEnabledContext(ctx, "ai")
+	}, s.generateAIWritingJob)
 }
 
 func (s *Server) writingActorAllowed(ctx context.Context, j aijobs.Job) bool {

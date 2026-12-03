@@ -28,25 +28,46 @@ func (r *MemoryRepository) ListSnippets(ctx context.Context, a SnippetAccess, li
 	if err := CheckSnippetAccess(a, false); err != nil {
 		return SnippetList{}, err
 	}
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return SnippetList{}, err
+	}
 	defer r.mu.RUnlock()
-	items := []Snippet{}
-	for i := len(r.snippets) - 1; i >= 0; i-- {
-		if SnippetReadable(r.snippets[i].Snippet, a) {
-			items = append(items, r.snippets[i].Snippet)
-		}
+	var err error
+	a, err = ResolveSnippetAccess(ctx, a, false)
+	if err != nil {
+		return SnippetList{}, err
 	}
 	limit, offset = snippetPage(limit, offset)
-	start := min(offset, len(items))
-	return SnippetList{items[start:min(start+limit, len(items))], len(items)}, ctx.Err()
+	page := SnippetList{Items: []Snippet{}}
+	for i := len(r.snippets) - 1; i >= 0; i-- {
+		snippet := &r.snippets[i].Snippet
+		if !SnippetReadable(*snippet, a) {
+			continue
+		}
+		if page.Total >= offset && len(page.Items) < limit {
+			if len(page.Items) == 0 {
+				page.Items = make([]Snippet, 0, min(limit, i+1))
+			}
+			page.Items = append(page.Items, *snippet)
+		}
+		page.Total++
+	}
+	return page, ctx.Err()
 }
 
 func (r *MemoryRepository) GetSnippet(ctx context.Context, id int64, a SnippetAccess) (SnippetRecord, error) {
 	if err := CheckSnippetAccess(a, false); err != nil {
 		return SnippetRecord{}, err
 	}
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return SnippetRecord{}, err
+	}
 	defer r.mu.RUnlock()
+	var err error
+	a, err = ResolveSnippetAccess(ctx, a, false)
+	if err != nil {
+		return SnippetRecord{}, err
+	}
 	s, _, err := r.snippetLocked(id)
 	if err != nil || !SnippetReadable(s.Snippet, a) {
 		return SnippetRecord{}, ErrNotFound
@@ -58,9 +79,11 @@ func (r *MemoryRepository) SaveSnippet(ctx context.Context, id int64, m Mutation
 	if CheckSnippetAccess(a, true) != nil || !a.Manage {
 		return Snippet{}, ErrSnippetPermission
 	}
-	r.mu.Lock()
+	if err := r.mu.LockContext(ctx); err != nil {
+		return Snippet{}, err
+	}
 	defer r.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := checkSnippetManager(ctx, a); err != nil {
 		return Snippet{}, err
 	}
 	var current SnippetRecord
@@ -92,6 +115,9 @@ func (r *MemoryRepository) SaveSnippet(ctx context.Context, id int64, m Mutation
 	if size > MaxSnippetStorageBytes || revisions > MaxSnippetRevisions {
 		return Snippet{}, ErrSnippetCapacity
 	}
+	if err := checkSnippetManager(ctx, a); err != nil {
+		return Snippet{}, err
+	}
 	if index < 0 {
 		r.snippets = append(r.snippets, next)
 		r.nextSnippetID++
@@ -106,9 +132,11 @@ func (r *MemoryRepository) WithdrawSnippet(ctx context.Context, id int64, m Muta
 	if CheckSnippetAccess(a, true) != nil || !a.Manage {
 		return Snippet{}, ErrSnippetPermission
 	}
-	r.mu.Lock()
+	if err := r.mu.LockContext(ctx); err != nil {
+		return Snippet{}, err
+	}
 	defer r.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := checkSnippetManager(ctx, a); err != nil {
 		return Snippet{}, err
 	}
 	s, index, err := r.snippetLocked(id)
@@ -117,6 +145,9 @@ func (r *MemoryRepository) WithdrawSnippet(ctx context.Context, id int64, m Muta
 	}
 	s, err = WithdrawSnippetRecord(s, m, a, r.now().UTC())
 	if err != nil {
+		return Snippet{}, err
+	}
+	if err := checkSnippetManager(ctx, a); err != nil {
 		return Snippet{}, err
 	}
 	r.snippets[index] = s
@@ -128,7 +159,9 @@ func (r *MemoryRepository) ResolveSnippets(ctx context.Context, keys []contentht
 	if len(keys) > MaxSnippetResolve {
 		return nil, ErrSnippetCapacity
 	}
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer r.mu.RUnlock()
 	result := map[contenthtml.SnippetKey]string{}
 	for _, key := range keys {
@@ -155,8 +188,15 @@ func (r *MemoryRepository) SnippetImpacts(ctx context.Context, id int64, a Snipp
 	if err := CheckSnippetAccess(a, true); err != nil {
 		return SnippetImpacts{}, err
 	}
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return SnippetImpacts{}, err
+	}
 	defer r.mu.RUnlock()
+	var err error
+	a, err = ResolveSnippetAccess(ctx, a, true)
+	if err != nil {
+		return SnippetImpacts{}, err
+	}
 	s, _, err := r.snippetLocked(id)
 	if err != nil || !SnippetReadable(s.Snippet, a) {
 		return SnippetImpacts{}, ErrNotFound
@@ -222,9 +262,12 @@ func (r *MemoryRepository) PreviewSnippetUpdate(ctx context.Context, u SnippetUp
 	if err != nil {
 		return SnippetPlan{}, err
 	}
-	r.mu.RLock()
+	if err := r.mu.RLockContext(ctx); err != nil {
+		return SnippetPlan{}, err
+	}
 	defer r.mu.RUnlock()
-	if err = ctx.Err(); err != nil {
+	a, err = ResolveSnippetAccess(ctx, a, true)
+	if err != nil {
 		return SnippetPlan{}, err
 	}
 	return r.snippetPlanLocked(u, a)
@@ -238,9 +281,12 @@ func (r *MemoryRepository) ApplySnippetUpdate(ctx context.Context, u SnippetUpda
 	if err != nil {
 		return SnippetResult{}, err
 	}
-	r.mu.Lock()
+	if err := r.mu.LockContext(ctx); err != nil {
+		return SnippetResult{}, err
+	}
 	defer r.mu.Unlock()
-	if err = ctx.Err(); err != nil {
+	a, err = ResolveSnippetAccess(ctx, a, true)
+	if err != nil {
 		return SnippetResult{}, err
 	}
 	fingerprint := SnippetUpdateFingerprint(u, a)
@@ -248,6 +294,9 @@ func (r *MemoryRepository) ApplySnippetUpdate(ctx context.Context, u SnippetUpda
 		if receipt.Identity == a.Identity && receipt.RequestKey == u.RequestKey {
 			if receipt.Fingerprint != fingerprint {
 				return SnippetResult{}, ErrSnippetReplay
+			}
+			if _, err := ResolveSnippetAccess(ctx, a, true); err != nil {
+				return SnippetResult{}, err
 			}
 			receipt.Items = slices.Clone(receipt.Items)
 			return SnippetResult{Receipt: receipt, Replayed: true}, nil
@@ -266,20 +315,31 @@ func (r *MemoryRepository) ApplySnippetUpdate(ctx context.Context, u SnippetUpda
 	if len(r.snippetReceipts) >= MaxSnippetReceipts || added > MaxSnippetReceiptBytes-size || r.nextRevisionID > math.MaxInt64-int64(len(plan.Items))-1 {
 		return SnippetResult{}, ErrSnippetCapacity
 	}
-	// Every fallible check precedes mutation. Readers share this one mutex.
+	// Prepare expensive normalization before the final authority check. Nothing
+	// in the published state changes until every selected post is ready.
+	prepared := make([]Post, 0, len(plan.Items))
 	for _, item := range plan.Items {
-		for i, p := range r.posts {
+		for _, p := range r.posts {
 			if p.ID == item.ID {
+				if err := ctx.Err(); err != nil {
+					return SnippetResult{}, err
+				}
 				p.ContentSource, _ = contenthtml.UpdateSnippetReferences(p.ContentSource, u.SnippetID, plan.Snippet.CurrentVersion)
 				p.ContentHTML = contenthtml.Sanitize(p.ContentSource)
 				p.Version++
 				p.UpdatedAt = now
-				r.posts[i] = p
-				r.recordRevisionLocked(p, a.Actor)
-				delete(r.autosaves, p.ID)
+				prepared = append(prepared, p)
 				break
 			}
 		}
+	}
+	if err := r.checkSnippetUpdateAccess(ctx, u, a); err != nil {
+		return SnippetResult{}, err
+	}
+	for _, p := range prepared {
+		r.posts[r.postIndexLocked(p.ID)] = p
+		r.recordRevisionLocked(p, a.Actor)
+		delete(r.autosaves, p.ID)
 	}
 	// Receipt metadata and Items are immutable after storage; file candidates
 	// may share the selection arrays with earlier committed snapshots.

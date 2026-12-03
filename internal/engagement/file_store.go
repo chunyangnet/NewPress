@@ -24,9 +24,10 @@ type document struct {
 }
 
 type FileStore struct {
-	mu   sync.RWMutex
-	path string
-	data document
+	mu      sync.RWMutex
+	path    string
+	data    document
+	targets map[targetKey][]int
 }
 
 func NewFileStore(path string) (*FileStore, error) {
@@ -94,6 +95,7 @@ func NewFileStore(path string) (*FileStore, error) {
 		}
 		seen[key] = true
 	}
+	s.targets = indexTargets(s.data.Entries)
 	return s, nil
 }
 
@@ -197,6 +199,9 @@ func (s *FileStore) Set(ctx context.Context, input Input) error {
 	if index >= 0 {
 		if input.Active {
 			d.Entries[index].Collection = input.Collection
+			// Only collection metadata changed; entry positions and target keys
+			// still match the committed index.
+			return s.persistWithTargets(ctx, d, s.targets)
 		} else {
 			d.Entries = append(d.Entries[:index], d.Entries[index+1:]...)
 		}
@@ -209,6 +214,15 @@ func (s *FileStore) Set(ctx context.Context, input Input) error {
 // persist is called with the store write lock held; memory advances only after
 // the atomic file replacement succeeds.
 func (s *FileStore) persist(ctx context.Context, d document) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.persistWithTargets(ctx, d, indexTargets(d.Entries))
+}
+
+// The caller holds the write lock. An existing index may be reused only when
+// each entry keeps its position, user, kind and target; collection changes do.
+func (s *FileStore) persistWithTargets(ctx context.Context, d document, targets map[targetKey][]int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -254,6 +268,7 @@ func (s *FileStore) persist(ctx context.Context, d document) error {
 		}
 	}
 	s.data = d
+	s.targets = targets
 	return nil
 }
 
@@ -332,22 +347,22 @@ func (s *FileStore) States(ctx context.Context, user int64, kind string, ids []i
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	result := make([]State, len(ids))
-	positions := make(map[int64]int, len(ids))
 	for i, id := range ids {
 		result[i].TargetID = id
-		positions[id] = i
-	}
-	for _, e := range s.data.Entries {
-		i, ok := positions[e.TargetID]
-		if !ok || e.Kind != kind {
-			continue
-		}
-		result[i].Count++
-		if e.UserID == user {
+		positions := s.targets[targetKey{id, kind}]
+		result[i].Count = len(positions)
+		at := sort.Search(len(positions), func(j int) bool {
+			return s.data.Entries[positions[j]].UserID >= user
+		})
+		if at < len(positions) && s.data.Entries[positions[at]].UserID == user {
+			e := s.data.Entries[positions[at]]
 			result[i].Active = true
 			result[i].Collection = e.Collection
 		}
 	}
-	return result, nil
+	return result, ctx.Err()
 }

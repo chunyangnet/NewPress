@@ -310,7 +310,7 @@
   .explore-feature,
   .explore-result-card,
   .market-product,
-  .series-grid a { transition-duration: .01ms; }
+  .series-grid a { transition-duration: 0s; }
 }
 
 .mission-progress-two-thirds { width: 66%; }

@@ -44,17 +44,19 @@ export function mountGuestPreferences(deps: ExperienceDependencies) {
     const url = article?.dataset.contentUrl || (article?.classList.contains('article') ? location.pathname : link?.href) || location.pathname + location.search;
     return entry(title, url);
   }
-  const favoriteEntries = new Map<HTMLElement, SavedEntry>();
-  $$('[data-favorite]').forEach((button) => favoriteEntries.set(button, bookmarkFor(button)));
+  // Lists replace their cards in place. Cache metadata without retaining old
+  // buttons, and paint only the controls present in the current document.
+  const favoriteEntries = new WeakMap<HTMLElement, SavedEntry>();
   $$('[data-toast]').forEach((button) => {
     if (/^已关注/.test(button.dataset.toast || '')) { button.dataset.follow = (button.dataset.toast || '').replace(/^已关注\s*/, '') || '作者'; delete button.dataset.toast; }
     if (button.dataset.toast === '已发送私信邀请') { button.dataset.messageTo = button.closest('article')?.querySelector('h3')?.textContent?.replace(/VIP/g, '').trim() || ''; delete button.dataset.toast; }
   });
   function refreshPreferences() {
 	if (window.ChunnelEngagement?.authenticated) { window.ChunnelEngagement.paint(); return; }
-    $$('[data-favorite]').forEach((button) => { if (!favoriteEntries.has(button)) favoriteEntries.set(button, bookmarkFor(button)); });
     const prefs = preferences();
-    favoriteEntries.forEach((item, button) => {
+    $$('[data-favorite]').forEach((button) => {
+      let item = favoriteEntries.get(button);
+      if (!item) { item = bookmarkFor(button); favoriteEntries.set(button, item); }
       const active = prefs.saved.some((saved) => saved.key === item.key);
       button.classList.toggle('is-favorite', active); button.setAttribute('aria-pressed', String(active));
       button.setAttribute('aria-label', `${active ? '取消本机收藏' : '收藏到本机'}：${item.title}`);

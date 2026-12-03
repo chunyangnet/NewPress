@@ -13,6 +13,8 @@
     ],
     "composites": [],
     "tests": [
+      "tests/frontend/feedback-loader.test.cjs",
+      "tests/frontend/feedback-retry-browser.test.cjs",
       "tests/frontend/feedback-browser.test.cjs"
     ]
   },
@@ -30,6 +32,7 @@
     ],
     "composites": [],
     "tests": [
+      "tests/frontend/feedback-loader.test.cjs",
       "tests/frontend/feedback-browser.test.cjs"
     ]
   },
@@ -306,6 +309,8 @@
     "composites": [],
     "tests": [
       "tests/frontend/list-navigation-focus.test.cjs",
+      "tests/frontend/list-navigation-history.test.cjs",
+      "tests/frontend/list-navigation-lifecycle.test.cjs",
       "tests/frontend/scroll-stability.test.cjs"
     ]
   },
@@ -375,7 +380,9 @@
     ],
     "composites": [
       "chunnel-home.js",
-      "chunnel-home-glass.js"
+      "chunnel-home-glass.js",
+      "chunnel-home-consent.js",
+      "chunnel-home-glass-consent.js"
     ],
     "tests": [
       "tests/frontend/color-mode.test.cjs",
@@ -489,7 +496,6 @@
       "Chunnel public/account pages"
     ],
     "composites": [
-      "chunnel-home-member.js",
       "chunnel-home-features.js"
     ],
     "tests": [
@@ -675,8 +681,8 @@
       "public/account/admin scroll restoration"
     ],
     "composites": [
-      "chunnel-home.js",
-      "chunnel-home-glass.js"
+      "chunnel-home-feed.js",
+      "chunnel-home-features.js"
     ],
     "tests": [
       "tests/frontend/scroll-transaction.test.cjs",
@@ -702,7 +708,9 @@
     "composites": [
       "chunnel-home.js",
       "chunnel-home-glass.js",
-      "chunnel-shell-glass.js"
+      "chunnel-shell-glass.js",
+      "chunnel-home-consent.js",
+      "chunnel-home-glass-consent.js"
     ],
     "tests": [
       "tests/frontend/navigation-stability.test.cjs"
@@ -711,16 +719,22 @@
   {
     "name": "mobile-nav",
     "source": "frontend/shared/mobile-nav.ts",
-    "outputs": [],
+    "outputs": [
+      {
+        "scope": "chunnel",
+        "path": "themes/chunnel/assets/js/chunnel-mobile-nav.js"
+      }
+    ],
     "pages": [
       "glass mobile navigation pointer controller"
     ],
     "composites": [
-      "chunnel-shell-glass.js",
-      "chunnel-home-glass.js"
+      "chunnel-shell-glass.js"
     ],
     "tests": [
-      "tests/frontend/mobile-navigation.test.cjs"
+      "tests/frontend/home-mobile-nav-loader.test.cjs",
+      "tests/frontend/mobile-navigation.test.cjs",
+      "tests/frontend/mobile-first-layout-browser.test.cjs"
     ]
   },
   {
@@ -742,6 +756,7 @@
     "composites": [],
     "tests": [
       "tests/frontend/mobile-navigation.test.cjs",
+      "tests/frontend/mobile-first-layout-browser.test.cjs",
       "tests/frontend/navigation-stability.test.cjs"
     ]
   },
@@ -779,18 +794,29 @@
       {
         "scope": "chunnel",
         "path": "themes/chunnel/assets/js/chunnel-search.js"
-      },
+      }
+    ],
+    "pages": [
+      "public search preview"
+    ],
+    "composites": [],
+    "tests": [
+      "tests/frontend/search-lifecycle.test.cjs"
+    ]
+  },
+  {
+    "name": "home-search",
+    "source": "frontend/themes/chunnel/home-search.ts",
+    "outputs": [
       {
         "scope": "chunnel",
         "path": "themes/chunnel/assets/js/chunnel-home-search.js"
       }
     ],
     "pages": [
-      "public search preview (on focus on homepage)"
+      "homepage search preview after its stylesheet is ready"
     ],
-    "composites": [
-      "chunnel-home-search.js"
-    ],
+    "composites": [],
     "tests": [
       "tests/frontend/search-lifecycle.test.cjs"
     ]
@@ -805,7 +831,7 @@
       }
     ],
     "pages": [
-      "public cookie preferences when enabled"
+      "Chunnel non-home Cookie preferences when enabled"
     ],
     "composites": [],
     "tests": [
@@ -1198,23 +1224,126 @@
     ]
   },
   {
+    "name": "home-feedback",
+    "source": "frontend/themes/chunnel/home-feedback.ts",
+    "outputs": [],
+    "pages": [
+      "Chunnel homepage early feedback bridge"
+    ],
+    "composites": [
+      "chunnel-home.js",
+      "chunnel-home-glass.js",
+      "chunnel-home-consent.js",
+      "chunnel-home-glass-consent.js"
+    ],
+    "tests": [
+      "tests/frontend/feedback-loader.test.cjs",
+      "tests/frontend/feedback-retry-browser.test.cjs",
+      "tests/frontend/feedback-browser.test.cjs",
+      "internal/httpserver/feedback_assets_test.go",
+      "scripts/verify_home_browser.mjs"
+    ]
+  },
+  {
+    "name": "home-features",
+    "source": "frontend/themes/chunnel/home-features.ts",
+    "outputs": [
+      {
+        "scope": "chunnel",
+        "path": "themes/chunnel/assets/js/chunnel-home-features.js"
+      }
+    ],
+    "pages": [
+      "Homepage community actions after first use"
+    ],
+    "composites": [],
+    "tests": [
+      "tests/frontend/home-features-entry.test.cjs",
+      "internal/httpserver/home_feature_scope_test.go",
+      "scripts/verify_home_browser.mjs",
+      "scripts/verify_wallet_browser.mjs"
+    ]
+  },
+  {
+    "name": "home-experience",
+    "source": "frontend/themes/chunnel/home-experience.ts",
+    "outputs": [],
+    "pages": [
+      "Chunnel homepage guest preferences after first use"
+    ],
+    "composites": [
+      "chunnel-home-features.js"
+    ],
+    "tests": [
+      "tests/frontend/home-features-entry.test.cjs",
+      "tests/frontend/guest-preferences-lifecycle-browser.test.cjs",
+      "tests/frontend/experience-data.test.cjs",
+      "internal/httpserver/home_feature_scope_test.go",
+      "scripts/verify_home_browser.mjs"
+    ]
+  },
+  {
     "name": "home-controller",
-    "source": "frontend/themes/chunnel/home.ts",
+    "source": "frontend/themes/chunnel/home-entry.ts",
     "outputs": [],
     "pages": [
       "Chunnel homepage initial controls and deferred session loader"
     ],
     "composites": [
       "chunnel-home.js",
-      "chunnel-home-glass.js"
+      "chunnel-home-glass.js",
+      "chunnel-home-consent.js",
+      "chunnel-home-glass-consent.js"
     ],
     "tests": [
       "tests/frontend/home-session-loader.test.cjs",
+      "tests/frontend/home-summary-body-browser.test.cjs",
+      "tests/frontend/home-preference-presence-browser.test.cjs",
+      "tests/frontend/home-mobile-nav-loader.test.cjs",
       "tests/frontend/home-session.test.cjs",
       "tests/frontend/home-resource-loader.test.cjs",
+      "tests/frontend/public-dialog-loader.test.cjs",
       "tests/frontend/search-lifecycle.test.cjs",
       "internal/httpserver/frontend_render_test.go",
       "scripts/verify_home_browser.mjs"
+    ]
+  },
+  {
+    "name": "home-consent-controller",
+    "source": "frontend/themes/chunnel/home-consent-entry.ts",
+    "outputs": [],
+    "pages": [
+      "Chunnel homepage with Cookie preferences enabled"
+    ],
+    "composites": [
+      "chunnel-home-consent.js",
+      "chunnel-home-glass-consent.js"
+    ],
+    "tests": [
+      "tests/frontend/cookie-consent.test.cjs",
+      "scripts/verify_home_browser.mjs",
+      "scripts/verify_public_foundations_browser.mjs",
+      "scripts/verify_home_consent_browser.mjs"
+    ]
+  },
+  {
+    "name": "home-cookie-settings",
+    "source": "frontend/themes/chunnel/home-cookie-settings-entry.ts",
+    "outputs": [
+      {
+        "scope": "chunnel",
+        "path": "themes/chunnel/assets/js/chunnel-cookie-settings.js"
+      }
+    ],
+    "pages": [
+      "Chunnel homepage Cookie settings after explicit use"
+    ],
+    "composites": [],
+    "tests": [
+      "tests/frontend/cookie-consent.test.cjs",
+      "tests/frontend/home-resource-loader.test.cjs",
+      "scripts/verify_home_consent_browser.mjs",
+      "scripts/verify_public_foundations_browser.mjs"
     ]
   },
   {
@@ -1229,12 +1358,54 @@
     "pages": [
       "Chunnel homepage account status after initial resources"
     ],
-    "composites": [],
+    "composites": [
+      "chunnel-home-account.js"
+    ],
     "tests": [
       "tests/frontend/home-session.test.cjs",
       "tests/frontend/home-session-loader.test.cjs",
       "tests/frontend/home-preferences.test.cjs",
       "scripts/verify_home_browser.mjs"
+    ]
+  },
+  {
+    "name": "home-account",
+    "source": "frontend/themes/chunnel/home-account-entry.ts",
+    "outputs": [
+      {
+        "scope": "chunnel",
+        "path": "themes/chunnel/assets/js/chunnel-home-account.js"
+      }
+    ],
+    "pages": [
+      "Chunnel authenticated homepage with membership or progression check-in"
+    ],
+    "composites": [],
+    "tests": [
+      "tests/frontend/home-session.test.cjs",
+      "tests/frontend/home-member.test.cjs",
+      "scripts/verify_home_browser.mjs"
+    ]
+  },
+  {
+    "name": "home-preferences",
+    "source": "frontend/themes/chunnel/home-preferences-entry.ts",
+    "outputs": [
+      {
+        "scope": "chunnel",
+        "path": "themes/chunnel/assets/js/chunnel-home-preferences.js"
+      }
+    ],
+    "pages": [
+      "Chunnel homepage with local saved items or follows"
+    ],
+    "composites": [],
+    "tests": [
+      "tests/frontend/home-preferences.test.cjs",
+      "tests/frontend/home-preferences-browser.test.cjs",
+      "tests/frontend/home-preference-presence-browser.test.cjs",
+      "tests/frontend/home-session-loader.test.cjs",
+      "scripts/verify_home_startup_resources_browser.mjs"
     ]
   },
   {
@@ -1249,10 +1420,13 @@
     "pages": [
       "authenticated homepage with progression widget"
     ],
-    "composites": [],
+    "composites": [
+      "chunnel-home-account.js"
+    ],
     "tests": [
       "tests/frontend/home-session.test.cjs",
       "tests/frontend/home-member.test.cjs",
+      "internal/httpserver/home_member_test.go",
       "internal/httpserver/progression_test.go",
       "scripts/verify_home_browser.mjs"
     ]
@@ -1288,6 +1462,44 @@
     ],
     "pages": [
       "Chunnel homepage with configured visual blocks"
+    ],
+    "composites": [],
+    "tests": [
+      "tests/frontend/chunnel-carousel.test.cjs",
+      "internal/httpserver/home_creative_test.go",
+      "scripts/verify_home_browser.mjs"
+    ]
+  },
+  {
+    "name": "home-carousel",
+    "source": "frontend/themes/chunnel/home-carousel.ts",
+    "outputs": [
+      {
+        "scope": "chunnel",
+        "path": "themes/chunnel/assets/js/chunnel-home-carousel.js"
+      }
+    ],
+    "pages": [
+      "Chunnel homepage with an interactive carousel"
+    ],
+    "composites": [],
+    "tests": [
+      "tests/frontend/chunnel-carousel.test.cjs",
+      "internal/httpserver/home_creative_test.go",
+      "scripts/verify_home_browser.mjs"
+    ]
+  },
+  {
+    "name": "home-background",
+    "source": "frontend/themes/chunnel/home-background.ts",
+    "outputs": [
+      {
+        "scope": "chunnel",
+        "path": "themes/chunnel/assets/js/chunnel-home-background.js"
+      }
+    ],
+    "pages": [
+      "Chunnel homepage with a moving search background"
     ],
     "composites": [],
     "tests": [
@@ -1415,7 +1627,8 @@
       "tests/frontend/message-sync.test.cjs",
       "tests/frontend/session-race.test.cjs",
       "tests/frontend/notice-list.test.cjs",
-      "scripts/verify_interactions_browser.mjs"
+      "scripts/verify_interactions_browser.mjs",
+      "scripts/verify_interaction_session_browser.mjs"
     ]
   },
   {
@@ -1456,10 +1669,9 @@
     "pages": [
       "public comments, community, discovery and guest preferences"
     ],
-    "composites": [
-      "chunnel-home-features.js"
-    ],
+    "composites": [],
     "tests": [
+      "tests/frontend/guest-preferences-lifecycle-browser.test.cjs",
       "tests/frontend/comment-submit.test.cjs",
       "tests/frontend/comment-closed.test.cjs",
       "tests/frontend/list-navigation.test.cjs",
@@ -1487,6 +1699,7 @@
     ],
     "composites": [],
     "tests": [
+      "tests/frontend/guest-preferences-lifecycle-browser.test.cjs",
       "tests/frontend/explore-entry.test.cjs",
       "tests/frontend/list-navigation.test.cjs",
       "internal/httpserver/explore_resources_test.go",
@@ -1892,6 +2105,40 @@
     ]
   },
   {
+    "name": "redemption",
+    "source": "frontend/shared/redemption.ts",
+    "outputs": [
+      {
+        "scope": "core",
+        "path": "internal/coreui/assets/js/newpress-redemption.js"
+      }
+    ],
+    "pages": [
+      "asset redemption in billing"
+    ],
+    "composites": [],
+    "tests": [
+      "tests/frontend/redemption.test.cjs"
+    ]
+  },
+  {
+    "name": "redemption-admin",
+    "source": "frontend/core/redemption-admin.ts",
+    "outputs": [
+      {
+        "scope": "core",
+        "path": "internal/coreui/assets/js/newpress-redemption-admin.js"
+      }
+    ],
+    "pages": [
+      "admin code issuance and redemption history"
+    ],
+    "composites": [],
+    "tests": [
+      "tests/frontend/redemption.test.cjs"
+    ]
+  },
+  {
     "name": "payments-admin",
     "source": "frontend/core/payments-admin.ts",
     "outputs": [
@@ -2150,6 +2397,7 @@
     "tests": [
       "tests/frontend/ai-admin-data.test.cjs",
       "tests/frontend/ai-workbench.test.cjs",
+      "tests/frontend/markdown-preview.test.cjs",
       "scripts/verify_ai_admin_browser.mjs"
     ]
   },
@@ -2187,6 +2435,7 @@
     "composites": [],
     "tests": [
       "tests/frontend/ai-writing-data.test.cjs",
+      "tests/frontend/markdown-preview.test.cjs",
       "scripts/verify_ai_writing_browser.mjs"
     ]
   },
@@ -2822,6 +3071,8 @@
     ],
     "composites": [],
     "tests": [
+      "tests/frontend/public-dialog-loader.test.cjs",
+      "tests/frontend/public-dialog-browser.test.cjs",
       "scripts/verify_public_dialogs_browser.mjs"
     ]
   },
@@ -2839,7 +3090,26 @@
     ],
     "composites": [],
     "tests": [
+      "tests/frontend/public-dialog-loader.test.cjs",
+      "tests/frontend/public-dialog-browser.test.cjs",
       "scripts/verify_public_dialogs_browser.mjs"
+    ]
+  },
+  {
+    "name": "waf",
+    "source": "frontend/core/waf.tsx",
+    "outputs": [
+      {
+        "scope": "core",
+        "path": "internal/coreui/assets/js/newpress-waf.js"
+      }
+    ],
+    "pages": [
+      "WAF security dashboard"
+    ],
+    "composites": [],
+    "tests": [
+      "scripts/verify_waf_browser.mjs"
     ]
   }
 ]

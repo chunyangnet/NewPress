@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -294,4 +295,32 @@ func TestAdminArticleWidgetsPublicPickerPermissionsPaginationAndDisabledAPIs(t *
 	if response := serveCookieRequest(handler, http.MethodPost, target, authorCookie, nil); response.Code != http.StatusMethodNotAllowed || response.Header().Get("Allow") != "GET" {
 		t.Fatalf("picker write allowed: %d", response.Code)
 	}
+}
+
+func TestArticleWidgetsUseCapturedPermalinks(t *testing.T) {
+	s, _, repository, _, _ := newAuthenticatedContentServer(t)
+	post := createWidgetPost(t, repository, content.PostInput{Title: "Snapshot widget article", Slug: "snapshot-widget-article", Status: content.StatusPublish})
+	captured := s.siteSettings.Snapshot()
+	captured.Settings.Writing.PostPermalink = "id"
+	ctx := context.WithValue(t.Context(), siteRequestKey{}, siteRequestState{snapshot: captured})
+	want := fmt.Sprintf("/posts/id/%d", post.ID)
+	t.Run("repeated cards", func(t *testing.T) {
+		data := pageView{Post: content.Post{ContentHTML: strings.Repeat(widgetSource(post.ID), 2)}}
+		s.prepareArticleWidgets(ctx, &data)
+		if got := strings.Count(data.Post.ContentHTML, "href=\""+want+"\""); got != 2 {
+			t.Fatalf("%d cards link to the captured path %q, want 2", got, want)
+		}
+	})
+	t.Run("picker", func(t *testing.T) {
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/?q=Snapshot+widget+article", nil)
+		w := httptest.NewRecorder()
+		s.publishedArticleWidgets(w, r)
+		var page struct{ Items []articleWidgetSummary }
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusOK || len(page.Items) != 1 || page.Items[0].Permalink != want {
+			t.Fatalf("picker response %d: %+v, want one item at %q", w.Code, page.Items, want)
+		}
+	})
 }

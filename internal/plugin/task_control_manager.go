@@ -9,7 +9,11 @@ import (
 )
 
 func taskControlContext() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), 5*time.Second)
+	return taskControlContextFor(context.Background())
+}
+
+func taskControlContextFor(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(parent, 5*time.Second)
 }
 
 func (m *Manager) loadTaskControl(ctx context.Context, slug string) (TaskControl, bool, error) {
@@ -125,7 +129,6 @@ func (m *Manager) configureTaskControl(dir string, manifest Manifest, config Con
 		return err
 	}
 	m.nextGeneration(manifest.Slug)
-	delete(m.execution, manifest.Slug)
 	return nil
 }
 

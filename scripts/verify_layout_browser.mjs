@@ -33,7 +33,18 @@ for (const name of selected) {
     intercepted.push(request.url()); return route.fulfill({ status: 204 });
   });
   const check = text => { console.log(`${name}: ${text}`); evidence.push({ browser: name, check: text }); };
-  const visit = async path => { await page.goto(fixture.base + path); await page.waitForLoadState('networkidle'); };
+  const pendingRequests = new Set();
+  page.on('request', request => pendingRequests.add(request));
+  page.on('requestfinished', request => pendingRequests.delete(request));
+  page.on('requestfailed', request => pendingRequests.delete(request));
+  const visit = async path => {
+    await page.goto(fixture.base + path);
+    try { await page.waitForLoadState('networkidle'); }
+    catch (error) {
+      await writeFile(resolve(directory, `failure-${name}.json`), JSON.stringify({error:error.stack,pending:[...pendingRequests].map(request => ({url:request.url(),method:request.method()}))}, null, 2));
+      throw error;
+    }
+  };
   const payload = () => page.locator('[name="home_custom_blocks"]').inputValue();
   const ready = async () => { await page.waitForFunction(() => document.querySelector('[data-preview-status]')?.textContent.includes('预览已同步')); };
   const undo = () => page.locator('[data-layout-undo]').click();

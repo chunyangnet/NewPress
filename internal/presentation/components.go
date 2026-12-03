@@ -6,6 +6,7 @@ import "time"
 // capability. All display links/counts are values, not domain object methods.
 type Home struct {
 	HasSidebarModules                                         bool
+	HasReadingModules                                         bool
 	FocusPosts                                                []Post
 	EntryCards                                                []HomeLink
 	Announcements                                             []Announcement
@@ -14,6 +15,7 @@ type Home struct {
 	Updated, SpotlightDesktop, SpotlightMobile                []Post
 	Top, Main, Aside                                          []HomeBlock
 	HasDesktopSidebar, HasDesktopMain, HasCustomBlocks        bool
+	HasBlockStyles, HasCarouselControls, HasMotionBackground  bool
 	Slides                                                    []Slide
 	SearchTerms, Channels, Filters, Sorts                     []HomeLink
 	NoticeURL, ListURL, GridURL, ResetURL, DateLabel, Weekday string

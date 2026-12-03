@@ -86,7 +86,7 @@ func TestRemoteTransferValidatesSourceBeforeCopyOrMove(t *testing.T) {
 				if state == "empty" {
 					original = []byte{}
 				}
-				info := ObjectInfo{Size: int64(len(original)), ContentType: "text/plain", SHA256: transferChecksum(original)}
+				info := ObjectInfo{Size: int64(len(original)), ContentType: "text/plain", SHA256: transferChecksum(original), ETag: `"source-version"`}
 				memory.objects[source], memory.metadata[source] = bytes.Clone(original), info
 				backend := &transferSourceBackend{memoryBackend: memory, source: source, data: bytes.Clone(original), info: info}
 				switch state {
@@ -155,7 +155,7 @@ func TestRemoteTransferStopsAfterConfigurationChange(t *testing.T) {
 			s.configContext = queuedFileCancellation{s.configContext}
 			const source, target = "assets/source.txt", "assets/target.txt"
 			original := []byte("configuration change fixture")
-			info := ObjectInfo{Size: int64(len(original)), ContentType: "text/plain", SHA256: transferChecksum(original)}
+			info := ObjectInfo{Size: int64(len(original)), ContentType: "text/plain", SHA256: transferChecksum(original), ETag: `"source-version"`}
 			memory.objects[source], memory.metadata[source] = bytes.Clone(original), info
 			backend := &transferSourceBackend{memoryBackend: memory, source: source, data: bytes.Clone(original), info: info}
 			change := func() {

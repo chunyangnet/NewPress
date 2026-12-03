@@ -23,6 +23,10 @@ for (const name of selected) {
   page.on('pageerror', error => errors.push(String(error)));
   page.on('dialog', dialog => dialog.type() === 'confirm' && !confirmRemoval ? dialog.dismiss() : dialog.accept());
   page.on('request', request => requests.push(request.url()));
+  const pendingRequests = new Set();
+  page.on('request', request => pendingRequests.add(request));
+  page.on('requestfinished', request => pendingRequests.delete(request));
+  page.on('requestfailed', request => pendingRequests.delete(request));
   await page.route('**/*', route => {
     const request = route.request(), url = new URL(request.url());
     const ts = tsAssets.get(url.pathname.split('/').pop());
@@ -237,6 +241,7 @@ for (const name of selected) {
     assert.deepEqual(errors, []); assert.ok(requests.every(url => !/newpress-analytics\.js/.test(url)));
     check('Desktop/mobile pages fit without browser exceptions or loading the optional statistics bundle.');
   } catch (error) {
+    await writeFile(resolve(directory, `failure-${name}.json`), JSON.stringify({ error: error.stack, errors, pending: [...pendingRequests].map(request => ({url:request.url(),method:request.method()})) }, null, 2));
     await page.screenshot({ path: resolve(directory, `failure-${name}.png`) }).catch(() => {});
     throw error;
   } finally {

@@ -14,10 +14,14 @@ import (
 	"newpress.local/newpress/internal/auth"
 	"newpress.local/newpress/internal/payment"
 	"newpress.local/newpress/internal/progression"
+	"newpress.local/newpress/internal/recognition"
+	"newpress.local/newpress/internal/shop"
 	"newpress.local/newpress/internal/virtualcurrency"
 )
 
 type Service struct {
+	Recognition     *recognition.Service
+	Shop            *shop.Service
 	Backend         Backend
 	Vault           *Vault
 	Currencies      virtualcurrency.Catalog
@@ -353,7 +357,7 @@ func (s *Service) checkout(ctx context.Context, o Order, ip string) (Order, erro
 	if o.Status != "pending" || o.Checkout.URL != "" || o.Checkout.QRCode != "" {
 		return o, nil
 	}
-	claimed := false
+	var attempt int
 	e := s.Backend.Update(ctx, func(st *State) error {
 		v, ok := st.Orders[o.ID]
 		if !ok {
@@ -375,10 +379,10 @@ func (s *Service) checkout(ctx context.Context, o Order, ip string) (Order, erro
 		v.CheckoutAttempts++
 		v.LeaseUntil = time.Now().Add(90 * time.Second)
 		st.Orders[o.ID] = v
-		claimed = true
+		attempt = v.CheckoutAttempts
 		return nil
 	})
-	if e != nil || !claimed {
+	if e != nil || attempt == 0 {
 		return o, e
 	}
 	cfg, e := s.Vault.Open(o.SealedConfig)
@@ -404,17 +408,31 @@ func (s *Service) checkout(ctx context.Context, o Order, ip string) (Order, erro
 	}
 	cause := e
 	persist := s.Backend.Update(ctx, func(st *State) error {
-		v := st.Orders[o.ID]
+		v, ok := st.Orders[o.ID]
+		if !ok {
+			return ErrNotFound
+		}
+		// A reply from a previous lease no longer owns this order's checkout.
+		if v.CheckoutAttempts != attempt {
+			o, cause = v, nil
+			return nil
+		}
 		v.LeaseUntil = time.Time{}
 		v.UpdatedAt = time.Now().UTC()
-		if cause != nil {
-			v.ErrorCode = "checkout_pending"
-			if v.Provider == "twocheckout" {
-				v.ErrorCode = "checkout_unknown"
-			}
-		} else {
+		if cause == nil {
 			v.Checkout = checkout
+		}
+		// Keep the provider receipt, but let verified payment or refund events
+		// own the status and its diagnostic once the order has advanced.
+		switch {
+		case v.Status != "pending":
+			cause = nil
+		case cause == nil:
 			v.ErrorCode = ""
+		case v.Provider == "twocheckout":
+			v.ErrorCode = "checkout_unknown"
+		default:
+			v.ErrorCode = "checkout_pending"
 		}
 		st.Orders[o.ID] = v
 		o = v
@@ -638,7 +656,9 @@ func (s *Service) Fulfill(ctx context.Context, id string) (Order, error) {
 	err = s.Backend.Update(ctx, func(st *State) error {
 		v := st.Orders[id]
 		v.LeaseUntil = time.Time{}
-		v.UpdatedAt = time.Now().UTC()
+		if now := time.Now().UTC(); now.After(v.UpdatedAt) {
+			v.UpdatedAt = now
+		}
 		// A refund can race the independent ledger commit. Preserve both facts and
 		// require reconciliation instead of losing the receipt or hiding the refund.
 		if o.CreditEntry > 0 {
@@ -840,7 +860,9 @@ func (s *Service) finishExchange(ctx context.Context, o Order) (Order, error) {
 			return nil
 		}
 		v.SourceEntry = entry.ID
-		v.UpdatedAt = time.Now().UTC()
+		if now := time.Now().UTC(); now.After(v.UpdatedAt) {
+			v.UpdatedAt = now
+		}
 		if entry.Kind == virtualcurrency.PurchaseCanceled {
 			v.Status = "cancelled"
 		} else {

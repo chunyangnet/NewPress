@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"time"
+
 	"newpress.local/newpress/internal/auth"
 	"newpress.local/newpress/internal/virtualcurrency"
-	"time"
 )
 
 func (s *Server) socialReferrals(w http.ResponseWriter, r *http.Request) {
@@ -20,7 +21,6 @@ func (s *Server) socialReferrals(w http.ResponseWriter, r *http.Request) {
 	if _, ok = s.strictAPIQuery(w, r, nil); !ok {
 		return
 	}
-	policy := s.siteSettings.Snapshot().Settings.RegistrationPolicy().Referrals()
 	if r.Method == "POST" {
 		var input struct {
 			Action  string `json:"action"`
@@ -30,6 +30,12 @@ func (s *Server) socialReferrals(w http.ResponseWriter, r *http.Request) {
 		if _, ok = s.decodeStrictAPIJSONLimit(w, r, &input, 4096, "4 KiB"); !ok {
 			return
 		}
+		r, p, ok = s.refreshReferralAccess(w, r, true)
+		if !ok {
+			return
+		}
+		policy := s.siteSettings.Snapshot().Settings.RegistrationPolicy().Referrals()
+		s.bindReferralWrite(r, p, input.Action, policy)
 		var err error
 		switch input.Action {
 		case "generate":
@@ -43,25 +49,29 @@ func (s *Server) socialReferrals(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			s.accessError(w, r, err)
+			s.referralError(w, r, err)
 			return
 		}
 	}
 	u, err := s.auth.GetUser(r.Context(), p.UserID)
 	if err != nil {
-		s.accessError(w, r, err)
+		s.referralError(w, r, err)
 		return
 	}
-	invitees, err := s.auth.ReferralUsers(r.Context(), p.UserID)
+	invited, err := s.auth.CountReferralUsers(r.Context(), p.UserID)
 	if err != nil {
-		s.accessError(w, r, err)
+		s.referralError(w, r, err)
 		return
 	}
+	if _, _, ok = s.refreshReferralAccess(w, r, false); !ok {
+		return
+	}
+	policy := s.siteSettings.Snapshot().Settings.RegistrationPolicy().Referrals()
 	items := []map[string]any{}
 	for _, c := range u.Referral.Codes {
 		items = append(items, map[string]any{"id": c.ID, "code": c.Code, "enabled": c.Enabled, "status": auth.RegistrationCodeStatus(c, time.Now()), "used": c.Used, "max_uses": c.MaxUses, "expires_at": c.ExpiresAt, "url": s.config.PublicURL + "/account/access/?invite=" + url.QueryEscape(c.Code)})
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "enabled": policy.Enabled, "items": items, "invited": len(invitees), "max_codes": policy.MaxCodes, "daily_codes": policy.DailyCodes, "min_age_days": policy.MinAgeDays, "verified_email": policy.VerifiedEmail, "verified_phone": policy.VerifiedPhone})
+	writeJSON(w, 200, map[string]any{"ok": true, "enabled": policy.Enabled, "items": items, "invited": invited, "max_codes": policy.MaxCodes, "daily_codes": policy.DailyCodes, "min_age_days": policy.MinAgeDays, "verified_email": policy.VerifiedEmail, "verified_phone": policy.VerifiedPhone})
 }
 
 func (s *Server) claimReferralRewards(ctx context.Context, id int64) error {
@@ -109,8 +119,14 @@ func (s *Server) claimReferralRewards(ctx context.Context, id int64) error {
 			if reward.amount == 0 {
 				continue
 			}
-			_, err = store.Credit(ctx, virtualcurrency.CreditInput{UserID: reward.id, Amount: reward.amount, ExpectedVersion: cfg.Version, Source: "邀请注册奖励", RequestID: fmt.Sprintf("referral_%s_%020d", reward.side, invitee.ID)})
+			creditCtx := virtualcurrency.WithWriteAuthorization(ctx, func(ctx context.Context) error {
+				return s.referralRewardAuthorization(ctx, invitee.ID, f)
+			})
+			_, err = store.Credit(creditCtx, virtualcurrency.CreditInput{UserID: reward.id, Amount: reward.amount, ExpectedVersion: cfg.Version, Source: "邀请注册奖励", RequestID: fmt.Sprintf("referral_%s_%020d", reward.side, invitee.ID)})
 			if err != nil {
+				if ctx.Err() != nil || errors.Is(err, auth.ErrSessionNotFound) || errors.Is(err, auth.ErrSessionForbidden) || errors.Is(err, auth.ErrSessionUnavailable) || errors.Is(err, errReferralRewardChanged) {
+					return errors.Join(append(failures, err)...)
+				}
 				failures = append(failures, err)
 			}
 		}

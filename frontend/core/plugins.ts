@@ -2,7 +2,7 @@ import {PluginRequests} from '../shared/plugin-requests';
 import {required} from './ledger-admin-dom';
 import {object,pluginError} from '../shared/plugin-data-common';
 import {apiError} from '../shared/plugin-runtime-data';
-import {originSave,originLocation,originRecord} from '../shared/plugin-origin-data';
+import {originSave,originLocation,originRecord,originProxyCheck} from '../shared/plugin-origin-data';
 import type {OriginInput} from '../shared/plugin-origin-data';
 (() => {
   'use strict';
@@ -122,6 +122,7 @@ import type {OriginInput} from '../shared/plugin-origin-data';
   const loseAccess = () => {
     accessLost = true; requests.suspend(); stopMarketRequest(); clearTimeout(marketTimer);
     all<HTMLButtonElement>('[data-plugin-action], [data-plugin-remove], [data-uninstall-confirm]').forEach(button => { button.disabled = true; });
+    for (const selector of ['[data-proxy-result]', '[data-source-address]']) { const node=find(selector); if(node){node.textContent='';node.hidden=true;} }
   };
   const request = async (path:string, method:string, body?:Record<string,unknown>):Promise<Record<string,unknown>> => {
     const response = await requests.json(path, { method, credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json', 'X-CSRF-Token': root.dataset.csrf || '' } : {}) }, body: body ? JSON.stringify({ ...body, expected_user_id: identity }) : undefined });
@@ -272,7 +273,7 @@ import type {OriginInput} from '../shared/plugin-origin-data';
     const isInput=(value:Element|RadioNodeList):value is HTMLInputElement=>'checked' in value && typeof value.checked==='boolean';
     const checkField=(name:string)=>{const value=form.elements.namedItem(name);if(!value||!isInput(value))throw new Error('页面字段类型无效');return value;};
     const isCheckedField = (input:HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement):input is HTMLInputElement => input.type === 'checkbox' || input.type === 'radio';
-    const formState = () => JSON.stringify([...form.querySelectorAll<HTMLInputElement|HTMLSelectElement>('input,select')].map(input => [input.name || input.dataset.rule || '', isCheckedField(input) ? input.checked : input.value]));
+    const formState = () => JSON.stringify([...form.querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('input,select,textarea')].map(input => [input.name || input.dataset.rule || '', isCheckedField(input) ? input.checked : input.value]));
     const state = find('[data-settings-state]') || $('[data-save-state]');
     let baseline = formState();
     const providerHelp:Record<string,string> = {
@@ -311,6 +312,17 @@ import type {OriginInput} from '../shared/plugin-origin-data';
       all('[data-device-icon]').forEach(icon => { icon.hidden = icon.dataset.deviceIcon !== kind; });
     };
     const updateDraft = () => { dirty = formState() !== baseline; if (sharedSavebar) sharedSavebar.refresh(); else state.textContent = dirty ? '未保存' : ''; preview(); };
+    const detectProxy = find<HTMLButtonElement>('[data-origin-proxy-detect]');
+    detectProxy?.addEventListener('click', () => { perform(detectProxy, async () => {
+      const input=field('trusted_proxies').value.trim(), output=$('[data-proxy-result]');
+      resultMessage(output,'正在检测当前代理链路…','pending');
+      const checked=originProxyCheck(await request('/api/v1/admin/plugins/comment-origin/proxy-check','POST',{trusted_proxies:input}),input);
+      if(field('trusted_proxies').value.trim()!==input){resultMessage(output,'检测期间代理地址已修改，已保留新输入，请重新检测。','pending');return;}
+      if(checked.suggestedProxy){field('trusted_proxies').value=[input,checked.suggestedProxy].filter(Boolean).join('\n');updateDraft();}
+      const diagnostic=checked.diagnostic;
+      const prefix=checked.suggestedProxy?`已填入代理 ${checked.suggestedProxy}，保存后生效。`:'检测结果（按当前输入）：';
+      resultMessage(output,`${prefix}\n${diagnostic.method}${diagnostic.address?' · '+diagnostic.address:''}\n${diagnostic.detail}`,diagnostic.reliable?'success':'pending');
+    },$('[data-proxy-result]')); });
     form.addEventListener('input', updateDraft);
     form.addEventListener('change', updateDraft);
     $<HTMLSelectElement>('[data-preview-role]').addEventListener('change', preview);
@@ -321,13 +333,16 @@ import type {OriginInput} from '../shared/plugin-origin-data';
     form.addEventListener('submit', event => {
       event.preventDefault();
       if (busy || !requests.active || accessLost || disposed) return;
-      const settings:OriginInput = {version:Number(form.dataset.version),provider:field('provider').value.trim(),key:field('key').value.trim(),endpoint:field('endpoint').value.trim(),country_path:field('country_path').value.trim(),country_code_path:field('country_code_path').value.trim(),region_path:field('region_path').value.trim(),city_path:field('city_path').value.trim(),success_path:field('success_path').value.trim(),success_value:field('success_value').value.trim(),flag_mode:field('flag_mode').value.trim(),location:checkField('location').checked,device:checkField('device').checked,browser:checkField('browser').checked,fallback:checkField('fallback').checked,retention_days:Number(field('retention_days').value),cache_days:Number(field('cache_days').value),daily_limit:Number(field('daily_limit').value),rules:all('[data-origin-role]').map(row=>({role:row.dataset.originRole || '',location:$<HTMLInputElement>('[data-rule="location"]',row).checked,device:$<HTMLInputElement>('[data-rule="device"]',row).checked}))};
+      const settings:OriginInput = {version:Number(form.dataset.version),trusted_proxies:field('trusted_proxies').value.trim(),provider:field('provider').value.trim(),key:field('key').value.trim(),endpoint:field('endpoint').value.trim(),country_path:field('country_path').value.trim(),country_code_path:field('country_code_path').value.trim(),region_path:field('region_path').value.trim(),city_path:field('city_path').value.trim(),success_path:field('success_path').value.trim(),success_value:field('success_value').value.trim(),flag_mode:field('flag_mode').value.trim(),location:checkField('location').checked,device:checkField('device').checked,browser:checkField('browser').checked,fallback:checkField('fallback').checked,retention_days:Number(field('retention_days').value),cache_days:Number(field('cache_days').value),daily_limit:Number(field('daily_limit').value),rules:all('[data-origin-role]').map(row=>({role:row.dataset.originRole || '',location:$<HTMLInputElement>('[data-rule="location"]',row).checked,device:$<HTMLInputElement>('[data-rule="device"]',row).checked}))};
       const snapshot = formState(), clearKey = checkField('clear_key').checked;
       if (sharedSavebar && !sharedSavebar.start()) return;
       perform($<HTMLButtonElement>('button[type="submit"]', form), async () => {
         try {
         const result = await request('/api/v1/admin/plugins/comment-origin/settings', 'PUT', { settings, clear_key: clearKey });
         const saved=originSave(result,settings,clearKey);
+        const sourceCheck=find('[data-source-check]');
+        if(sourceCheck){sourceCheck.dataset.reliable=String(saved.source.reliable);$('[data-source-method]').textContent=saved.source.method;$('[data-source-detail]').textContent=saved.source.detail;$('[data-source-trust]').textContent=saved.source.trust;const address=$('[data-source-address]');address.textContent=saved.source.address;address.hidden=!saved.source.address;}
+        if(field('trusted_proxies').value.trim()===settings.trusted_proxies){const proxyResult=find('[data-proxy-result]');if(proxyResult){proxyResult.hidden=true;proxyResult.textContent='';}}
         form.dataset.version=String(saved.version);
         // Keep edits typed while a save was in flight; only clear the submitted secret.
         dirty = snapshot !== formState();

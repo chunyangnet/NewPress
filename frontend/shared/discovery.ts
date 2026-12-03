@@ -5,6 +5,9 @@ export function createDiscovery(discovery: HTMLElement | null, dom: Pick<Experie
   const discoveryRegion = () => discovery?.querySelector<HTMLElement>('[data-discovery-results]') || null;
   const discoveryStatus = () => discovery?.querySelector<HTMLElement>('[data-discovery-status]') || null;
   let discoveryRequest: AbortController | null = null;
+  let navigation: { target: URL; viewChanged: boolean } | null = null;
+  let resumeLocation: string | null = null;
+  // This location describes the rendered results, including during a native POP.
   let discoveryLocation = location.pathname + location.search;
   let discoveryScrollTimer: ReturnType<typeof setTimeout> | undefined;
   const rememberDiscoveryScroll = () => {
@@ -12,15 +15,15 @@ export function createDiscovery(discovery: HTMLElement | null, dom: Pick<Experie
     try { history.replaceState({ ...history.state, chunnelScroll: window.scrollY || 0 }, ''); } catch {}
   };
 
-  function withCurrentView(href: string) {
+  function withCurrentView(href: string, viewLocation = location.href) {
     const url = new URL(href, location.href);
-    const view = new URL(location.href).searchParams.get('view') === 'list' ? 'list' : 'grid';
+    const view = new URL(viewLocation, location.href).searchParams.get('view') === 'list' ? 'list' : 'grid';
     if (view === 'list') url.searchParams.set('view', 'list'); else url.searchParams.delete('view');
     return url;
   }
 
-  function syncDiscoveryView(revealCategory = false) {
-    const view = new URL(location.href).searchParams.get('view') === 'list' ? 'list' : 'grid';
+  function syncDiscoveryView(revealCategory = false, viewLocation = location.href) {
+    const view = new URL(viewLocation, location.href).searchParams.get('view') === 'list' ? 'list' : 'grid';
     const results = optional('[data-results-view]');
     if (results) results.dataset.resultsView = view;
     $$('[data-view-toggle]').forEach((button) => {
@@ -44,10 +47,29 @@ export function createDiscovery(discovery: HTMLElement | null, dom: Pick<Experie
       const target = new URL(link.href, location.href);
       if (target.origin !== location.origin || target.pathname !== '/explore/') return;
       if (!target.search) return;
-      const url = withCurrentView(target.href);
+      const url = withCurrentView(target.href, viewLocation);
       link.href = url.pathname + url.search + link.hash;
     });
-    discoveryLocation = location.pathname + location.search;
+  }
+
+  function contentLocation(href: string) {
+    const url = new URL(href, location.href);
+    url.searchParams.delete('view'); url.searchParams.sort();
+    return url.pathname + url.search;
+  }
+
+  function retainResults() {
+    const retained = new URL(discoveryLocation, location.href);
+    syncDiscoveryView(false, retained.href);
+    return retained;
+  }
+
+  function stopDiscovery() {
+    clearTimeout(discoveryScrollTimer);
+    discoveryRequest?.abort(); discoveryRequest = null; navigation = null;
+    discovery?.classList.remove('is-loading');
+    discoveryRegion()?.removeAttribute('aria-busy');
+    history.scrollRestoration = 'auto';
   }
 
   function placeDiscovery(userInitiated: boolean) {
@@ -72,6 +94,8 @@ export function createDiscovery(discovery: HTMLElement | null, dom: Pick<Experie
     const deadline = requestDeadline(request);
     discoveryRequest?.abort();
     discoveryRequest = request;
+    const pending = { target: new URL(url, location.href), viewChanged: false };
+    navigation = pending;
     discovery.classList.add('is-loading');
     region.setAttribute('aria-busy', 'true');
     try {
@@ -85,7 +109,10 @@ export function createDiscovery(discovery: HTMLElement | null, dom: Pick<Experie
       if (!next) throw new Error('discovery results missing');
       if (mode !== 'none') {
         rememberDiscoveryScroll();
-        history[mode === 'replace' ? 'replaceState' : 'pushState']({ ...history.state }, '', url);
+        history[mode === 'replace' ? 'replaceState' : 'pushState']({ ...history.state }, '', pending.target.href);
+      } else if (pending.viewChanged) {
+        // A layout choice made during Back/Forward belongs to that destination.
+        history.replaceState(history.state, '', pending.target.href);
       }
       const commit = () => {
         const active = document.activeElement;
@@ -132,6 +159,7 @@ export function createDiscovery(discovery: HTMLElement | null, dom: Pick<Experie
           if (current && updated) current.innerHTML = updated.innerHTML;
         }
         syncDiscoveryView(true);
+        discoveryLocation = location.pathname + location.search;
         refreshPreferences();
         const summary = next.querySelector('[data-content-summary]');
         const status = discoveryStatus();
@@ -139,10 +167,11 @@ export function createDiscovery(discovery: HTMLElement | null, dom: Pick<Experie
         // A slow response must not pull focus away from another field or dialog.
         // Restore only controls actually removed by this update.
         if (active && !active.isConnected) {
-          const controls = [...discovery.querySelectorAll<HTMLElement>('a[href], input[name], select[name], button[type="submit"]')];
+          const controls = [...discovery.querySelectorAll<HTMLElement>('a[href], input[name], select[name], button[type="submit"], button[data-view-toggle]')];
           let target = controls.find(control => active.id && control.id === active.id
             || active.getAttribute('href') && control.getAttribute('href') === active.getAttribute('href')
-            || active.getAttribute('name') && control.getAttribute('name') === active.getAttribute('name'));
+            || active.getAttribute('name') && control.getAttribute('name') === active.getAttribute('name')
+            || active.getAttribute('data-view-toggle') && control.getAttribute('data-view-toggle') === active.getAttribute('data-view-toggle'));
           if (!target && active.matches('button[type="submit"]')) target = discovery.querySelector<HTMLElement>('[data-discovery-sort] button[type="submit"]') || undefined;
           if (!target && focus) target = discovery.querySelector<HTMLElement>(focus) || undefined;
           if (!target) {
@@ -158,12 +187,13 @@ export function createDiscovery(discovery: HTMLElement | null, dom: Pick<Experie
       if (scroll) placeDiscovery(true);
     } catch (error) {
       if (discoveryRequest !== request || request.signal.aborted && !deadline.timedOut) return;
-      if (mode === 'none') history.replaceState(history.state, '', discoveryLocation);
+      const retained = retainResults();
+      history.replaceState(history.state, '', retained.href);
       window.ChunnelScroll?.error(region, deadline.timedOut ? '加载超时，已保留当前列表，请再次操作重试。' : '内容加载失败，已保留当前列表，请再次操作重试。');
     } finally {
       deadline.dispose();
       if (discoveryRequest === request) {
-        discoveryRequest = null;
+        discoveryRequest = null; navigation = null;
         history.scrollRestoration = 'auto';
         discovery.classList.remove('is-loading');
         discoveryRegion()?.removeAttribute('aria-busy');
@@ -175,15 +205,31 @@ export function createDiscovery(discovery: HTMLElement | null, dom: Pick<Experie
   function mount(): void {
   if (discovery) {
     discovery.addEventListener('click', (event) => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (event.defaultPrevented || event.button !== 0) return;
       if (!(event.target instanceof Element)) return;
-      if (event.target.closest('[data-view-toggle]') && discoveryRequest) {
-        discoveryRequest.abort();
-        discoveryRequest = null;
-        history.scrollRestoration = 'auto';
-        discovery.classList.remove('is-loading');
-        discoveryRegion()?.removeAttribute('aria-busy');
+      const viewToggle = event.target.closest<HTMLElement>('[data-view-toggle]');
+      if (viewToggle) {
+        // Own this action before the generic shell can update browser history.
+        event.preventDefault(); event.stopPropagation();
+        const target = new URL(navigation?.target.href || discoveryLocation, location.href);
+        if (viewToggle.dataset.viewToggle === 'list') target.searchParams.set('view', 'list');
+        else target.searchParams.delete('view');
+        const change = () => {
+          if (navigation) {
+            navigation.target = target; navigation.viewChanged = true;
+          } else {
+            rememberDiscoveryScroll();
+            if (target.href !== location.href) history.pushState({ ...history.state }, '', target.href);
+          }
+          const retained = withCurrentView(discoveryLocation, target.href);
+          discoveryLocation = retained.pathname + retained.search;
+          syncDiscoveryView(false, target.href);
+        };
+        if (window.ChunnelScroll) window.ChunnelScroll.keep(change);
+        else change();
+        return;
       }
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const link = event.target.closest<HTMLAnchorElement>('a[href]');
       if (!link || (link.target && link.target !== '_self') || link.hasAttribute('download')) return;
       const url = new URL(link.href, location.href);
@@ -208,22 +254,34 @@ export function createDiscovery(discovery: HTMLElement | null, dom: Pick<Experie
     }, { passive: true });
     window.addEventListener('popstate', () => {
       if (location.pathname === '/explore/' && (discoveryRequest || discoveryLocation !== location.pathname + location.search)) {
+        if (contentLocation(discoveryLocation) === contentLocation(location.href)) {
+          const top = Number(history.state?.chunnelScroll) || 0;
+          stopDiscovery();
+          const change = () => { syncDiscoveryView(); discoveryLocation = location.pathname + location.search; };
+          if (window.ChunnelScroll) window.ChunnelScroll.keep(change, { top });
+          else change();
+          rememberDiscoveryScroll();
+          return;
+        }
         loadDiscovery(location.href, { history: 'none', scroll: false });
       }
     });
     const suspend = () => {
-      clearTimeout(discoveryScrollTimer);
-      discoveryRequest?.abort(); discoveryRequest = null;
-      discovery.classList.remove('is-loading');
-      discoveryRegion()?.removeAttribute('aria-busy');
-      history.scrollRestoration = 'auto';
+      if (discoveryRequest) {
+        resumeLocation = retainResults().href;
+        // A page entering the cache must describe the results it actually kept.
+        // Retry on pageshow if the outgoing document is no longer fully active.
+        try { history.replaceState(history.state, '', resumeLocation); } catch {}
+      }
+      stopDiscovery();
     };
     window.addEventListener('pagehide', suspend);
-    window.addEventListener('pageshow', event => { if (event.persisted) suspend(); });
+    window.addEventListener('pageshow', event => {
+      if (!event.persisted) return;
+      suspend();
+      if (resumeLocation) { history.replaceState(history.state, '', resumeLocation); resumeLocation = null; }
+    });
   }
-  document.addEventListener('click', (event) => {
-    if (event.target instanceof Element && event.target.closest('[data-view-toggle]')) syncDiscoveryView();
-  });
   syncDiscoveryView(true);
 
 

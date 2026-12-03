@@ -6,12 +6,20 @@ import (
 	"time"
 )
 
+const (
+	dispatchInterval = time.Second
+	maxIdleInterval  = 8 * time.Second
+)
+
 type Worker struct {
 	Store  Store
 	Sender Sender
 }
 
 func (w *Worker) Once(ctx context.Context) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if w.Store == nil || w.Sender == nil {
 		return false, ErrUnavailable
 	}
@@ -35,16 +43,27 @@ func (w *Worker) Once(ctx context.Context) (bool, error) {
 func (w *Worker) Run(ctx context.Context) error {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	delay := dispatchInterval
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timer.C:
-			_, err := w.Once(ctx)
-			if err != nil && ctx.Err() == nil {
+			worked, err := w.Once(ctx)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err != nil {
 				slog.Warn("plugin webhook dispatch deferred")
 			}
-			timer.Reset(time.Second)
+			if worked && err == nil {
+				delay = dispatchInterval
+			}
+			timer.Reset(delay)
+			if !worked || err != nil {
+				// Claim checks expiry and the retained records even when no send is ready.
+				delay = min(2*delay, maxIdleInterval)
+			}
 		}
 	}
 }

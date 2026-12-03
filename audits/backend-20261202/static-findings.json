@@ -1,0 +1,2535 @@
+{
+  "gosec": {
+    "goos": "windows/amd64",
+    "tool": "2.30.0",
+    "stats": {
+      "files": 842,
+      "lines": 170540,
+      "nosec": 0,
+      "found": 214
+    },
+    "loadingErrors": {},
+    "byStatus": {
+      "bounded_or_encoded": 43,
+      "reviewed_context": 27,
+      "fixed_behavior": 1,
+      "trusted_path_boundary": 25,
+      "trusted_program_boundary": 6,
+      "provider_protocol": 5,
+      "output_boundary": 7,
+      "intentional_mode": 4,
+      "native_abi": 5,
+      "cleanup_observability": 91
+    },
+    "rows": [
+      {
+        "file": "internal/media/avatar.go",
+        "line": "63",
+        "column": "85",
+        "rule": "G115",
+        "sha256": "b58f3fcf2ed3f9bc4ab29edc17a9231d465677bb7e9afa455cc22be1db33b711",
+        "status": "bounded_or_encoded",
+        "why": "采样通道和除数取自像素范围，16 位平均值右移 8 位后落在 uint8 范围。"
+      },
+      {
+        "file": "internal/media/avatar.go",
+        "line": "63",
+        "column": "41",
+        "rule": "G115",
+        "sha256": "b58f3fcf2ed3f9bc4ab29edc17a9231d465677bb7e9afa455cc22be1db33b711",
+        "status": "bounded_or_encoded",
+        "why": "采样通道和除数取自像素范围，16 位平均值右移 8 位后落在 uint8 范围。"
+      },
+      {
+        "file": "internal/media/avatar.go",
+        "line": "63",
+        "column": "62",
+        "rule": "G115",
+        "sha256": "b58f3fcf2ed3f9bc4ab29edc17a9231d465677bb7e9afa455cc22be1db33b711",
+        "status": "bounded_or_encoded",
+        "why": "采样通道和除数取自像素范围，16 位平均值右移 8 位后落在 uint8 范围。"
+      },
+      {
+        "file": "internal/plugin/business.go",
+        "line": "870",
+        "column": "48",
+        "rule": "G115",
+        "sha256": "db806005248e8b8326b9f06217400d1d27eb2db0d0cc07e82ca73ac8b7453bae",
+        "status": "bounded_or_encoded",
+        "why": "WASM 导出签名检查 i32 与打包的 i64，实际读写 guest 内存再检查范围，业务输出另有字节预算。"
+      },
+      {
+        "file": "internal/plugin/business.go",
+        "line": "859",
+        "column": "19",
+        "rule": "G115",
+        "sha256": "db806005248e8b8326b9f06217400d1d27eb2db0d0cc07e82ca73ac8b7453bae",
+        "status": "bounded_or_encoded",
+        "why": "WASM 导出签名检查 i32 与打包的 i64，实际读写 guest 内存再检查范围，业务输出另有字节预算。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "637",
+        "column": "55",
+        "rule": "G115",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "bounded_or_encoded",
+        "why": "ZIP 输入先受总大小、单项或目录位置约束，转换后用于已校验的中央目录或解压累计。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "630",
+        "column": "51",
+        "rule": "G115",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "bounded_or_encoded",
+        "why": "ZIP 输入先受总大小、单项或目录位置约束，转换后用于已校验的中央目录或解压累计。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "485",
+        "column": "18",
+        "rule": "G115",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "bounded_or_encoded",
+        "why": "ZIP 输入先受总大小、单项或目录位置约束，转换后用于已校验的中央目录或解压累计。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "473",
+        "column": "88",
+        "rule": "G115",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "bounded_or_encoded",
+        "why": "ZIP 输入先受总大小、单项或目录位置约束，转换后用于已校验的中央目录或解压累计。"
+      },
+      {
+        "file": "internal/backup/archive.go",
+        "line": "160",
+        "column": "62",
+        "rule": "G115",
+        "sha256": "b2a6b8bf86a540e98e84567213fa8d69c821cfa6a104173be431f530e5ec0537",
+        "status": "bounded_or_encoded",
+        "why": "清单尺寸、目录边界与实际归档长度交叉核对。只有匹配的条目可解包。"
+      },
+      {
+        "file": "internal/audit/reader.go",
+        "line": "113",
+        "column": "16",
+        "rule": "G115",
+        "sha256": "98a277f3eedec9b68f32ec2bc645dfc8cefcd4f6cee993ec14f8a0f9f0bbfe7e",
+        "status": "bounded_or_encoded",
+        "why": "将游标固定 8 字节解释为纳秒。负数、零和零 ID 随即拒绝。"
+      },
+      {
+        "file": "internal/media/image_orientation.go",
+        "line": "123",
+        "column": "14",
+        "rule": "G115",
+        "sha256": "e39e63604bb729996de3c801b5f82835b1f44f199d5ac751c4b87f81e11378c9",
+        "status": "bounded_or_encoded",
+        "why": "解析块长度前先检查剩余字节及固定头，转换后的偏移不能超出所持输入切片。"
+      },
+      {
+        "file": "internal/media/image_orientation.go",
+        "line": "114",
+        "column": "37",
+        "rule": "G115",
+        "sha256": "e39e63604bb729996de3c801b5f82835b1f44f199d5ac751c4b87f81e11378c9",
+        "status": "bounded_or_encoded",
+        "why": "解析块长度前先检查剩余字节及固定头，转换后的偏移不能超出所持输入切片。"
+      },
+      {
+        "file": "internal/media/image_orientation.go",
+        "line": "95",
+        "column": "14",
+        "rule": "G115",
+        "sha256": "e39e63604bb729996de3c801b5f82835b1f44f199d5ac751c4b87f81e11378c9",
+        "status": "bounded_or_encoded",
+        "why": "解析块长度前先检查剩余字节及固定头，转换后的偏移不能超出所持输入切片。"
+      },
+      {
+        "file": "internal/media/image_orientation.go",
+        "line": "91",
+        "column": "49",
+        "rule": "G115",
+        "sha256": "e39e63604bb729996de3c801b5f82835b1f44f199d5ac751c4b87f81e11378c9",
+        "status": "bounded_or_encoded",
+        "why": "解析块长度前先检查剩余字节及固定头，转换后的偏移不能超出所持输入切片。"
+      },
+      {
+        "file": "internal/audit/checkpoint.go",
+        "line": "290",
+        "column": "47",
+        "rule": "G115",
+        "sha256": "96bac29413009c7a2305b683c71a6a99ef23b1c502748ec9069a96ca44247e46",
+        "status": "bounded_or_encoded",
+        "why": "序号须落在实际 len(records) 内才转 int 访问相应锚点。"
+      },
+      {
+        "file": "internal/media/image_color.go",
+        "line": "88",
+        "column": "59",
+        "rule": "G115",
+        "sha256": "ee19bf71f9d82430dd813ce3ce6ee3cbf12007abb435507e88df391106285b3a",
+        "status": "bounded_or_encoded",
+        "why": "由像素模型换算并限制每一通道及透明度，转换为 16 位 RGBA。"
+      },
+      {
+        "file": "internal/media/image_color.go",
+        "line": "88",
+        "column": "45",
+        "rule": "G115",
+        "sha256": "ee19bf71f9d82430dd813ce3ce6ee3cbf12007abb435507e88df391106285b3a",
+        "status": "bounded_or_encoded",
+        "why": "由像素模型换算并限制每一通道及透明度，转换为 16 位 RGBA。"
+      },
+      {
+        "file": "internal/media/image_color.go",
+        "line": "88",
+        "column": "31",
+        "rule": "G115",
+        "sha256": "ee19bf71f9d82430dd813ce3ce6ee3cbf12007abb435507e88df391106285b3a",
+        "status": "bounded_or_encoded",
+        "why": "由像素模型换算并限制每一通道及透明度，转换为 16 位 RGBA。"
+      },
+      {
+        "file": "internal/content/public_search_text.go",
+        "line": "72",
+        "column": "22",
+        "rule": "G115",
+        "sha256": "6b40b8f800564c428dfbdf1f0650a2501ea1f7fe07d6f06857638a82a93b5558",
+        "status": "bounded_or_encoded",
+        "why": "ASCII 分支只写小于 utf8.RuneSelf 的字符。"
+      },
+      {
+        "file": "internal/content/public_search_normalizer.go",
+        "line": "31",
+        "column": "26",
+        "rule": "G115",
+        "sha256": "3cd0d8dd9ee4fca4c6572e4a351463c58aa04c8015783a8bb35bfc641b4f0eef",
+        "status": "bounded_or_encoded",
+        "why": "只在有效 ASCII 分支把码点转为字节，其余写 Rune。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "619",
+        "column": "22",
+        "rule": "G115",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "bounded_or_encoded",
+        "why": "ZIP 输入先受总大小、单项或目录位置约束，转换后用于已校验的中央目录或解压累计。"
+      },
+      {
+        "file": "internal/navigation/revision.go",
+        "line": "37",
+        "column": "51",
+        "rule": "G115",
+        "sha256": "ae0d0ee43528b377650da1a9dc901941ae2416bc95adf51520a380635a7d86e3",
+        "status": "bounded_or_encoded",
+        "why": "写入版本摘要的固定 8 字节表示，底层符号位保留在散列输入。"
+      },
+      {
+        "file": "internal/backup/archive.go",
+        "line": "153",
+        "column": "25",
+        "rule": "G115",
+        "sha256": "b2a6b8bf86a540e98e84567213fa8d69c821cfa6a104173be431f530e5ec0537",
+        "status": "bounded_or_encoded",
+        "why": "清单尺寸、目录边界与实际归档长度交叉核对。只有匹配的条目可解包。"
+      },
+      {
+        "file": "internal/backup/archive.go",
+        "line": "121",
+        "column": "106",
+        "rule": "G115",
+        "sha256": "b2a6b8bf86a540e98e84567213fa8d69c821cfa6a104173be431f530e5ec0537",
+        "status": "bounded_or_encoded",
+        "why": "清单尺寸、目录边界与实际归档长度交叉核对。只有匹配的条目可解包。"
+      },
+      {
+        "file": "internal/config/database.go",
+        "line": "41",
+        "column": "14",
+        "rule": "G115",
+        "sha256": "4f0bbe8dbe5da28a6ba544cedc54023c39c2467ca9b94b4f85c73d926bc10aea",
+        "status": "bounded_or_encoded",
+        "why": "连接池最小与最大值先限制在 1–64，且最小值不能超过最大值。"
+      },
+      {
+        "file": "internal/verification/service.go",
+        "line": "220",
+        "column": "81",
+        "rule": "G115",
+        "sha256": "fba4cca9b471d2da4d60c29d1927ce07ae31765804fb4a55aa2db2530bb81da5",
+        "status": "bounded_or_encoded",
+        "why": "验证码颜色通道来自固定上界的随机整数，所有常量与偏移之和小于 256。"
+      },
+      {
+        "file": "internal/verification/service.go",
+        "line": "220",
+        "column": "58",
+        "rule": "G115",
+        "sha256": "fba4cca9b471d2da4d60c29d1927ce07ae31765804fb4a55aa2db2530bb81da5",
+        "status": "bounded_or_encoded",
+        "why": "验证码颜色通道来自固定上界的随机整数，所有常量与偏移之和小于 256。"
+      },
+      {
+        "file": "internal/verification/service.go",
+        "line": "220",
+        "column": "104",
+        "rule": "G115",
+        "sha256": "fba4cca9b471d2da4d60c29d1927ce07ae31765804fb4a55aa2db2530bb81da5",
+        "status": "bounded_or_encoded",
+        "why": "验证码颜色通道来自固定上界的随机整数，所有常量与偏移之和小于 256。"
+      },
+      {
+        "file": "internal/verification/service.go",
+        "line": "203",
+        "column": "124",
+        "rule": "G115",
+        "sha256": "fba4cca9b471d2da4d60c29d1927ce07ae31765804fb4a55aa2db2530bb81da5",
+        "status": "bounded_or_encoded",
+        "why": "验证码颜色通道来自固定上界的随机整数，所有常量与偏移之和小于 256。"
+      },
+      {
+        "file": "internal/verification/service.go",
+        "line": "203",
+        "column": "97",
+        "rule": "G115",
+        "sha256": "fba4cca9b471d2da4d60c29d1927ce07ae31765804fb4a55aa2db2530bb81da5",
+        "status": "bounded_or_encoded",
+        "why": "验证码颜色通道来自固定上界的随机整数，所有常量与偏移之和小于 256。"
+      },
+      {
+        "file": "internal/verification/service.go",
+        "line": "203",
+        "column": "70",
+        "rule": "G115",
+        "sha256": "fba4cca9b471d2da4d60c29d1927ce07ae31765804fb4a55aa2db2530bb81da5",
+        "status": "bounded_or_encoded",
+        "why": "验证码颜色通道来自固定上界的随机整数，所有常量与偏移之和小于 256。"
+      },
+      {
+        "file": "internal/media/image_orientation.go",
+        "line": "110",
+        "column": "22",
+        "rule": "G115",
+        "sha256": "e39e63604bb729996de3c801b5f82835b1f44f199d5ac751c4b87f81e11378c9",
+        "status": "bounded_or_encoded",
+        "why": "解析块长度前先检查剩余字节及固定头，转换后的偏移不能超出所持输入切片。"
+      },
+      {
+        "file": "internal/media/image_orientation.go",
+        "line": "83",
+        "column": "22",
+        "rule": "G115",
+        "sha256": "e39e63604bb729996de3c801b5f82835b1f44f199d5ac751c4b87f81e11378c9",
+        "status": "bounded_or_encoded",
+        "why": "解析块长度前先检查剩余字节及固定头，转换后的偏移不能超出所持输入切片。"
+      },
+      {
+        "file": "internal/plugin/business.go",
+        "line": "782",
+        "column": "16",
+        "rule": "G115",
+        "sha256": "db806005248e8b8326b9f06217400d1d27eb2db0d0cc07e82ca73ac8b7453bae",
+        "status": "bounded_or_encoded",
+        "why": "WASM 导出签名检查 i32 与打包的 i64，实际读写 guest 内存再检查范围，业务输出另有字节预算。"
+      },
+      {
+        "file": "internal/plugin/business.go",
+        "line": "776",
+        "column": "50",
+        "rule": "G115",
+        "sha256": "db806005248e8b8326b9f06217400d1d27eb2db0d0cc07e82ca73ac8b7453bae",
+        "status": "bounded_or_encoded",
+        "why": "WASM 导出签名检查 i32 与打包的 i64，实际读写 guest 内存再检查范围，业务输出另有字节预算。"
+      },
+      {
+        "file": "internal/database/plugin_webhook_validation.go",
+        "line": "64",
+        "column": "46",
+        "rule": "G115",
+        "sha256": "fb2b74807d1d5fa5b360d19834ba4ea58e8ad844b0bcfd5e023e6181767e3b3e",
+        "status": "bounded_or_encoded",
+        "why": "二进制数组按已验行数、固定 ID 和数据库元组版本编码，每次事务仍验证行数与总字节预算。"
+      },
+      {
+        "file": "internal/database/plugin_webhook_validation.go",
+        "line": "53",
+        "column": "57",
+        "rule": "G115",
+        "sha256": "fb2b74807d1d5fa5b360d19834ba4ea58e8ad844b0bcfd5e023e6181767e3b3e",
+        "status": "bounded_or_encoded",
+        "why": "二进制数组按已验行数、固定 ID 和数据库元组版本编码，每次事务仍验证行数与总字节预算。"
+      },
+      {
+        "file": "internal/database/plugin_webhook_validation.go",
+        "line": "49",
+        "column": "51",
+        "rule": "G115",
+        "sha256": "fb2b74807d1d5fa5b360d19834ba4ea58e8ad844b0bcfd5e023e6181767e3b3e",
+        "status": "bounded_or_encoded",
+        "why": "二进制数组按已验行数、固定 ID 和数据库元组版本编码，每次事务仍验证行数与总字节预算。"
+      },
+      {
+        "file": "internal/auth/auth.go",
+        "line": "394",
+        "column": "24",
+        "rule": "G115",
+        "sha256": "8d9489ea1614e8c4e9d77e748f70af0df087016ad70da54497b492fa891544f3",
+        "status": "bounded_or_encoded",
+        "why": "解析 PHC 时先检查摘要字节长度及参数范围。"
+      },
+      {
+        "file": "internal/content/public_search_admission_queue.go",
+        "line": "29",
+        "column": "17",
+        "rule": "G115",
+        "sha256": "a66cfea6c94957cf2dc993abd956b58e58136153e7a3082f9669ee097a20ff77",
+        "status": "bounded_or_encoded",
+        "why": "候选槽上限 1024，空槽先复用，uint16 容量覆盖槽号。"
+      },
+      {
+        "file": "internal/database/snippet_reference_projection.go",
+        "line": "19",
+        "column": "71",
+        "rule": "G115",
+        "sha256": "92697347156f1e0d28b75c5900e349e26173d2e6675088b9f38922a573cdef6a",
+        "status": "bounded_or_encoded",
+        "why": "引用数量来自单篇有大小上限的正文，单次引用至少占用一个标签，其次数可用 int32 表示。"
+      },
+      {
+        "file": "internal/testwasm/host_sequence.go",
+        "line": "36",
+        "column": "33",
+        "rule": "G115",
+        "sha256": "2e883c126e2877efaa30da111e5533b0e50300fe2ea9d8fbf290a49e7c5dfe41",
+        "status": "bounded_or_encoded",
+        "why": "这是构造本地 WASM 测试模块的辅助编码，导出名称来自固定测试夹具。"
+      },
+      {
+        "file": "internal/httpserver/ai_pro_tasks.go",
+        "line": "166",
+        "column": "55",
+        "rule": "G404",
+        "sha256": "b71a6006e61cf5844175d889d722ed4409700f50eeabafe99a4e80a47b7ece33",
+        "status": "reviewed_context",
+        "why": "随机数决定已发布文章的抽样偏移，身份认证和密钥不使用该值。"
+      },
+      {
+        "file": "internal/httpserver/device_mockup.go",
+        "line": "176",
+        "column": "45",
+        "rule": "G704",
+        "sha256": "6c00db9ed42e1da08408dd18741244d6f1f2cfab9ffc2d19e58c18f65be735c9",
+        "status": "reviewed_context",
+        "why": "Go 只连配置的回环 worker，并禁止跟随 HTTP 重定向。截图目标网络访问由受限、固定解析结果的 worker 代理承担。"
+      },
+      {
+        "file": "cmd/newpress/main.go",
+        "line": "333",
+        "column": "29",
+        "rule": "G704",
+        "sha256": "cd44ccdf5f90f6fafac5ec22ac615e52432002b894e037a9fc29be62839efd30",
+        "status": "fixed_behavior",
+        "why": "地址是运维配置的探针目标。已修复跟随跳转而误报就绪，要求原健康端点返回 200。"
+      },
+      {
+        "file": "internal/httpserver/device_mockup.go",
+        "line": "187",
+        "column": "40",
+        "rule": "G704",
+        "sha256": "6c00db9ed42e1da08408dd18741244d6f1f2cfab9ffc2d19e58c18f65be735c9",
+        "status": "reviewed_context",
+        "why": "Go 只连配置的回环 worker，并禁止跟随 HTTP 重定向。截图目标网络访问由受限、固定解析结果的 worker 代理承担。"
+      },
+      {
+        "file": "internal/httpserver/currency.go",
+        "line": "286",
+        "column": "12",
+        "rule": "G101",
+        "sha256": "578e916a38c8f6426c8d51951a7b2fcc31bbd7afbf179853f193322b37429c32",
+        "status": "reviewed_context",
+        "why": "标记内容是字段验证、界面词条或数据库函数定义中的标识符，未检出嵌入的账号密钥。"
+      },
+      {
+        "file": "internal/httpserver/audit_admin.go",
+        "line": "253-273",
+        "column": "12",
+        "rule": "G101",
+        "sha256": "32012068aab3b34e9f8a7af884c79e742dc45be1516147696e4274fad0e1f5b9",
+        "status": "reviewed_context",
+        "why": "标记内容是字段验证、界面词条或数据库函数定义中的标识符，未检出嵌入的账号密钥。"
+      },
+      {
+        "file": "internal/httpserver/account_access.go",
+        "line": "159",
+        "column": "57",
+        "rule": "G101",
+        "sha256": "48e242fe1a71f7f230ed940d985d3cfb6843171cccc7ee257d5469a24b57c44e",
+        "status": "reviewed_context",
+        "why": "标记内容是字段验证、界面词条或数据库函数定义中的标识符，未检出嵌入的账号密钥。"
+      },
+      {
+        "file": "internal/database/users.go",
+        "line": "482",
+        "column": "57",
+        "rule": "G101",
+        "sha256": "29746f3f8d2321fbcc5de7fbd47b31bab1ddce0661b9e1ab5847f8e1b0e8346b",
+        "status": "reviewed_context",
+        "why": "标记内容是字段验证、界面词条或数据库函数定义中的标识符，未检出嵌入的账号密钥。"
+      },
+      {
+        "file": "internal/database/users.go",
+        "line": "331",
+        "column": "57",
+        "rule": "G101",
+        "sha256": "29746f3f8d2321fbcc5de7fbd47b31bab1ddce0661b9e1ab5847f8e1b0e8346b",
+        "status": "reviewed_context",
+        "why": "标记内容是字段验证、界面词条或数据库函数定义中的标识符，未检出嵌入的账号密钥。"
+      },
+      {
+        "file": "internal/database/users.go",
+        "line": "108",
+        "column": "57",
+        "rule": "G101",
+        "sha256": "29746f3f8d2321fbcc5de7fbd47b31bab1ddce0661b9e1ab5847f8e1b0e8346b",
+        "status": "reviewed_context",
+        "why": "标记内容是字段验证、界面词条或数据库函数定义中的标识符，未检出嵌入的账号密钥。"
+      },
+      {
+        "file": "internal/database/plugin_webhook_current.go",
+        "line": "19-24",
+        "column": "7",
+        "rule": "G101",
+        "sha256": "ec93415703666193e48f88c4a63c49f0803ce30649a81f906b74fd56130a9a74",
+        "status": "reviewed_context",
+        "why": "标记内容是字段验证、界面词条或数据库函数定义中的标识符，未检出嵌入的账号密钥。"
+      },
+      {
+        "file": "internal/auth/password_work.go",
+        "line": "39",
+        "column": "43",
+        "rule": "G101",
+        "sha256": "291e29e39d8c3b90424488199a9a9ca199d99e75cb6e9379784e1d3db15c7119",
+        "status": "reviewed_context",
+        "why": "标记内容是字段验证、界面词条或数据库函数定义中的标识符，未检出嵌入的账号密钥。"
+      },
+      {
+        "file": "internal/auth/file_users.go",
+        "line": "483",
+        "column": "47",
+        "rule": "G101",
+        "sha256": "970c0a5eac2d7ed0311d44c0857e95bcd33614faa9c622fa4117c107662247a1",
+        "status": "reviewed_context",
+        "why": "标记内容是字段验证、界面词条或数据库函数定义中的标识符，未检出嵌入的账号密钥。"
+      },
+      {
+        "file": "internal/auth/file_users.go",
+        "line": "343",
+        "column": "47",
+        "rule": "G101",
+        "sha256": "970c0a5eac2d7ed0311d44c0857e95bcd33614faa9c622fa4117c107662247a1",
+        "status": "reviewed_context",
+        "why": "标记内容是字段验证、界面词条或数据库函数定义中的标识符，未检出嵌入的账号密钥。"
+      },
+      {
+        "file": "internal/recovery/postgres.go",
+        "line": "55",
+        "column": "23",
+        "rule": "G703",
+        "sha256": "60dacabf95a4da247595867ae89cb3d5a408c1214fd2cd1779ec297cf01d0c38",
+        "status": "trusted_path_boundary",
+        "why": "工具目录取自本机部署配置，外部程序名及选项由内部恢复操作确定，直接用 argv 启动。"
+      },
+      {
+        "file": "internal/config/config.go",
+        "line": "398",
+        "column": "22",
+        "rule": "G703",
+        "sha256": "743b79aeace1edc62530a9c7e6de8c78f463cb7ffc0c26ba809aa57904bd908c",
+        "status": "trusted_path_boundary",
+        "why": "路径是部署者指定的配置挂载，支持符号链接卷。先验普通文件，再以句柄检查数据大小和限制读取。"
+      },
+      {
+        "file": "cmd/newpress/snippet_maintenance.go",
+        "line": "99",
+        "column": "18",
+        "rule": "G703",
+        "sha256": "ca65167ac781c2265a4d13a034d13f70b40ef3fe1d2a8a1a5f4fc987f376dd49",
+        "status": "trusted_path_boundary",
+        "why": "离线导出使用显式新文件，父路径检查且 O_EXCL、0600；失败清理前核对文件身份。"
+      },
+      {
+        "file": "scripts/migrate_local_site_settings.go",
+        "line": "108",
+        "column": "23",
+        "rule": "G703",
+        "sha256": "7633105757b755153301c440ef16e1bc75001ab6264513fb957aa94fe8724a96",
+        "status": "trusted_path_boundary",
+        "why": "输出位于调用者指定目录，父目录经无符号链接检查，新文件 O_EXCL、0600。"
+      },
+      {
+        "file": "cmd/newpress/snippet_maintenance.go",
+        "line": "85",
+        "column": "23",
+        "rule": "G703",
+        "sha256": "ca65167ac781c2265a4d13a034d13f70b40ef3fe1d2a8a1a5f4fc987f376dd49",
+        "status": "trusted_path_boundary",
+        "why": "离线导出使用显式新文件，父路径检查且 O_EXCL、0600；失败清理前核对文件身份。"
+      },
+      {
+        "file": "internal/config/config.go",
+        "line": "405",
+        "column": "22",
+        "rule": "G703",
+        "sha256": "743b79aeace1edc62530a9c7e6de8c78f463cb7ffc0c26ba809aa57904bd908c",
+        "status": "trusted_path_boundary",
+        "why": "路径是部署者指定的配置挂载，支持符号链接卷。先验普通文件，再以句柄检查数据大小和限制读取。"
+      },
+      {
+        "file": "internal/extension/state.go",
+        "line": "548",
+        "column": "24",
+        "rule": "G122",
+        "sha256": "e8e7a8faba24998d865c60a47d91c2e3c18055a93f472f9862bcc9e195afe83b",
+        "status": "trusted_path_boundary",
+        "why": "快照复制使用相对路径限制及排他创建。同步阶段先检查路径，再以句柄 Stat 和 SameFile 比对，部署仍依赖受管目录权限。"
+      },
+      {
+        "file": "internal/recovery/postgres.go",
+        "line": "64",
+        "column": "28",
+        "rule": "G702",
+        "sha256": "60dacabf95a4da247595867ae89cb3d5a408c1214fd2cd1779ec297cf01d0c38",
+        "status": "trusted_program_boundary",
+        "why": "工具目录取自本机部署配置，外部程序名及选项由内部恢复操作确定，直接用 argv 启动。"
+      },
+      {
+        "file": "internal/httpserver/registration.go",
+        "line": "84",
+        "column": "32",
+        "rule": "G124",
+        "sha256": "a4a3e00311f4beb3451a1b3354b3c0db2dde7e6bbb472ecbef8850c892832c3b",
+        "status": "reviewed_context",
+        "why": "核对 HttpOnly、SameSite、Secure 及启动时公共 URL 约束。生产公共地址要求 HTTPS，显式回环 HTTP 支持本地使用。"
+      },
+      {
+        "file": "internal/httpserver/article_components_api.go",
+        "line": "111",
+        "column": "33",
+        "rule": "G124",
+        "sha256": "834f366280e3718220dda9352de48eaaac597419a47792d24e463e74bbaa8f06",
+        "status": "reviewed_context",
+        "why": "核对 HttpOnly、SameSite、Secure 及启动时公共 URL 约束。生产公共地址要求 HTTPS，显式回环 HTTP 支持本地使用。"
+      },
+      {
+        "file": "internal/httpserver/admin_auth.go",
+        "line": "124",
+        "column": "37",
+        "rule": "G124",
+        "sha256": "75cde56e31ef6ab7347a1a9f934b52205edfd2bc383c68e9a8b97d18b89c35b6",
+        "status": "reviewed_context",
+        "why": "核对 HttpOnly、SameSite、Secure 及启动时公共 URL 约束。生产公共地址要求 HTTPS，显式回环 HTTP 支持本地使用。"
+      },
+      {
+        "file": "internal/httpserver/admin_auth.go",
+        "line": "111",
+        "column": "37",
+        "rule": "G124",
+        "sha256": "75cde56e31ef6ab7347a1a9f934b52205edfd2bc383c68e9a8b97d18b89c35b6",
+        "status": "reviewed_context",
+        "why": "核对 HttpOnly、SameSite、Secure 及启动时公共 URL 约束。生产公共地址要求 HTTPS，显式回环 HTTP 支持本地使用。"
+      },
+      {
+        "file": "internal/payment/twocheckout.go",
+        "line": "139",
+        "column": "39",
+        "rule": "G401",
+        "sha256": "34e88a98f8f8e993e25e29a8ac6d91246c900729ad0923a12277d97e90a7fa83",
+        "status": "provider_protocol",
+        "why": "IPN 优先使用 SHA3-256、其次 SHA-256；旧式 HASH 留有 HMAC-MD5 兼容路径。"
+      },
+      {
+        "file": "internal/payment/epay.go",
+        "line": "36",
+        "column": "9",
+        "rule": "G401",
+        "sha256": "f8d5ce8d24680561effb6a5b4d4a0ba7d5428883fa853c39f05b3c7be26d1b9d",
+        "status": "provider_protocol",
+        "why": "易支付协议使用 MD5 签名，通道兼容性约束仍存在。"
+      },
+      {
+        "file": "internal/theme/theme.go",
+        "line": "541",
+        "column": "11",
+        "rule": "G203",
+        "sha256": "112233d8e72ddd34f4f29e42b950acf8375b3e3e0981d263bbf9792b6e11f72a",
+        "status": "output_boundary",
+        "why": "模板仅在清洗或生成领域投影后标记为 HTML；同时核对上游的正文清洗与展示函数。"
+      },
+      {
+        "file": "internal/theme/theme.go",
+        "line": "538",
+        "column": "11",
+        "rule": "G203",
+        "sha256": "112233d8e72ddd34f4f29e42b950acf8375b3e3e0981d263bbf9792b6e11f72a",
+        "status": "output_boundary",
+        "why": "模板仅在清洗或生成领域投影后标记为 HTML；同时核对上游的正文清洗与展示函数。"
+      },
+      {
+        "file": "internal/httpserver/seo_public.go",
+        "line": "156",
+        "column": "20",
+        "rule": "G203",
+        "sha256": "379071ff80b40f3131236b6dae557ea969592841b480bbc306de2cf66d10defe",
+        "status": "output_boundary",
+        "why": "JSON-LD 由标准 JSON 编码后作为脚本数据嵌入，响应为生成内容计算 CSP 摘要。"
+      },
+      {
+        "file": "internal/httpserver/questions.go",
+        "line": "226",
+        "column": "143",
+        "rule": "G203",
+        "sha256": "5ed0e9869becc67a3f58a1b19c60b9b00c9d547c85b5bec5d65df4d35fb5675f",
+        "status": "output_boundary",
+        "why": "模板仅在清洗或生成领域投影后标记为 HTML；同时核对上游的正文清洗与展示函数。"
+      },
+      {
+        "file": "internal/httpserver/questions.go",
+        "line": "198",
+        "column": "15",
+        "rule": "G203",
+        "sha256": "5ed0e9869becc67a3f58a1b19c60b9b00c9d547c85b5bec5d65df4d35fb5675f",
+        "status": "output_boundary",
+        "why": "模板仅在清洗或生成领域投影后标记为 HTML；同时核对上游的正文清洗与展示函数。"
+      },
+      {
+        "file": "internal/httpserver/circles.go",
+        "line": "292",
+        "column": "20",
+        "rule": "G203",
+        "sha256": "159dda2e7232bec3f094d6c8e973edf9ff468406038f72bfed79e1bddab2c644",
+        "status": "output_boundary",
+        "why": "模板仅在清洗或生成领域投影后标记为 HTML；同时核对上游的正文清洗与展示函数。"
+      },
+      {
+        "file": "internal/httpserver/circles.go",
+        "line": "275",
+        "column": "24",
+        "rule": "G203",
+        "sha256": "159dda2e7232bec3f094d6c8e973edf9ff468406038f72bfed79e1bddab2c644",
+        "status": "output_boundary",
+        "why": "模板仅在清洗或生成领域投影后标记为 HTML；同时核对上游的正文清洗与展示函数。"
+      },
+      {
+        "file": "internal/update/supervisor.go",
+        "line": "377",
+        "column": "22",
+        "rule": "G204",
+        "sha256": "41176349993ad8779875d0f4321787f72b737047e83722804305fa0e335d0767",
+        "status": "trusted_program_boundary",
+        "why": "固定管理流程以命令参数数组启动已安装程序、启动器或管理子命令，来源是部署环境和受管安装目录。"
+      },
+      {
+        "file": "internal/recovery/postgres.go",
+        "line": "64",
+        "column": "9",
+        "rule": "G204",
+        "sha256": "60dacabf95a4da247595867ae89cb3d5a408c1214fd2cd1779ec297cf01d0c38",
+        "status": "trusted_program_boundary",
+        "why": "工具目录取自本机部署配置，外部程序名及选项由内部恢复操作确定，直接用 argv 启动。"
+      },
+      {
+        "file": "internal/update/supervisor.go",
+        "line": "125",
+        "column": "17",
+        "rule": "G204",
+        "sha256": "41176349993ad8779875d0f4321787f72b737047e83722804305fa0e335d0767",
+        "status": "trusted_program_boundary",
+        "why": "固定管理流程以命令参数数组启动已安装程序、启动器或管理子命令，来源是部署环境和受管安装目录。"
+      },
+      {
+        "file": "internal/update/supervisor.go",
+        "line": "38",
+        "column": "10",
+        "rule": "G204",
+        "sha256": "41176349993ad8779875d0f4321787f72b737047e83722804305fa0e335d0767",
+        "status": "trusted_program_boundary",
+        "why": "固定管理流程以命令参数数组启动已安装程序、启动器或管理子命令，来源是部署环境和受管安装目录。"
+      },
+      {
+        "file": "internal/update/launcher_refresh.go",
+        "line": "30",
+        "column": "17",
+        "rule": "G204",
+        "sha256": "6fbecb5b5ec3a3d006cfaabf4171642623298360414749afdc8385c591d06efc",
+        "status": "trusted_program_boundary",
+        "why": "固定管理流程以命令参数数组启动已安装程序、启动器或管理子命令，来源是部署环境和受管安装目录。"
+      },
+      {
+        "file": "scripts/migrate_local_site_settings.go",
+        "line": "108",
+        "column": "12",
+        "rule": "G304",
+        "sha256": "7633105757b755153301c440ef16e1bc75001ab6264513fb957aa94fe8724a96",
+        "status": "trusted_path_boundary",
+        "why": "输出位于调用者指定目录，父目录经无符号链接检查，新文件 O_EXCL、0600。"
+      },
+      {
+        "file": "internal/update/launcher_refresh.go",
+        "line": "72",
+        "column": "17",
+        "rule": "G304",
+        "sha256": "6fbecb5b5ec3a3d006cfaabf4171642623298360414749afdc8385c591d06efc",
+        "status": "trusted_path_boundary",
+        "why": "已验证安装目录下的固定 bin 程序路径，使用排他创建，需要可执行权限。"
+      },
+      {
+        "file": "internal/update/archive.go",
+        "line": "185",
+        "column": "15",
+        "rule": "G304",
+        "sha256": "8dce1ed211064fd398aee79c8fe32fcbaf3332f1f9ba16f250d9f22386145b05",
+        "status": "trusted_path_boundary",
+        "why": "暂存目录私有，归档只允许当前平台的固定程序名。逐项检查常规类型、路径、展开字节及总量。"
+      },
+      {
+        "file": "internal/update/archive.go",
+        "line": "91",
+        "column": "15",
+        "rule": "G304",
+        "sha256": "8dce1ed211064fd398aee79c8fe32fcbaf3332f1f9ba16f250d9f22386145b05",
+        "status": "trusted_path_boundary",
+        "why": "暂存目录私有，归档只允许当前平台的固定程序名。逐项检查常规类型、路径、展开字节及总量。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "773",
+        "column": "17",
+        "rule": "G304",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "trusted_path_boundary",
+        "why": "普通文件和目录打开后核对身份。归档输出限制相对路径、父目录并排他创建。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "201",
+        "column": "20",
+        "rule": "G304",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "trusted_path_boundary",
+        "why": "普通文件和目录打开后核对身份。归档输出限制相对路径、父目录并排他创建。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "170",
+        "column": "15",
+        "rule": "G304",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "trusted_path_boundary",
+        "why": "普通文件和目录打开后核对身份。归档输出限制相对路径、父目录并排他创建。"
+      },
+      {
+        "file": "internal/extension/state.go",
+        "line": "548",
+        "column": "13",
+        "rule": "G304",
+        "sha256": "e8e7a8faba24998d865c60a47d91c2e3c18055a93f472f9862bcc9e195afe83b",
+        "status": "trusted_path_boundary",
+        "why": "快照复制使用相对路径限制及排他创建。同步阶段先检查路径，再以句柄 Stat 和 SameFile 比对，部署仍依赖受管目录权限。"
+      },
+      {
+        "file": "internal/extension/state.go",
+        "line": "306",
+        "column": "15",
+        "rule": "G304",
+        "sha256": "e8e7a8faba24998d865c60a47d91c2e3c18055a93f472f9862bcc9e195afe83b",
+        "status": "trusted_path_boundary",
+        "why": "快照复制使用相对路径限制及排他创建。同步阶段先检查路径，再以句柄 Stat 和 SameFile 比对，部署仍依赖受管目录权限。"
+      },
+      {
+        "file": "internal/engagement/file_store.go",
+        "line": "48",
+        "column": "12",
+        "rule": "G304",
+        "sha256": "340f334a7c75dd71f645f1035cf4659e76463a9bab08eed88f3b3b29eb8680f4",
+        "status": "trusted_path_boundary",
+        "why": "读出前核对常规文件、打开前后身份，实际读取有上限，再严格校验 JSON。"
+      },
+      {
+        "file": "internal/dirlock/lock.go",
+        "line": "73",
+        "column": "15",
+        "rule": "G304",
+        "sha256": "f065eb3d4e6b9230c321518d17f93e6980909d91490e7904264c5121b0b9124a",
+        "status": "trusted_path_boundary",
+        "why": "受管目录禁止符号链接，取得系统锁后再校验当前路径与所持句柄同一文件。"
+      },
+      {
+        "file": "internal/config/config.go",
+        "line": "405",
+        "column": "15",
+        "rule": "G304",
+        "sha256": "743b79aeace1edc62530a9c7e6de8c78f463cb7ffc0c26ba809aa57904bd908c",
+        "status": "trusted_path_boundary",
+        "why": "路径是部署者指定的配置挂载，支持符号链接卷。先验普通文件，再以句柄检查数据大小和限制读取。"
+      },
+      {
+        "file": "internal/commerce/vault.go",
+        "line": "56",
+        "column": "11",
+        "rule": "G304",
+        "sha256": "a253fdc9cc34bf47f5e0fc979b88ca7752a5f083e2825677e9ab16be6ec57cb7",
+        "status": "trusted_path_boundary",
+        "why": "文件模式使用受管密钥位置，创建采用 O_EXCL 和 0600。"
+      },
+      {
+        "file": "internal/audit/ledger_storage.go",
+        "line": "183",
+        "column": "15",
+        "rule": "G304",
+        "sha256": "45c4df3096b209114bdf860f0ac7cf68f5df42eb452d059c3fc83ce23d3f7351",
+        "status": "trusted_path_boundary",
+        "why": "受管账本有固定位置，初始化排他创建，后续在写入边界检查身份和已读账本。"
+      },
+      {
+        "file": "internal/audit/ledger_storage.go",
+        "line": "27",
+        "column": "15",
+        "rule": "G304",
+        "sha256": "45c4df3096b209114bdf860f0ac7cf68f5df42eb452d059c3fc83ce23d3f7351",
+        "status": "trusted_path_boundary",
+        "why": "受管账本有固定位置，初始化排他创建，后续在写入边界检查身份和已读账本。"
+      },
+      {
+        "file": "internal/articlewidgets/store.go",
+        "line": "107",
+        "column": "14",
+        "rule": "G304",
+        "sha256": "e53e1d59bcc3d13f0bdd4c1f7b38afc5655fe7b21c99a2ede2af8c43a6f03f23",
+        "status": "trusted_path_boundary",
+        "why": "路径来自受管目录和记录键，读时持目录锁、核对文件身份并限量严格解码。"
+      },
+      {
+        "file": "cmd/pluginmarket/main.go",
+        "line": "340",
+        "column": "12",
+        "rule": "G304",
+        "sha256": "f727baac60b3f1111a5bdd026193a183bc70f0fa48e03c9d6e78f6a37ec26590",
+        "status": "trusted_path_boundary",
+        "why": "发布命令由操作者指定输出，排他创建，私钥与可公开发行物的权限区分。"
+      },
+      {
+        "file": "cmd/newpress/snippet_maintenance.go",
+        "line": "85",
+        "column": "12",
+        "rule": "G304",
+        "sha256": "ca65167ac781c2265a4d13a034d13f70b40ef3fe1d2a8a1a5f4fc987f376dd49",
+        "status": "trusted_path_boundary",
+        "why": "离线导出使用显式新文件，父路径检查且 O_EXCL、0600；失败清理前核对文件身份。"
+      },
+      {
+        "file": "internal/httpserver/seo_redirects.go",
+        "line": "66",
+        "column": "15",
+        "rule": "G710",
+        "sha256": "14e1adea90a60e89b9d6e51af777f251ec69535b18d84502423ee1e0590f9183",
+        "status": "reviewed_context",
+        "why": "旧地址解析只接受站内路径，数据层依据内容映射生成目标；请求中的主机不参与生成。"
+      },
+      {
+        "file": "internal/httpserver/permalinks.go",
+        "line": "75",
+        "column": "15",
+        "rule": "G710",
+        "sha256": "a2adcee4fadb4d538a046f7caf063bc8990f2bbaa9942a7883c2c981dd2e68bf",
+        "status": "reviewed_context",
+        "why": "用已通过可见性检查的文章 ID、slug 与受约束格式构建站内路径，仅把查询附在路径之后。"
+      },
+      {
+        "file": "internal/httpserver/assets_http.go",
+        "line": "52",
+        "column": "18",
+        "rule": "G710",
+        "sha256": "4553a6112241c01813bd9288ff5a9744426d13dfb9a0aaa621a16721d7a3037d",
+        "status": "reviewed_context",
+        "why": "只重定向三个列明的历史封面，目标由 coreui.AssetURL 构建。"
+      },
+      {
+        "file": "internal/httpserver/admin_login.go",
+        "line": "103",
+        "column": "15",
+        "rule": "G710",
+        "sha256": "7c429f3f1844a956705b5c80c1c72dbcaa79cd90668d4b42cec96054897dd3d6",
+        "status": "reviewed_context",
+        "why": "safeAdminNext 解析 URL、排除主机和绝对地址并要求 /admin/ 路径。"
+      },
+      {
+        "file": "internal/httpserver/admin_login.go",
+        "line": "38",
+        "column": "17",
+        "rule": "G710",
+        "sha256": "7c429f3f1844a956705b5c80c1c72dbcaa79cd90668d4b42cec96054897dd3d6",
+        "status": "reviewed_context",
+        "why": "safeAdminNext 解析 URL、排除主机和绝对地址并要求 /admin/ 路径。"
+      },
+      {
+        "file": "internal/contentimport/wordpress.go",
+        "line": "182",
+        "column": "17",
+        "rule": "G117",
+        "sha256": "920517a4e705853239705c49e869ecbb9ebd986ba0a1dec7e659c01203a71b0d",
+        "status": "reviewed_context",
+        "why": "序列化来源记录仅用于计算指纹；受口令保护的文章转为私有。"
+      },
+      {
+        "file": "internal/httpserver/registration.go",
+        "line": "364",
+        "column": "16",
+        "rule": "G117",
+        "sha256": "a4a3e00311f4beb3451a1b3354b3c0db2dde7e6bbb472ecbef8850c892832c3b",
+        "status": "reviewed_context",
+        "why": "请求副本移除验证令牌后计算重试摘要，未直接写入 HTTP 响应。"
+      },
+      {
+        "file": "internal/objectstorage/service_backends.go",
+        "line": "28",
+        "column": "16",
+        "rule": "G117",
+        "sha256": "bb5bfd643ed2140e0169927682479db31f803f619425e7f18597223c4c8bd338",
+        "status": "reviewed_context",
+        "why": "序列化配置后只把 SHA-256 用作后端实例的键。"
+      },
+      {
+        "file": "internal/cdn/settings.go",
+        "line": "165",
+        "column": "10",
+        "rule": "G117",
+        "sha256": "f9320e86c00f1f9638859981e3fbd4b3572c3363c1963583d0b8464329264938",
+        "status": "reviewed_context",
+        "why": "配置序列化用于计算比较摘要。"
+      },
+      {
+        "file": "internal/commerce/vault.go",
+        "line": "74",
+        "column": "10",
+        "rule": "G117",
+        "sha256": "a253fdc9cc34bf47f5e0fc979b88ca7752a5f083e2825677e9ab16be6ec57cb7",
+        "status": "reviewed_context",
+        "why": "配置的短生命周期明文序列化后通过 AEAD 加密，再持久化密文。"
+      },
+      {
+        "file": "internal/update/launcher_refresh.go",
+        "line": "72",
+        "column": "17",
+        "rule": "G302",
+        "sha256": "6fbecb5b5ec3a3d006cfaabf4171642623298360414749afdc8385c591d06efc",
+        "status": "intentional_mode",
+        "why": "发布程序由拥有者执行，暂存时的文件权限为 0700。"
+      },
+      {
+        "file": "internal/update/archive.go",
+        "line": "199",
+        "column": "13",
+        "rule": "G302",
+        "sha256": "8dce1ed211064fd398aee79c8fe32fcbaf3332f1f9ba16f250d9f22386145b05",
+        "status": "intentional_mode",
+        "why": "发布程序由拥有者执行，暂存时的文件权限为 0700。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "773",
+        "column": "17",
+        "rule": "G302",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "intentional_mode",
+        "why": "分发文件有指定的只读组权限，解包的程序需要拥有者可执行权限。"
+      },
+      {
+        "file": "internal/backup/backup.go",
+        "line": "75",
+        "column": "13",
+        "rule": "G302",
+        "sha256": "4daf2376ff33eb8fe1e5752c05c260beee65aa44a459d542b36fcd562c71a372",
+        "status": "intentional_mode",
+        "why": "私有临时目录需要目录遍历权限，使用 0700。"
+      },
+      {
+        "file": "internal/cdn/providers.go",
+        "line": "7",
+        "column": "2",
+        "rule": "G505",
+        "sha256": "d170060ad1b63657af34b367187bf6ea56cdc168a577483e2b67b81f5f7099b7",
+        "status": "provider_protocol",
+        "why": "旧版云端签名调用 HMAC-SHA1，属于供应商协议依赖。"
+      },
+      {
+        "file": "internal/payment/twocheckout.go",
+        "line": "6",
+        "column": "2",
+        "rule": "G501",
+        "sha256": "34e88a98f8f8e993e25e29a8ac6d91246c900729ad0923a12277d97e90a7fa83",
+        "status": "provider_protocol",
+        "why": "IPN 优先使用 SHA3-256、其次 SHA-256；旧式 HASH 留有 HMAC-MD5 兼容路径。"
+      },
+      {
+        "file": "internal/payment/epay.go",
+        "line": "5",
+        "column": "2",
+        "rule": "G501",
+        "sha256": "f8d5ce8d24680561effb6a5b4d4a0ba7d5428883fa853c39f05b3c7be26d1b9d",
+        "status": "provider_protocol",
+        "why": "易支付协议使用 MD5 签名，通道兼容性约束仍存在。"
+      },
+      {
+        "file": "internal/systeminfo/systeminfo_windows.go",
+        "line": "66",
+        "column": "111",
+        "rule": "G103",
+        "sha256": "07cd4f0dabae98c40afc14d48de3422da9347d2979cbb7051499fb617e0c7127",
+        "status": "native_abi",
+        "why": "Windows 固定系统 API 调用把本地结构地址转 uintptr，核对调用签名与返回值；未在真实多种 Windows 版本上测试。"
+      },
+      {
+        "file": "internal/systeminfo/systeminfo_windows.go",
+        "line": "66",
+        "column": "45",
+        "rule": "G103",
+        "sha256": "07cd4f0dabae98c40afc14d48de3422da9347d2979cbb7051499fb617e0c7127",
+        "status": "native_abi",
+        "why": "Windows 固定系统 API 调用把本地结构地址转 uintptr，核对调用签名与返回值；未在真实多种 Windows 版本上测试。"
+      },
+      {
+        "file": "internal/systeminfo/systeminfo_windows.go",
+        "line": "66",
+        "column": "77",
+        "rule": "G103",
+        "sha256": "07cd4f0dabae98c40afc14d48de3422da9347d2979cbb7051499fb617e0c7127",
+        "status": "native_abi",
+        "why": "Windows 固定系统 API 调用把本地结构地址转 uintptr，核对调用签名与返回值；未在真实多种 Windows 版本上测试。"
+      },
+      {
+        "file": "internal/systeminfo/systeminfo_windows.go",
+        "line": "60",
+        "column": "86",
+        "rule": "G103",
+        "sha256": "07cd4f0dabae98c40afc14d48de3422da9347d2979cbb7051499fb617e0c7127",
+        "status": "native_abi",
+        "why": "Windows 固定系统 API 调用把本地结构地址转 uintptr，核对调用签名与返回值；未在真实多种 Windows 版本上测试。"
+      },
+      {
+        "file": "internal/systeminfo/systeminfo_windows.go",
+        "line": "47",
+        "column": "49",
+        "rule": "G103",
+        "sha256": "07cd4f0dabae98c40afc14d48de3422da9347d2979cbb7051499fb617e0c7127",
+        "status": "native_abi",
+        "why": "Windows 固定系统 API 调用把本地结构地址转 uintptr，核对调用签名与返回值；未在真实多种 Windows 版本上测试。"
+      },
+      {
+        "file": "internal/update/supervisor.go",
+        "line": "174",
+        "column": "5",
+        "rule": "G104",
+        "sha256": "41176349993ad8779875d0f4321787f72b737047e83722804305fa0e335d0767",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/supervisor.go",
+        "line": "86",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "41176349993ad8779875d0f4321787f72b737047e83722804305fa0e335d0767",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/supervisor.go",
+        "line": "52",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "41176349993ad8779875d0f4321787f72b737047e83722804305fa0e335d0767",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/storage.go",
+        "line": "160",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "59a150073daa9016f48f248ec3f4036e2c6d3edd844a48bf32fccfb08b6ac0f7",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/public.go",
+        "line": "114",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "bbe201dae26f9ae5e6f4d7867027e55e76f11e361bae1bb73bcda667d2a5ddfa",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/public.go",
+        "line": "71",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "bbe201dae26f9ae5e6f4d7867027e55e76f11e361bae1bb73bcda667d2a5ddfa",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/public.go",
+        "line": "61",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "bbe201dae26f9ae5e6f4d7867027e55e76f11e361bae1bb73bcda667d2a5ddfa",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/observe.go",
+        "line": "48",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "3a754cf9c804530623cba3ae106f64cd5f20c091d4aff9364f76446417125bea",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/manager.go",
+        "line": "227",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "be99bab971f78c20a2fed6210319926016e2fe8959b49b4a852f895540a990e2",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/manager.go",
+        "line": "221",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "be99bab971f78c20a2fed6210319926016e2fe8959b49b4a852f895540a990e2",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/manager.go",
+        "line": "211",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "be99bab971f78c20a2fed6210319926016e2fe8959b49b4a852f895540a990e2",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/manager.go",
+        "line": "141",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "be99bab971f78c20a2fed6210319926016e2fe8959b49b4a852f895540a990e2",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/manager.go",
+        "line": "137",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "be99bab971f78c20a2fed6210319926016e2fe8959b49b4a852f895540a990e2",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/gitee.go",
+        "line": "100",
+        "column": "2",
+        "rule": "G104",
+        "sha256": "e8a6b3eb909e6d5dfd2cc787e675380836d25dfd95c74c2df3483bee4361d5c1",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/gitee.go",
+        "line": "61",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "e8a6b3eb909e6d5dfd2cc787e675380836d25dfd95c74c2df3483bee4361d5c1",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/download.go",
+        "line": "51",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "675933cd3b70f34975e0f44bc90325a032eae73df856dbca6ae1aed798bbc630",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/archive.go",
+        "line": "191",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "8dce1ed211064fd398aee79c8fe32fcbaf3332f1f9ba16f250d9f22386145b05",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/update/archive.go",
+        "line": "187",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "8dce1ed211064fd398aee79c8fe32fcbaf3332f1f9ba16f250d9f22386145b05",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/theme/settings_storage.go",
+        "line": "93",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "1ea25b646f81ffb74b8873548ad2dc5c6963dfc0d89158cb13f25f80b87e5da9",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/theme/settings_storage.go",
+        "line": "89",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "1ea25b646f81ffb74b8873548ad2dc5c6963dfc0d89158cb13f25f80b87e5da9",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/theme/settings_storage.go",
+        "line": "85",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "1ea25b646f81ffb74b8873548ad2dc5c6963dfc0d89158cb13f25f80b87e5da9",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/theme/inheritance_templates.go",
+        "line": "25",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "270588aa79e4de4e30cb510c9f3b5cf1dc8b0c52d1af63c7aeb1a1b3bd496716",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/theme/inheritance.go",
+        "line": "277",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "b36e093b38300086688aa43c39ec1f3e04ae89ffbdae187a896be2602a0842e4",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/systeminfo/systeminfo_windows.go",
+        "line": "41",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "07cd4f0dabae98c40afc14d48de3422da9347d2979cbb7051499fb617e0c7127",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/site/settings_storage.go",
+        "line": "170",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "6f274b80f70ad241ae263a8d924afcb68384e5940cc5962d840901a711ba8d22",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/site/settings_storage.go",
+        "line": "166",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "6f274b80f70ad241ae263a8d924afcb68384e5940cc5962d840901a711ba8d22",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/site/settings_storage.go",
+        "line": "162",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "6f274b80f70ad241ae263a8d924afcb68384e5940cc5962d840901a711ba8d22",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/safehttp/endpoint.go",
+        "line": "72",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "1b24627027ba3acbe1f0b6e10ad385eacd0ddd3e1646ac68578774f3b55f1c6f",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/safehttp/endpoint.go",
+        "line": "64",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "1b24627027ba3acbe1f0b6e10ad385eacd0ddd3e1646ac68578774f3b55f1c6f",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/safehttp/client.go",
+        "line": "87",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "2faf4130dcf204004e032dba8ce92e04cda2a474a13c77bf63d6cab18d06b704",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/safehttp/client.go",
+        "line": "81",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "2faf4130dcf204004e032dba8ce92e04cda2a474a13c77bf63d6cab18d06b704",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/recovery/postgres.go",
+        "line": "254",
+        "column": "2",
+        "rule": "G104",
+        "sha256": "60dacabf95a4da247595867ae89cb3d5a408c1214fd2cd1779ec297cf01d0c38",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/plugin/plugin.go",
+        "line": "532",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "be239b245bc0a7be26f4bcc3e1c0742532ce9312be4d329de95c9d298397f735",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/plugin/plugin.go",
+        "line": "528",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "be239b245bc0a7be26f4bcc3e1c0742532ce9312be4d329de95c9d298397f735",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/plugin/plugin.go",
+        "line": "524",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "be239b245bc0a7be26f4bcc3e1c0742532ce9312be4d329de95c9d298397f735",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/plugin/market.go",
+        "line": "241",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "fa9bdd79e5296a366858dd7e19dfafb8a449b4684d3b097a77b649975e1d5039",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "575",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "571",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "566",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "561",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "216",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "211",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "207",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "185",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "180",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/packagefs/packagefs.go",
+        "line": "176",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "3deee0a77b2e172b3cf058752b392d7c6938d3aafe2063a5e297229d739e951a",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/objectstorage/webdav_conditions.go",
+        "line": "140",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "c58c4ce6fb8486b16a4a0d5f033a023ebffcf44a009cdbc07ffe4692e2e7f285",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/objectstorage/network.go",
+        "line": "47",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "f7fa875a1e3a3d6b4a48633031cd791f531d8189b2719cdaf0a8ed991bb7addf",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/objectstorage/network.go",
+        "line": "40",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "f7fa875a1e3a3d6b4a48633031cd791f531d8189b2719cdaf0a8ed991bb7addf",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/objectstorage/files_service.go",
+        "line": "146",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "7b62b9967daaed72e4604b28f135e390c4a54d8887e2241375611c8e9fc17923",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/objectstorage/circle_storage.go",
+        "line": "94",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "62a68861775cbcbdfb6723bc46edac915284392ac6d33528608caa94f0a211f7",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/navigation/file_store.go",
+        "line": "609",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "2c98e9ab8f102a54397e59c4d07cc668049a4cabdcfc142c2dcb69b5a9b5295c",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/navigation/file_store.go",
+        "line": "605",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "2c98e9ab8f102a54397e59c4d07cc668049a4cabdcfc142c2dcb69b5a9b5295c",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/navigation/file_store.go",
+        "line": "601",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "2c98e9ab8f102a54397e59c4d07cc668049a4cabdcfc142c2dcb69b5a9b5295c",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/messaging/file_store.go",
+        "line": "186",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "0d6cfcd8f8a3519b0884031381da191e0a366584000f91cda821e5c9497dc527",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/messaging/file_store.go",
+        "line": "182",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "0d6cfcd8f8a3519b0884031381da191e0a366584000f91cda821e5c9497dc527",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/messaging/file_store.go",
+        "line": "178",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "0d6cfcd8f8a3519b0884031381da191e0a366584000f91cda821e5c9497dc527",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/media/media_upload.go",
+        "line": "124",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "8a59ff873674d5518e5c2f1b9329e4ce89970e5fbd35d3793dbdf175d404c41a",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/media/media_persistence.go",
+        "line": "182",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "99e9506b0d7f032c230236447714ade2c34945209984d79366717101b52252ca",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/media/media_persistence.go",
+        "line": "178",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "99e9506b0d7f032c230236447714ade2c34945209984d79366717101b52252ca",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/media/media_persistence.go",
+        "line": "174",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "99e9506b0d7f032c230236447714ade2c34945209984d79366717101b52252ca",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/linkpage/metadata.go",
+        "line": "291",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "67dec4b28e3588733e6bfa3ee4efc0cb399224a6952824e22d1287a202b72664",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/linkpage/metadata.go",
+        "line": "287",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "67dec4b28e3588733e6bfa3ee4efc0cb399224a6952824e22d1287a202b72664",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/linkpage/metadata.go",
+        "line": "278",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "67dec4b28e3588733e6bfa3ee4efc0cb399224a6952824e22d1287a202b72664",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/linkpage/metadata.go",
+        "line": "274",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "67dec4b28e3588733e6bfa3ee4efc0cb399224a6952824e22d1287a202b72664",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/i18n/overlay.go",
+        "line": "53",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "63918676d63582c7442381e8c4211f7b9b296612356ae1cd2d62f5ca6b61d111",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/i18n/overlay.go",
+        "line": "35",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "63918676d63582c7442381e8c4211f7b9b296612356ae1cd2d62f5ca6b61d111",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/httpserver/seo_links.go",
+        "line": "217",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "746b35a002cb58c87d0dedaa067e5fca00a3710b72e496d4ea35d94c9f4a677d",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/httpserver/flash_feed.go",
+        "line": "39",
+        "column": "2",
+        "rule": "G104",
+        "sha256": "b1649dc81563f10e372c3999d9e3abe311d0b949844603542c368bdfb19a3fd2",
+        "status": "cleanup_observability",
+        "why": "RSS 已写响应头，写入错误没有记录。客户端断开时无法改回另一状态码。"
+      },
+      {
+        "file": "internal/httpserver/flash_feed.go",
+        "line": "38",
+        "column": "2",
+        "rule": "G104",
+        "sha256": "b1649dc81563f10e372c3999d9e3abe311d0b949844603542c368bdfb19a3fd2",
+        "status": "cleanup_observability",
+        "why": "RSS 已写响应头，写入错误没有记录。客户端断开时无法改回另一状态码。"
+      },
+      {
+        "file": "internal/httpserver/ai_pro_enrich.go",
+        "line": "113",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "fb21ab93cfa73e88f83f4e1276d1fefccb60a9737405f48ea1fe040b2c2908e9",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/extension/state.go",
+        "line": "554",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "e8e7a8faba24998d865c60a47d91c2e3c18055a93f472f9862bcc9e195afe83b",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/engagement/file_store.go",
+        "line": "257",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "340f334a7c75dd71f645f1035cf4659e76463a9bab08eed88f3b3b29eb8680f4",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/engagement/file_store.go",
+        "line": "253",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "340f334a7c75dd71f645f1035cf4659e76463a9bab08eed88f3b3b29eb8680f4",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/engagement/file_store.go",
+        "line": "249",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "340f334a7c75dd71f645f1035cf4659e76463a9bab08eed88f3b3b29eb8680f4",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/comment/file_persistence.go",
+        "line": "129",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "d9bf752c5cda0f2e94c19cd6101ad9cfff716b3975787a96d03a433ab0db1da7",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/comment/file_persistence.go",
+        "line": "125",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "d9bf752c5cda0f2e94c19cd6101ad9cfff716b3975787a96d03a433ab0db1da7",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/comment/file_persistence.go",
+        "line": "121",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "d9bf752c5cda0f2e94c19cd6101ad9cfff716b3975787a96d03a433ab0db1da7",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/cdn/routing_health.go",
+        "line": "216",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "abbf7d845118e1af5eb91ef8c28f3280659a4f67e8165b04b33d8f4d754c18ba",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/auth/file_users.go",
+        "line": "983",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "970c0a5eac2d7ed0311d44c0857e95bcd33614faa9c622fa4117c107662247a1",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/auth/file_users.go",
+        "line": "979",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "970c0a5eac2d7ed0311d44c0857e95bcd33614faa9c622fa4117c107662247a1",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/auth/file_users.go",
+        "line": "975",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "970c0a5eac2d7ed0311d44c0857e95bcd33614faa9c622fa4117c107662247a1",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "internal/aieditor/text_protocols.go",
+        "line": "97",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "2cb8fa1f63ea1501e68eb56120a89ece69796f2b7d30f253a68f7e1617c47ae8",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "cmd/pluginmarket/main.go",
+        "line": "345",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "f727baac60b3f1111a5bdd026193a183bc70f0fa48e03c9d6e78f6a37ec26590",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "cmd/pluginmarket/main.go",
+        "line": "154",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "f727baac60b3f1111a5bdd026193a183bc70f0fa48e03c9d6e78f6a37ec26590",
+        "status": "cleanup_observability",
+        "why": "发布探测临时目录清理失败会遗留临时文件。操作已有主要返回值，磁盘清理告警可单独改进。"
+      },
+      {
+        "file": "cmd/pluginmarket/main.go",
+        "line": "150",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "f727baac60b3f1111a5bdd026193a183bc70f0fa48e03c9d6e78f6a37ec26590",
+        "status": "cleanup_observability",
+        "why": "发布探测临时目录清理失败会遗留临时文件。操作已有主要返回值，磁盘清理告警可单独改进。"
+      },
+      {
+        "file": "cmd/pluginmarket/main.go",
+        "line": "140",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "f727baac60b3f1111a5bdd026193a183bc70f0fa48e03c9d6e78f6a37ec26590",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "cmd/pluginmarket/main.go",
+        "line": "136",
+        "column": "4",
+        "rule": "G104",
+        "sha256": "f727baac60b3f1111a5bdd026193a183bc70f0fa48e03c9d6e78f6a37ec26590",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "cmd/newpress/snippet_maintenance.go",
+        "line": "96",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "ca65167ac781c2265a4d13a034d13f70b40ef3fe1d2a8a1a5f4fc987f376dd49",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "cmd/newpress/snippet_maintenance.go",
+        "line": "91",
+        "column": "3",
+        "rule": "G104",
+        "sha256": "ca65167ac781c2265a4d13a034d13f70b40ef3fe1d2a8a1a5f4fc987f376dd49",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      },
+      {
+        "file": "cmd/newpress/admin.go",
+        "line": "227",
+        "column": "2",
+        "rule": "G104",
+        "sha256": "bf192d6bfef71dc13c324d8144774f694cf5efda3d18d703a6620a329cdec98a",
+        "status": "cleanup_observability",
+        "why": "告警位置为 Close。检查对象类别、主要错误路径及写入完成时的同步/关闭边界。辅助关闭时的错误缺少独立可见性。"
+      }
+    ]
+  },
+  "staticcheck": {
+    "identicalOnBothPlatforms": true,
+    "counts": {
+      "windows": 56,
+      "linux": 56
+    },
+    "production": 33,
+    "tests": 23,
+    "byRule": {
+      "SA4006": 23,
+      "SA9003": 1,
+      "SA5008": 4,
+      "SA4003": 11,
+      "SA4009": 4,
+      "SA4000": 2,
+      "SA2001": 8,
+      "SA1019": 1,
+      "SA1012": 2
+    },
+    "rows": [
+      {
+        "file": "cmd/newpress/snippet_maintenance.go",
+        "line": 132,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of allowed is never used",
+        "test": false,
+        "sha256": "ca65167ac781c2265a4d13a034d13f70b40ef3fe1d2a8a1a5f4fc987f376dd49",
+        "note": "命令动作分支均重新指定允许的标志。前置空映射多余。"
+      },
+      {
+        "file": "internal/audit/ledger_test.go",
+        "line": 240,
+        "column": 2,
+        "rule": "SA9003",
+        "message": "empty branch",
+        "test": true,
+        "sha256": "42c23b614cbd8786fb9f163128428b9c997296a8816738889e57220b7069156f",
+        "note": "测试含空条件块，归入断言可读性检查。"
+      },
+      {
+        "file": "internal/content/snapshot_metadata_test.go",
+        "line": 19,
+        "column": 15,
+        "rule": "SA5008",
+        "message": "should encoding/json ignore this field or name it \"-\"? Either use `json:\"-\"` to ignore the field or use `json:\"'-',omitempty\"` to specify \"-\" as the name",
+        "test": true,
+        "sha256": "343935a222860e3ad1631bd75f39db398b0442653c385b8ec5f76e179accc3b0",
+        "note": "测试结构标签触发歧义提示，核对 JSON 边界夹具。"
+      },
+      {
+        "file": "internal/content/snippet_file_maintenance.go",
+        "line": 62,
+        "column": 50,
+        "rule": "SA4003",
+        "message": "no value of type int64 is greater than math.MaxInt64",
+        "test": false,
+        "sha256": "62d71ca5e9ecc349b7a4f887ac1c4e5cbb1f2ae20be3c86ff942d65e8c3d9c6a",
+        "note": "int64 与 MaxInt64 的上限比较。等于上限可触发保护，超出部分在类型上不可达。"
+      },
+      {
+        "file": "internal/content/snippet_file_maintenance.go",
+        "line": 315,
+        "column": 48,
+        "rule": "SA4003",
+        "message": "no value of type int64 is greater than math.MaxInt64",
+        "test": false,
+        "sha256": "62d71ca5e9ecc349b7a4f887ac1c4e5cbb1f2ae20be3c86ff942d65e8c3d9c6a",
+        "note": "int64 与 MaxInt64 的上限比较。等于上限可触发保护，超出部分在类型上不可达。"
+      },
+      {
+        "file": "internal/content/snippet_file_maintenance_storage.go",
+        "line": 58,
+        "column": 37,
+        "rule": "SA4003",
+        "message": "no value of type int64 is greater than math.MaxInt64",
+        "test": false,
+        "sha256": "524c959e50dfed45f44303a5e806cc0c9a100fda3a85494ee40e7010adb13d1c",
+        "note": "int64 与 MaxInt64 的上限比较。等于上限可触发保护，超出部分在类型上不可达。"
+      },
+      {
+        "file": "internal/content/snippet_file_maintenance_storage.go",
+        "line": 69,
+        "column": 42,
+        "rule": "SA4003",
+        "message": "no value of type int64 is greater than math.MaxInt64",
+        "test": false,
+        "sha256": "524c959e50dfed45f44303a5e806cc0c9a100fda3a85494ee40e7010adb13d1c",
+        "note": "int64 与 MaxInt64 的上限比较。等于上限可触发保护，超出部分在类型上不可达。"
+      },
+      {
+        "file": "internal/content/snippet_file_maintenance_storage.go",
+        "line": 266,
+        "column": 42,
+        "rule": "SA4003",
+        "message": "no value of type int64 is greater than math.MaxInt64",
+        "test": false,
+        "sha256": "524c959e50dfed45f44303a5e806cc0c9a100fda3a85494ee40e7010adb13d1c",
+        "note": "int64 与 MaxInt64 的上限比较。等于上限可触发保护，超出部分在类型上不可达。"
+      },
+      {
+        "file": "internal/database/snippet_maintenance_types.go",
+        "line": 398,
+        "column": 5,
+        "rule": "SA4003",
+        "message": "no value of type int64 is greater than math.MaxInt64",
+        "test": false,
+        "sha256": "99d1ab6a983cb258fd9ab94fd9102185ff8fb13baed8c46fa29f99be1516f89e",
+        "note": "int64 与 MaxInt64 的上限比较。等于上限可触发保护，超出部分在类型上不可达。"
+      },
+      {
+        "file": "internal/httpserver/ai_comment_reply.go",
+        "line": 32,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "d6cae985bf68c2f5fc395ead1a184b9c9201d0a8ed6cc5c4ae7879895221a4c2",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/ai_comment_reply.go",
+        "line": 52,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "d6cae985bf68c2f5fc395ead1a184b9c9201d0a8ed6cc5c4ae7879895221a4c2",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/comment_editor_admin.go",
+        "line": 110,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "9a8ddd6a52ea30259f3da7b83e43babfa815e18d62d804954afac15ab3dfe46b",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/comment_editor_admin.go",
+        "line": 231,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "9a8ddd6a52ea30259f3da7b83e43babfa815e18d62d804954afac15ab3dfe46b",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/comment_editor_admin.go",
+        "line": 515,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "9a8ddd6a52ea30259f3da7b83e43babfa815e18d62d804954afac15ab3dfe46b",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/comment_editor_admin.go",
+        "line": 654,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "9a8ddd6a52ea30259f3da7b83e43babfa815e18d62d804954afac15ab3dfe46b",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/comments_admin.go",
+        "line": 257,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "b1a17cc40ef3049d406d82414ab5503068aa95e3e19a2c155661f612b3d75ed8",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/community_output_authority_test.go",
+        "line": 62,
+        "column": 5,
+        "rule": "SA4006",
+        "message": "this value of cookie is never used",
+        "test": true,
+        "sha256": "9e65212bafe0c710425a5800e6698e9b61c9d14b00d8c1f61284de75bab5b4aa",
+        "note": "测试中赋值随后覆盖，建议独立清理。"
+      },
+      {
+        "file": "internal/httpserver/community_output_authority_test.go",
+        "line": 62,
+        "column": 5,
+        "rule": "SA4006",
+        "message": "this value of owner is never used",
+        "test": true,
+        "sha256": "9e65212bafe0c710425a5800e6698e9b61c9d14b00d8c1f61284de75bab5b4aa",
+        "note": "测试中赋值随后覆盖，建议独立清理。"
+      },
+      {
+        "file": "internal/httpserver/content_admin.go",
+        "line": 271,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "2eb165aee98421d4647d4144be09b29bcf3f44a6b2ecb090be1a3d26d038c3ca",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/content_admin_forms.go",
+        "line": 22,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "fdea88a5514943273b52a9bfb1975b2494b883fe4d3167b10bc6380935ec8e25",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/content_api.go",
+        "line": 174,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "ff16a2ba3f8092192e339daccaf84ffcd1d020b13363d5efb55c261cd6ca9af3",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/content_api_submission.go",
+        "line": 75,
+        "column": 99,
+        "rule": "SA4009",
+        "message": "argument principal is overwritten before first use",
+        "test": false,
+        "sha256": "6c01c5b23238df1aacb0eff67e6b351e4e24d04cc0544e47cc5f86368657a277",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/content_autosave.go",
+        "line": 146,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "d1c97e0be998215b90728bc86476cf446fb417165801aaf5d48c313013e0e2fe",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/feedback.go",
+        "line": 652,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of p is never used",
+        "test": false,
+        "sha256": "b413c05508a878fff6c84813dfc1d7cce1ee300e258096178d546ed40aca80e8",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/feedback_write_authority_test.go",
+        "line": 158,
+        "column": 5,
+        "rule": "SA4006",
+        "message": "this value of cookie is never used",
+        "test": true,
+        "sha256": "47d8a57ef8fb4ecd4d2febe532d439c8aba98aa6da4a33cdb061ad46d5db5461",
+        "note": "测试中赋值随后覆盖，建议独立清理。"
+      },
+      {
+        "file": "internal/httpserver/navigation_admin.go",
+        "line": 537,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "0bf54bc2da1f30c843d9d87b16a5961982fcc7d8e99b6f053bce8aec6e81f0c2",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/navigation_api.go",
+        "line": 230,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "a6cfbdac8b477dbb7cbf28b33f67e926467f0da7ed5316243194bb809e4656dc",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/navigation_api.go",
+        "line": 271,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "a6cfbdac8b477dbb7cbf28b33f67e926467f0da7ed5316243194bb809e4656dc",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/navigation_api.go",
+        "line": 324,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "a6cfbdac8b477dbb7cbf28b33f67e926467f0da7ed5316243194bb809e4656dc",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/navigation_api.go",
+        "line": 361,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of principal is never used",
+        "test": false,
+        "sha256": "a6cfbdac8b477dbb7cbf28b33f67e926467f0da7ed5316243194bb809e4656dc",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/registration_codes_test.go",
+        "line": 172,
+        "column": 5,
+        "rule": "SA4000",
+        "message": "identical expressions on the left and right side of the '||' operator",
+        "test": true,
+        "sha256": "7b914a04d5f8bff6699b7931cd5b7d68bf8f289499c09245735b85a5e363c719",
+        "note": "测试中比较同一表达式，归入断言质量检查。"
+      },
+      {
+        "file": "internal/httpserver/registration_lock_bench_test.go",
+        "line": 10,
+        "column": 2,
+        "rule": "SA2001",
+        "message": "empty critical section",
+        "test": true,
+        "sha256": "a24fa63ae85c6f9fc14059af3f7c24cde0cc78be08140026f5feedb7a796096e",
+        "note": "测试使用锁/解锁作为同步边界，静态分析标记空临界区。"
+      },
+      {
+        "file": "internal/httpserver/registration_lock_bench_test.go",
+        "line": 15,
+        "column": 3,
+        "rule": "SA2001",
+        "message": "empty critical section",
+        "test": true,
+        "sha256": "a24fa63ae85c6f9fc14059af3f7c24cde0cc78be08140026f5feedb7a796096e",
+        "note": "测试使用锁/解锁作为同步边界，静态分析标记空临界区。"
+      },
+      {
+        "file": "internal/httpserver/resources_test.go",
+        "line": 76,
+        "column": 5,
+        "rule": "SA4000",
+        "message": "identical expressions on the left and right side of the '||' operator",
+        "test": true,
+        "sha256": "7c2174ea9213949471f2481a473ceb23d761bc0fc10c9a20e63008b29ba99808",
+        "note": "测试中比较同一表达式，归入断言质量检查。"
+      },
+      {
+        "file": "internal/httpserver/tools_navigation_import.go",
+        "line": 115,
+        "column": 103,
+        "rule": "SA4009",
+        "message": "argument principal is overwritten before first use",
+        "test": false,
+        "sha256": "8f11f80e819bba5bd98e2e60b84ee666291e9e5fe84a88073e2980ea0978b850",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/tools_navigation_import.go",
+        "line": 180,
+        "column": 101,
+        "rule": "SA4009",
+        "message": "argument principal is overwritten before first use",
+        "test": false,
+        "sha256": "8f11f80e819bba5bd98e2e60b84ee666291e9e5fe84a88073e2980ea0978b850",
+        "note": "核对读写流程。前置授权调用的拒绝分支生效，后面重新读取当前身份用于实际操作。可清理被覆盖绑定，仍须保留前置授权副作用。"
+      },
+      {
+        "file": "internal/httpserver/updates_extensions.go",
+        "line": 38,
+        "column": 61,
+        "rule": "SA4009",
+        "message": "argument interval is overwritten before first use",
+        "test": false,
+        "sha256": "3a1c0b3c9081eceb1f442f2d200a97d185554da608bf6f6acbb75e0cb782a0b5",
+        "note": "调度时在安装预留锁内重新读取生效间隔。之前传入的参数未使用。"
+      },
+      {
+        "file": "internal/httpserver/wechat_session_test.go",
+        "line": 47,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of newCookie is never used",
+        "test": true,
+        "sha256": "d76f410de8efcbb17da4fa95a39b3d9f07c9ded22f5415dd8f0fcc0997aedccd",
+        "note": "测试中赋值随后覆盖，建议独立清理。"
+      },
+      {
+        "file": "internal/media/image_controlled_bench_test.go",
+        "line": 25,
+        "column": 40,
+        "rule": "SA1019",
+        "message": "runtime.GOROOT has been deprecated since Go 1.24: The root used during the Go build will not be meaningful if the binary is copied to another machine. Use the system path to locate the “go” binary, and use “go env GOROOT” to find its GOROOT. ",
+        "test": true,
+        "sha256": "01f89d2369694b479170f80a93f8b7b15c255c9f16e786d4486becb0b5c949b6",
+        "note": "测试使用已弃用 API。"
+      },
+      {
+        "file": "internal/media/mutation_bench_test.go",
+        "line": 16,
+        "column": 4,
+        "rule": "SA2001",
+        "message": "empty critical section",
+        "test": true,
+        "sha256": "7e5b0a59adc4f9894075700133a0f9bd78ccb34db8d8ce6ba0c05d59beee4b30",
+        "note": "测试使用锁/解锁作为同步边界，静态分析标记空临界区。"
+      },
+      {
+        "file": "internal/media/upload_staging_test.go",
+        "line": 39,
+        "column": 30,
+        "rule": "SA1012",
+        "message": "do not pass a nil Context, even if a function permits it; pass context.TODO if you are unsure about which Context to use",
+        "test": true,
+        "sha256": "9633b756d6ba79a68f06aca6b34467e1f2a026e3457a2bb56de8e2f37c2830b6",
+        "note": "测试传入 nil 上下文。"
+      },
+      {
+        "file": "internal/notification/service_test.go",
+        "line": 183,
+        "column": 2,
+        "rule": "SA4006",
+        "message": "this value of job is never used",
+        "test": true,
+        "sha256": "ef32e9ffe00e91936c3e577fe56f42eaa7aa800907624148ec2c3f655c87855f",
+        "note": "测试中赋值随后覆盖，建议独立清理。"
+      },
+      {
+        "file": "internal/packagefs/json_fields_test.go",
+        "line": 219,
+        "column": 16,
+        "rule": "SA5008",
+        "message": "invalid appearance of unknown `\\tag` tag option",
+        "test": true,
+        "sha256": "d2ad67938c43ed2b8cde82107d3de46550418981153d3e366b137613cef82315",
+        "note": "测试结构标签触发歧义提示，核对 JSON 边界夹具。"
+      },
+      {
+        "file": "internal/packagefs/json_fields_test.go",
+        "line": 219,
+        "column": 16,
+        "rule": "SA5008",
+        "message": "malformed `json` tag: invalid character '\\\\' at start of option (expecting Unicode letter or single quote)",
+        "test": true,
+        "sha256": "d2ad67938c43ed2b8cde82107d3de46550418981153d3e366b137613cef82315",
+        "note": "测试结构标签触发歧义提示，核对 JSON 边界夹具。"
+      },
+      {
+        "file": "internal/packagefs/json_fields_test.go",
+        "line": 219,
+        "column": 16,
+        "rule": "SA5008",
+        "message": "malformed `json` tag: invalid character '\\\\' before next option (expecting ',')",
+        "test": true,
+        "sha256": "d2ad67938c43ed2b8cde82107d3de46550418981153d3e366b137613cef82315",
+        "note": "测试结构标签触发歧义提示，核对 JSON 边界夹具。"
+      },
+      {
+        "file": "internal/plugin/projection_context_bench_test.go",
+        "line": 8,
+        "column": 2,
+        "rule": "SA2001",
+        "message": "empty critical section",
+        "test": true,
+        "sha256": "200f52146c4c3fbe9106a3cb4d716e5e1bdb6fb735546c7a581bcb0c5fa3191b",
+        "note": "测试使用锁/解锁作为同步边界，静态分析标记空临界区。"
+      },
+      {
+        "file": "internal/plugin/projection_context_bench_test.go",
+        "line": 13,
+        "column": 3,
+        "rule": "SA2001",
+        "message": "empty critical section",
+        "test": true,
+        "sha256": "200f52146c4c3fbe9106a3cb4d716e5e1bdb6fb735546c7a581bcb0c5fa3191b",
+        "note": "测试使用锁/解锁作为同步边界，静态分析标记空临界区。"
+      },
+      {
+        "file": "internal/plugin/runtime_test.go",
+        "line": 105,
+        "column": 25,
+        "rule": "SA1012",
+        "message": "do not pass a nil Context, even if a function permits it; pass context.TODO if you are unsure about which Context to use",
+        "test": true,
+        "sha256": "e0695e691e3e7d8a572f9b12cec4c6ac9233b4ccb95f316040a738d35f1eeaf7",
+        "note": "测试传入 nil 上下文。"
+      },
+      {
+        "file": "internal/settingswrite/lock_bench_test.go",
+        "line": 14,
+        "column": 4,
+        "rule": "SA2001",
+        "message": "empty critical section",
+        "test": true,
+        "sha256": "baf55c879f25d3a2d5cdaf559f153e8bc5530dca49bd0063f3cb960fa2b39421",
+        "note": "测试使用锁/解锁作为同步边界，静态分析标记空临界区。"
+      },
+      {
+        "file": "internal/settingswrite/lock_bench_test.go",
+        "line": 20,
+        "column": 3,
+        "rule": "SA2001",
+        "message": "empty critical section",
+        "test": true,
+        "sha256": "baf55c879f25d3a2d5cdaf559f153e8bc5530dca49bd0063f3cb960fa2b39421",
+        "note": "测试使用锁/解锁作为同步边界，静态分析标记空临界区。"
+      },
+      {
+        "file": "internal/settingswrite/lock_test.go",
+        "line": 71,
+        "column": 5,
+        "rule": "SA2001",
+        "message": "empty critical section",
+        "test": true,
+        "sha256": "a519e222edeaecd2ecc0f171f61b06f6587d6259a814e4833ef827de1b39156d",
+        "note": "测试使用锁/解锁作为同步边界，静态分析标记空临界区。"
+      },
+      {
+        "file": "internal/virtualcurrency/file_store.go",
+        "line": 247,
+        "column": 5,
+        "rule": "SA4003",
+        "message": "no value of type int64 is greater than math.MaxInt64",
+        "test": false,
+        "sha256": "916c4cf5a35ebfc3b5f2d783742a17b1ed4874cd28290a0e81bc062149decbbf",
+        "note": "int64 与 MaxInt64 的上限比较。等于上限可触发保护，超出部分在类型上不可达。"
+      },
+      {
+        "file": "internal/virtualcurrency/file_store.go",
+        "line": 247,
+        "column": 44,
+        "rule": "SA4003",
+        "message": "no value of type int64 is greater than math.MaxInt64",
+        "test": false,
+        "sha256": "916c4cf5a35ebfc3b5f2d783742a17b1ed4874cd28290a0e81bc062149decbbf",
+        "note": "int64 与 MaxInt64 的上限比较。等于上限可触发保护，超出部分在类型上不可达。"
+      },
+      {
+        "file": "internal/virtualcurrency/file_store.go",
+        "line": 314,
+        "column": 45,
+        "rule": "SA4003",
+        "message": "no value of type int64 is greater than math.MaxInt64",
+        "test": false,
+        "sha256": "916c4cf5a35ebfc3b5f2d783742a17b1ed4874cd28290a0e81bc062149decbbf",
+        "note": "int64 与 MaxInt64 的上限比较。等于上限可触发保护，超出部分在类型上不可达。"
+      },
+      {
+        "file": "internal/virtualcurrency/spending.go",
+        "line": 137,
+        "column": 5,
+        "rule": "SA4003",
+        "message": "no value of type int64 is greater than math.MaxInt64",
+        "test": false,
+        "sha256": "13f6f37c591432225110bccf6b63a6866a90c36c0549e370869dce3f84c67e22",
+        "note": "int64 与 MaxInt64 的上限比较。等于上限可触发保护，超出部分在类型上不可达。"
+      },
+      {
+        "file": "internal/virtualcurrency/spending.go",
+        "line": 137,
+        "column": 44,
+        "rule": "SA4003",
+        "message": "no value of type int64 is greater than math.MaxInt64",
+        "test": false,
+        "sha256": "13f6f37c591432225110bccf6b63a6866a90c36c0549e370869dce3f84c67e22",
+        "note": "int64 与 MaxInt64 的上限比较。等于上限可触发保护，超出部分在类型上不可达。"
+      }
+    ]
+  }
+}

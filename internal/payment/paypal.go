@@ -7,37 +7,61 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 type paypal struct{ *client }
 
-func (p *paypal) token(ctx context.Context) (string, error) {
+// One operation owns this token, including any nested verification/query. It
+// never persists on a shared provider or crosses a later public API call.
+type paypalOperation struct {
+	*paypal
+	accessToken string
+	validUntil  time.Time
+}
+
+func (p *paypalOperation) token(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	started := time.Now()
+	if p.accessToken != "" && started.Before(p.validUntil) {
+		return p.accessToken, nil
+	}
 	h := http.Header{"Authorization": {"Basic " + base64.StdEncoding.EncodeToString([]byte(p.config.AppID+":"+p.config.Secret))}}
 	b, _, e := p.do(ctx, http.MethodPost, p.endpoint+"/v1/oauth2/token", "application/x-www-form-urlencoded", []byte("grant_type=client_credentials"), h)
 	if e != nil {
 		return "", e
 	}
 	var d struct {
-		Token string `json:"access_token"`
-		Type  string `json:"token_type"`
+		Token     string `json:"access_token"`
+		Type      string `json:"token_type"`
+		ExpiresIn int64  `json:"expires_in"`
 	}
 	if decode(b, &d) != nil || d.Token == "" || !strings.EqualFold(d.Type, "Bearer") {
 		return "", ErrResponse
 	}
+	// Missing, implausible or nearly elapsed lifetimes retain the original
+	// single-request behavior. Bound before converting to avoid duration overflow.
+	p.accessToken, p.validUntil = "", time.Time{}
+	if d.ExpiresIn > 5 && d.ExpiresIn <= 24*60*60 {
+		p.accessToken = d.Token
+		p.validUntil = started.Add(time.Duration(d.ExpiresIn-5) * time.Second)
+	}
 	return d.Token, nil
 }
-func (p *paypal) call(ctx context.Context, method, path string, data any, idempotency string) ([]byte, error) {
+func (p *paypalOperation) call(ctx context.Context, method, path string, data any, idempotency string) ([]byte, error) {
 	var body []byte
 	if data != nil {
 		body = jsonBytes(data)
 	}
 	return p.callRaw(ctx, method, path, body, idempotency)
 }
-func (p *paypal) callRaw(ctx context.Context, method, path string, body []byte, idempotency string) ([]byte, error) {
+func (p *paypalOperation) callRaw(ctx context.Context, method, path string, body []byte, idempotency string) ([]byte, error) {
 	return p.callChecked(ctx, method, path, body, idempotency, nil)
 }
 
-func (p *paypal) callChecked(ctx context.Context, method, path string, body []byte, idempotency string, check func() error) ([]byte, error) {
+func (p *paypalOperation) callChecked(ctx context.Context, method, path string, body []byte, idempotency string, check func() error) ([]byte, error) {
 	token, e := p.token(ctx)
 	if e != nil {
 		return nil, e
@@ -55,6 +79,10 @@ func (p *paypal) callChecked(ctx context.Context, method, path string, body []by
 	return b, e
 }
 func (p *paypal) Create(ctx context.Context, r Request) (Checkout, error) {
+	return (&paypalOperation{paypal: p}).create(ctx, r)
+}
+
+func (p *paypalOperation) create(ctx context.Context, r Request) (Checkout, error) {
 	if e := p.valid(r); e != nil {
 		return Checkout{}, e
 	}
@@ -120,14 +148,25 @@ type paypalOrder struct {
 }
 
 func (p *paypal) Query(ctx context.Context, id, orderID string) (Notification, error) {
-	return p.query(ctx, id, orderID, true)
+	return (&paypalOperation{paypal: p}).query(ctx, id, orderID, true)
 }
 
 func (p *paypal) Inspect(ctx context.Context, id, orderID string) (Notification, error) {
-	return p.query(ctx, id, orderID, false)
+	return (&paypalOperation{paypal: p}).query(ctx, id, orderID, false)
 }
 
-func (p *paypal) query(ctx context.Context, id, orderID string, capture bool) (Notification, error) {
+func (p *paypal) orderResponse(body []byte, id, orderID string) (paypalOrder, error) {
+	// Every provider response is a complete, independent snapshot. Reusing a
+	// decoded order (including its purchase_units backing array) lets omitted
+	// or null fields retain values from before a capture.
+	var order paypalOrder
+	if decode(body, &order) != nil || order.ID != id || order.Intent != "CAPTURE" || len(order.Units) != 1 || order.Units[0].CustomID != orderID || order.Units[0].Payee.Merchant != p.config.MerchantID {
+		return paypalOrder{}, ErrResponse
+	}
+	return order, nil
+}
+
+func (p *paypalOperation) query(ctx context.Context, id, orderID string, capture bool) (Notification, error) {
 	if err := ctx.Err(); err != nil {
 		return Notification{}, err
 	}
@@ -139,9 +178,9 @@ func (p *paypal) query(ctx context.Context, id, orderID string, capture bool) (N
 	if e != nil {
 		return Notification{}, e
 	}
-	var d paypalOrder
-	if decode(b, &d) != nil || d.ID != id || d.Intent != "CAPTURE" || len(d.Units) != 1 || d.Units[0].CustomID != orderID || d.Units[0].Payee.Merchant != p.config.MerchantID {
-		return Notification{}, ErrResponse
+	d, e := p.orderResponse(b, id, orderID)
+	if e != nil {
+		return Notification{}, e
 	}
 	if d.Status == "APPROVED" && capture {
 		amount, err := ParseAmount(d.Units[0].Amount.Value, d.Units[0].Amount.Currency)
@@ -161,8 +200,9 @@ func (p *paypal) query(ctx context.Context, id, orderID string, capture bool) (N
 		if e != nil {
 			return Notification{}, e
 		}
-		if decode(b, &d) != nil || d.ID != id || len(d.Units) != 1 || d.Units[0].CustomID != orderID || d.Units[0].Payee.Merchant != p.config.MerchantID {
-			return Notification{}, ErrResponse
+		d, e = p.orderResponse(b, id, orderID)
+		if e != nil {
+			return Notification{}, e
 		}
 	}
 	unit := d.Units[0]
@@ -191,14 +231,14 @@ func (p *paypal) query(ctx context.Context, id, orderID string, capture bool) (N
 	return n, nil
 }
 func (p *paypal) Verify(ctx context.Context, h http.Header, b []byte) (Notification, error) {
-	return p.verify(ctx, h, b, true)
+	return (&paypalOperation{paypal: p}).verify(ctx, h, b, true)
 }
 
 func (p *paypal) InspectNotification(ctx context.Context, h http.Header, b []byte) (Notification, error) {
-	return p.verify(ctx, h, b, false)
+	return (&paypalOperation{paypal: p}).verify(ctx, h, b, false)
 }
 
-func (p *paypal) verify(ctx context.Context, h http.Header, b []byte, capture bool) (Notification, error) {
+func (p *paypalOperation) verify(ctx context.Context, h http.Header, b []byte, capture bool) (Notification, error) {
 	var event struct {
 		ID       string          `json:"id"`
 		Type     string          `json:"event_type"`
@@ -248,7 +288,7 @@ func (p *paypal) verify(ctx context.Context, h http.Header, b []byte, capture bo
 		if decode(event.Resource, &cap) != nil || cap.ID == "" || cap.Status != "COMPLETED" || cap.Payee.Merchant != p.config.MerchantID || cap.CustomID == "" || cap.Supplementary.IDs.Order == "" {
 			return n, ErrResponse
 		}
-		n, e = p.Inspect(ctx, cap.Supplementary.IDs.Order, cap.CustomID)
+		n, e = p.query(ctx, cap.Supplementary.IDs.Order, cap.CustomID, false)
 		if e == nil && (n.TransactionID != cap.ID || n.Status != Paid) {
 			return Notification{}, ErrResponse
 		}

@@ -52,7 +52,7 @@ func (store *FileStore) persistActivitiesContextLocked(ctx context.Context, item
 		return err
 	}
 	if store.path == "" {
-		return ctx.Err()
+		return CheckWriteAuthorization(ctx)
 	}
 	document := fileDocument{
 		Schema: fileSchema, Kind: fileKind, NextID: nextID, UpdatedAt: updatedAt,
@@ -80,7 +80,7 @@ func (store *FileStore) persistActivitiesContextLocked(ctx context.Context, item
 	if encoded.Len() > maxFileBytes {
 		return errors.New("comment document exceeds size limit")
 	}
-	if err := ctx.Err(); err != nil {
+	if err := CheckWriteAuthorization(ctx); err != nil {
 		return err
 	}
 	// From the audit/file commit boundary onward, finish publishing the same
@@ -90,8 +90,17 @@ func (store *FileStore) persistActivitiesContextLocked(ctx context.Context, item
 	if store.audit == nil || event == nil {
 		return write()
 	}
-	if _, err := store.audit.ApplyFile(audit.FactComments, *event, payload, store.path, write); err != nil {
-		store.auditFault = err
+	var check func() error
+	if guard, _ := ctx.Value(writeAuthorizationKey{}).(func(context.Context) error); guard != nil {
+		check = func() error {
+			return CheckWriteAuthorization(ctx)
+		}
+	}
+	if _, err := store.audit.ApplyFileCheckedContext(ctx, audit.FactComments, *event, payload, store.path, check, write); err != nil {
+		var protocolErr *audit.ApplyError
+		if errors.As(err, &protocolErr) {
+			store.auditFault = err
+		}
 		return err
 	}
 	return nil

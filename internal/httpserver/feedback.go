@@ -153,18 +153,22 @@ func (s *Server) adminFeatures(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	feedbackNoStore(w)
+	versions := make(map[string]int64)
+	linkVersions := make(map[string]int64)
+	access := s.featureCatalogReadAccess(r, versions, linkVersions)
 	q, ok := s.strictAPIQuery(w, r, map[string]bool{"edit": true})
 	if !ok {
 		return
 	}
-	v := featureAdminView{UnavailableReason: s.pageUnavailableReason("feedback"), LinksUnavailableReason: s.pageUnavailableReason("links")}
+	v := featureAdminView{UnavailableReason: s.pageUnavailableReason(r.Context(), "feedback"), LinksUnavailableReason: s.pageUnavailableReason(r.Context(), "links")}
 	v.Available, v.LinksAvailable = v.UnavailableReason == "", v.LinksUnavailableReason == ""
 	boards, e := s.feedback.List(r.Context())
 	if e != nil {
-		s.feedbackError(w, r, e)
+		s.feedbackReadError(w, r, e)
 		return
 	}
 	for _, b := range boards {
+		versions[b.Slug] = b.Version
 		v.Boards = append(v.Boards, boardCard(b))
 	}
 	if q.Get("edit") == "" {
@@ -178,11 +182,12 @@ func (s *Server) adminFeatures(w http.ResponseWriter, r *http.Request) {
 		}
 		links, err := s.linkPages.List(r.Context())
 		if err != nil {
-			s.linkError(w, r, err)
+			s.linkPageReadError(w, r, err)
 			return
 		}
 		v.LinkCount = len(links)
 		for _, b := range links {
+			linkVersions[b.Slug] = b.Version
 			v.Pages = append(v.Pages, featurePageView{
 				Name: b.Settings.Name, Description: b.Settings.Description, URL: "/links/" + b.Slug + "/",
 				EditURL: "/admin/features/links/?edit=" + b.Slug, Kind: "links", KindLabel: "友链页面", Icon: "globe-2",
@@ -200,9 +205,16 @@ func (s *Server) adminFeatures(w http.ResponseWriter, r *http.Request) {
 		v.Creating = edit == "new"
 		v.Current = feedback.Board{Settings: feedback.Defaults()}
 		if !v.Creating {
-			v.Current, e = s.feedback.Get(r.Context(), edit)
-			if e != nil {
-				s.feedbackError(w, r, e)
+			// The configuration form needs only settings and version, already
+			// present in the directory headers. Do not load private discussions.
+			for _, b := range boards {
+				if b.Slug == edit {
+					v.Current = b
+					break
+				}
+			}
+			if v.Current.Slug == "" {
+				s.feedbackReadError(w, r, feedback.ErrNotFound)
 				return
 			}
 		}
@@ -210,7 +222,7 @@ func (s *Server) adminFeatures(w http.ResponseWriter, r *http.Request) {
 		if s.auth.PersistentUsers() {
 			roles, e = s.auth.ListRoles(r.Context())
 			if e != nil {
-				s.feedbackError(w, r, e)
+				s.feedbackReadError(w, r, e)
 				return
 			}
 		}
@@ -250,9 +262,9 @@ func (s *Server) adminFeatures(w http.ResponseWriter, r *http.Request) {
 	data.BodyClass = "is-admin is-admin-features"
 	data.Admin = s.adminView("features", p, readOnly)
 	data.Features = v
-	s.render(w, 200, "admin-features", data)
+	s.renderFeedbackRead(w, r, "admin-features", data, access)
 }
-func (s *Server) feedbackProjection(r *http.Request) (feedbackPageView, error) {
+func (s *Server) feedbackProjectionSnapshot(r *http.Request, versions map[string]int64) (feedbackPageView, error) {
 	p, authenticated := s.currentAdmin(r)
 	a := feedback.Actor{}
 	if authenticated {
@@ -290,6 +302,7 @@ func (s *Server) feedbackProjection(r *http.Request) (feedbackPageView, error) {
 		}
 		for _, b := range boards {
 			if feedback.Can(b, a, "read") {
+				versions[b.Slug] = b.Version
 				v.Boards = append(v.Boards, boardCard(b))
 			}
 		}
@@ -302,6 +315,7 @@ func (s *Server) feedbackProjection(r *http.Request) (feedbackPageView, error) {
 	if e != nil {
 		return v, e
 	}
+	versions[b.Slug] = b.Version
 	if !b.Settings.Enabled && !a.Admin {
 		return v, feedback.ErrNotFound
 	}
@@ -489,19 +503,9 @@ func (s *Server) feedbackPage(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, 404, "当前主题未提供这个功能页面")
 		return
 	}
-	v, e := s.feedbackProjection(r)
+	v, access, e := s.feedbackProjection(r)
 	if e != nil {
-		status := 503
-		if errors.Is(e, feedback.ErrNotFound) {
-			status = 404
-		}
-		if errors.Is(e, feedback.ErrForbidden) {
-			status = 403
-		}
-		if errors.Is(e, feedback.ErrInvalid) {
-			status = 400
-		}
-		s.renderError(w, status, "板块暂不可用，请检查地址或登录后重试。")
+		s.feedbackReadError(w, r, e)
 		return
 	}
 	title, description, canonical := "建议与反馈", "参与讨论，关注每一个改变。", "/feedback/"
@@ -517,20 +521,20 @@ func (s *Server) feedbackPage(w http.ResponseWriter, r *http.Request) {
 	// These pages are personalized and can contain confidential reports.
 	data.Site.Robots = "noindex, nofollow, noarchive"
 	w.Header().Set("X-Robots-Tag", data.Site.Robots)
-	s.render(w, 200, "feedback", data)
+	s.renderFeedbackRead(w, r, "feedback", data, access)
 }
 func (s *Server) feedbackAPI(w http.ResponseWriter, r *http.Request) {
 	feedbackNoStore(w)
-	v, e := s.feedbackProjection(r)
+	v, access, e := s.feedbackProjection(r)
 	if e != nil {
-		s.feedbackError(w, r, e)
+		s.feedbackReadError(w, r, e)
 		return
 	}
-	writeJSON(w, 200, v)
+	writePrivateJSON(w, r, http.StatusOK, v, nil, access, func(err error) { s.feedbackReadError(w, r, err) })
 }
 func (s *Server) feedbackWrite(w http.ResponseWriter, r *http.Request) {
 	feedbackNoStore(w)
-	p, ok := s.socialPrincipal(w, r, true)
+	_, ok := s.socialPrincipal(w, r, true)
 	if !ok {
 		return
 	}
@@ -545,19 +549,24 @@ func (s *Server) feedbackWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cmd := input.Command
-	if allowed, retry := s.accessRate.allow("feedback:"+strconv.FormatInt(p.UserID, 10), 90, time.Now()); !allowed {
+	a, e := s.feedbackWriteActor(r.Context(), r)
+	if e != nil {
+		s.feedbackWriteError(w, r, e)
+		return
+	}
+	if allowed, retry := s.accessRate.allow("feedback:"+strconv.FormatInt(a.ID, 10), 90, time.Now()); !allowed {
 		w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
 		s.writeAPIError(w, r, 429, "feedback.rate_limited", "操作过于频繁，请稍后重试。", nil)
 		return
 	}
 	if cmd.Settings != nil {
-		if !p.Can(auth.CapabilitySettingsManage) {
+		if !a.Admin {
 			s.feedbackError(w, r, feedback.ErrForbidden)
 			return
 		}
 		roles, e := s.auth.ListRoles(r.Context())
 		if e != nil {
-			s.feedbackError(w, r, e)
+			s.feedbackWriteError(w, r, e)
 			return
 		}
 		valid := map[string]bool{"guest": true}
@@ -576,49 +585,59 @@ func (s *Server) feedbackWrite(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	result, e := s.feedback.Apply(ctx, r.PathValue("board"), feedbackActor(p), cmd, time.Now().UTC())
+	ctx = s.feedbackWriteContext(ctx, r)
+	result, e := s.feedback.Apply(ctx, r.PathValue("board"), a, cmd, time.Now().UTC())
 	if e != nil {
-		s.feedbackError(w, r, e)
+		s.feedbackWriteError(w, r, e)
 		return
 	}
-	replyPage := 0
-	if result.ReplyID > 0 {
-		b, e := s.feedback.Get(ctx, result.Slug)
+	var b feedback.Board
+	if result.ReplyID > 0 || cmd.Action == "vote" {
+		b, e = s.feedback.Get(ctx, result.Slug)
 		if e != nil {
-			s.feedbackError(w, r, e)
+			s.feedbackWriteError(w, r, e)
 			return
 		}
-		a := feedbackActor(p)
-		count := 0
-		for _, item := range b.Items {
-			if item.ID != result.ItemID {
-				continue
-			}
-			for _, reply := range item.Replies {
-				if !reply.Hidden || feedback.Can(b, a, "moderate") {
-					count++
-				}
-				if reply.ID == result.ReplyID {
-					replyPage = max(1, (count+29)/30)
-					break
-				}
-			}
+		// Resolve after the response's additional storage read so revoked
+		// authority cannot expose hidden replies or vote counts.
+		a, e = s.feedbackWriteActor(ctx, r)
+		if e != nil {
+			s.feedbackWriteError(w, r, e)
+			return
 		}
 	}
-	votes := 0
-	voted := false
-	if cmd.Action == "vote" {
-		b, e := s.feedback.Get(ctx, result.Slug)
-		if e != nil {
-			s.feedbackError(w, r, e)
-			return
-		}
+	replyPage, votes, voted := 0, 0, false
+	if result.ReplyID > 0 || cmd.Action == "vote" {
+		found := false
 		for _, item := range b.Items {
-			if item.ID == result.ItemID {
-				votes = len(item.Votes)
-				voted = slices.Contains(item.Votes, p.UserID)
-				break
+			if item.ID != result.ItemID || !feedback.CanSee(b, a, item) {
+				continue
 			}
+			found = true
+			if cmd.Action == "vote" {
+				votes = len(item.Votes)
+				voted = slices.Contains(item.Votes, a.ID)
+			}
+			if result.ReplyID > 0 {
+				count, moderate := 0, feedback.Can(b, a, "moderate")
+				for _, reply := range item.Replies {
+					visible := !reply.Hidden || moderate
+					if visible {
+						count++
+					}
+					if reply.ID == result.ReplyID {
+						if visible {
+							replyPage = max(1, (count+29)/30)
+						}
+						break
+					}
+				}
+			}
+			break
+		}
+		if !found {
+			s.feedbackError(w, r, feedback.ErrNotFound)
+			return
 		}
 	}
 	writeJSON(w, 200, struct {
@@ -639,7 +658,7 @@ func (s *Server) feedbackExport(w http.ResponseWriter, r *http.Request) {
 	}
 	b, e := s.feedback.Get(r.Context(), r.PathValue("board"))
 	if e != nil {
-		s.feedbackError(w, r, e)
+		s.feedbackExportError(w, r, e)
 		return
 	}
 	r, ok = s.freshSessionRequest(w, r)
@@ -657,9 +676,7 @@ func (s *Server) feedbackExport(w http.ResponseWriter, r *http.Request) {
 	}
 	access := func() error { return s.feedbackExportAccess(r, b.Slug) }
 	if e = access(); e != nil {
-		if !s.privateReadAuthError(w, r, e) {
-			s.feedbackError(w, r, e)
-		}
+		s.feedbackExportError(w, r, e)
 		return
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")

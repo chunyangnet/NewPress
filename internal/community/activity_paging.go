@@ -7,12 +7,11 @@ import (
 )
 
 func (s *FileStore) PendingActivityAfter(ctx context.Context, now time.Time, limit int, after string) ([]activity.Event, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return nil, err
 	}
-	if err := s.unchanged(); err != nil {
+	defer s.mu.RUnlock()
+	if err := s.unchanged(ctx); err != nil {
 		return nil, err
 	}
 	var page []activity.Event

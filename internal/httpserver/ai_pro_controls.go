@@ -58,15 +58,15 @@ func (s *Server) proContentBatch(w http.ResponseWriter, r *http.Request, p auth.
 		s.renderError(w, 403, "当前账号不能使用批量 AI 处理")
 		return
 	}
-	state, ok := s.automationState()
+	state, ok := s.automationStateContext(r.Context())
 	if !ok {
 		s.renderError(w, 404, "请启用插件和 AI 助手")
 		return
 	}
-	rules := s.defaultProRules(state.Rules, s.aiSettings.Snapshot())
+	rules := s.defaultProRules(state.Rules, s.aiSettingsSnapshotContext(r.Context()))
 	rules.Author = p.Username
 	rules.UserID = p.UserID
-	if _, err := s.aiSettings.Resolve(aieditor.Connection{ProviderID: rules.Provider, Model: rules.Model}, true); err != nil {
+	if _, err := s.aiSettings.ResolveContext(r.Context(), aieditor.Connection{ProviderID: rules.Provider, Model: rules.Model}, true); err != nil {
 		s.queueError(w, aijobs.ErrModel)
 		return
 	}
@@ -88,7 +88,7 @@ func (s *Server) proContentBatch(w http.ResponseWriter, r *http.Request, p auth.
 			jobs = append(jobs, contentWork(post, rules, "enrich"))
 		}
 	}
-	if err := s.aiJobs.AddWork(state.Epoch, jobs, time.Now()); err != nil {
+	if err := s.aiJobs.AddWorkContext(r.Context(), state.Epoch, jobs, time.Now()); err != nil {
 		s.queueError(w, err)
 		return
 	}
@@ -103,7 +103,7 @@ func (s *Server) proRulesForm(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, 403, "当前账号不能配置自动化")
 		return
 	}
-	st, ok := s.automationState()
+	st, ok := s.automationStateContext(r.Context())
 	if !ok {
 		s.renderError(w, 404, "插件未启用")
 		return
@@ -122,7 +122,7 @@ func (s *Server) proRulesForm(w http.ResponseWriter, r *http.Request) {
 	action := get("action")
 	epoch := st.Epoch
 	if action == "pause-schedule" || action == "resume-schedule" {
-		if err := s.aiJobs.PauseSchedule(epoch, get("id"), action == "pause-schedule"); err != nil {
+		if err := s.aiJobs.PauseScheduleContext(r.Context(), epoch, get("id"), action == "pause-schedule"); err != nil {
 			s.queueError(w, err)
 			return
 		}
@@ -130,7 +130,7 @@ func (s *Server) proRulesForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == "unschedule" {
-		if err := s.aiJobs.Schedule(epoch, aijobs.Schedule{ID: get("id")}, true); err != nil {
+		if err := s.aiJobs.ScheduleContext(r.Context(), epoch, aijobs.Schedule{ID: get("id")}, true); err != nil {
 			s.queueError(w, err)
 			return
 		}
@@ -138,7 +138,7 @@ func (s *Server) proRulesForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	provider, model, _ := strings.Cut(get("model"), ":")
-	if _, err := s.aiSettings.Resolve(aieditor.Connection{ProviderID: provider, Model: model}, true); err != nil {
+	if _, err := s.aiSettings.ResolveContext(r.Context(), aieditor.Connection{ProviderID: provider, Model: model}, true); err != nil {
 		s.queueError(w, aijobs.ErrModel)
 		return
 	}
@@ -185,7 +185,7 @@ func (s *Server) proRulesForm(w http.ResponseWriter, r *http.Request) {
 			s.renderError(w, 422, "请先配置 NEWPRESS_AI_SEARCH_TOKEN 搜索凭据")
 			return
 		}
-		err = s.aiJobs.Schedule(epoch, aijobs.Schedule{Strategy: aijobs.Strategy{Style: get("style"), Search: get("search") == "on", Links: get("links") == "on", Images: n("images"), Ahead: n("ahead")}, ID: get("key"), Brief: get("brief"), Author: p.Username, UserID: p.UserID, Provider: provider, Model: model, Language: lang, CategoryID: category, Hours: n("hours"), Remaining: n("limit"), Next: start, Destination: get("destination")}, false)
+		err = s.aiJobs.ScheduleContext(r.Context(), epoch, aijobs.Schedule{Strategy: aijobs.Strategy{Style: get("style"), Search: get("search") == "on", Links: get("links") == "on", Images: n("images"), Ahead: n("ahead")}, ID: get("key"), Brief: get("brief"), Author: p.Username, UserID: p.UserID, Provider: provider, Model: model, Language: lang, CategoryID: category, Hours: n("hours"), Remaining: n("limit"), Next: start, Destination: get("destination")}, false)
 	case "rules":
 		on := func(k string) bool { return get(k) == "on" }
 		version, e := strconv.ParseInt(get("version"), 10, 64)
@@ -198,7 +198,7 @@ func (s *Server) proRulesForm(w http.ResponseWriter, r *http.Request) {
 			s.renderError(w, 403, "当前账号缺少所选操作的权限")
 			return
 		}
-		err = s.aiJobs.SaveRules(epoch, rules)
+		err = s.aiJobs.SaveRulesContext(r.Context(), epoch, rules)
 	default:
 		err = aijobs.ErrInvalid
 	}
@@ -217,7 +217,7 @@ func (s *Server) proParagraph(w http.ResponseWriter, r *http.Request) {
 		s.writeAPIError(w, r, 403, "ai.origin", "请从本站编辑器操作", nil)
 		return
 	}
-	lease, err := s.aiProMaxLease()
+	lease, err := s.aiProMaxLeaseContext(r.Context())
 	if err != nil {
 		s.writeAPIError(w, r, 404, "ai.inactive", "插件未启用", nil)
 		return
@@ -234,7 +234,7 @@ func (s *Server) proParagraph(w http.ResponseWriter, r *http.Request) {
 		s.writeAPIError(w, r, 422, "ai.selection", "请选择 1 到 8000 字并指定输出语言", nil)
 		return
 	}
-	st, err := s.aiJobs.Snapshot()
+	st, err := s.aiJobs.SnapshotContext(r.Context())
 	if !s.recheckAIEditorTool(w, r, lease) {
 		return
 	}
@@ -242,7 +242,7 @@ func (s *Server) proParagraph(w http.ResponseWriter, r *http.Request) {
 		s.queueError(w, err)
 		return
 	}
-	rules := s.defaultProRules(st.Rules, s.aiSettings.Snapshot())
+	rules := s.defaultProRules(st.Rules, s.aiSettingsSnapshotContext(r.Context()))
 	if in.Model != "" {
 		var ok bool
 		rules.Provider, rules.Model, ok = strings.Cut(in.Model, ":")

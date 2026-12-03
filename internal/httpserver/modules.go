@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -32,7 +33,11 @@ func (m *moduleMux) Handle(pattern string, handler http.Handler) {
 	id := module.Owner(pattern)
 	m.server.moduleRoutes = append(m.server.moduleRoutes, moduleRoute{pattern, id})
 	m.ServeMux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !m.server.moduleEnabled(id) {
+		enabled, err := m.server.siteSettings.ModuleEnabledContext(r.Context(), id)
+		if err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		if !enabled {
 			w.Header().Set("Cache-Control", "no-store")
 			if m.server.renderModuleRecovery(w, r, id) {
 				return
@@ -51,6 +56,14 @@ func (m *moduleMux) Handle(pattern string, handler http.Handler) {
 func (v pageView) ModuleEnabled(id string) bool { return module.Allowed(v.ModuleOverrides, id) }
 
 func (s *Server) moduleEnabled(id string) bool { return s.siteSettings.ModuleEnabled(id) }
+
+func (s *Server) moduleEnabledContext(ctx context.Context, id string) bool {
+	enabled, err := s.siteSettings.ModuleEnabledContext(ctx, id)
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	return enabled
+}
 
 type moduleView struct {
 	module.Definition
@@ -131,12 +144,22 @@ func (s *Server) adminModules(w http.ResponseWriter, r *http.Request) {
 	if q.Get("notice") == "saved" {
 		notice = adminNotice{"模块配置已保存。标为「待配置」的模块仍需完成卡片中的服务器配置才能使用。", "success"}
 	}
-	s.renderModules(w, r, 200, p, ro, s.siteSettings.Snapshot(), nil, notice)
+	snapshot, err := s.siteSettings.SnapshotContext(r.Context())
+	if err != nil {
+		s.diagnosticReadError(w, r, err)
+		return
+	}
+	s.renderModules(w, r, 200, p, ro, snapshot, nil, notice)
 }
 func (s *Server) renderModules(w http.ResponseWriter, r *http.Request, status int, p auth.Principal, ro bool, snapshot site.SettingsSnapshot, fields map[string]string, notice adminNotice) {
+	access := func() error { return s.diagnosticPageAccess(r, p, auth.CapabilitySettingsManage) }
+	check := func() bool { return s.recheckDiagnosticPage(w, r, access) }
+	if !check() {
+		return
+	}
 	data := s.baseViewFor(w, "模块中心", "管理站点模块、依赖与扩展入口", "/admin/modules/")
 	data.IsAdmin, data.BodyClass, data.ActiveNav = true, "is-admin is-admin-modules", "account"
-	data.Admin = s.adminView("modules", p, ro)
+	data.Admin = s.adminViewContext(r.Context(), "modules", p, ro)
 	data.Admin.DetailTitle = "模块中心"
 	data.Admin.FieldErrors, data.Admin.Notice, data.Admin.NoticeTone = fields, notice.Message, notice.Tone
 	data.Modules = modulePage{Items: s.moduleCatalog(snapshot.Settings.Modules), Revision: snapshot.Revision}
@@ -155,7 +178,7 @@ func (s *Server) renderModules(w http.ResponseWriter, r *http.Request, status in
 			data.Modules.Switches++
 		}
 	}
-	s.render(w, status, "admin-modules", data)
+	s.renderChecked(w, status, "admin-modules", data, r, check, access)
 }
 func (s *Server) adminModulesSave(w http.ResponseWriter, r *http.Request) {
 	p, ro, ok := s.requireAdminPageCapability(w, r, auth.CapabilitySettingsManage)
@@ -176,14 +199,24 @@ func (s *Server) adminModulesSave(w http.ResponseWriter, r *http.Request) {
 		s.writeAPIError(w, r, 403, "auth.csrf_validation_failed", "CSRF 校验失败", nil)
 		return
 	}
+	r = r.WithContext(s.settingsWriteContext(r, auth.CapabilitySettingsManage, form.Get("csrf_token")))
+	if s.settingsWriteAccessError(w, r, nil) {
+		return
+	}
 	values, err := moduleForm(form)
 	if err != nil {
 		s.writeAPIError(w, r, 400, "request.invalid_form", "模块字段未知、重复或缺失", nil)
 		return
 	}
-	current := s.siteSettings.Snapshot()
+	current, err := s.siteSettings.SnapshotContext(r.Context())
+	if s.settingsWriteAccessError(w, r, err) {
+		return
+	}
 	current.Settings.Modules = values
-	snapshot, fields, err := s.siteSettings.Save(form.Get("revision"), current.Settings)
+	snapshot, fields, err := s.siteSettings.SaveContext(r.Context(), form.Get("revision"), current.Settings)
+	if s.settingsWriteAccessError(w, r, err) {
+		return
+	}
 	if err != nil || len(fields) > 0 {
 		status, message := 422, "模块设置未通过校验"
 		if errors.Is(err, site.ErrRevisionConflict) {
@@ -194,7 +227,7 @@ func (s *Server) adminModulesSave(w http.ResponseWriter, r *http.Request) {
 		s.renderModules(w, r, status, p, false, snapshot, fields, adminNotice{message, "error"})
 		return
 	}
-	http.Redirect(w, r, "/admin/modules/?notice=saved", http.StatusSeeOther)
+	s.redirectSettingsWrite(w, r, "/admin/modules/?notice=saved")
 }
 func moduleForm(form url.Values) (map[string]bool, error) {
 	if len(form["revision"]) != 1 || form.Get("revision") == "" {
@@ -237,6 +270,7 @@ func (s *Server) adminModulesAPI(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.requireAdminJSONWrite(w, r, auth.CapabilitySettingsManage); !ok {
 			return
 		}
+		r = r.WithContext(s.settingsWriteContext(r, auth.CapabilitySettingsManage, r.Header.Get("X-CSRF-Token")))
 		if _, ok := s.strictAPIQuery(w, r, nil); !ok {
 			return
 		}
@@ -247,11 +281,17 @@ func (s *Server) adminModulesAPI(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.decodeStrictAPIJSONLimit(w, r, &input, 16<<10, "16 KiB"); !ok {
 			return
 		}
+		if s.settingsWriteAccessError(w, r, nil) {
+			return
+		}
 		if input.Revision == "" || len(input.Modules) == 0 {
 			s.writeAPIError(w, r, 400, "module.invalid", "需要修订号和模块设置", nil)
 			return
 		}
-		current := s.siteSettings.Snapshot()
+		current, err := s.siteSettings.SnapshotContext(r.Context())
+		if s.settingsWriteAccessError(w, r, err) {
+			return
+		}
 		if current.Settings.Modules == nil {
 			current.Settings.Modules = map[string]bool{}
 		}
@@ -262,7 +302,10 @@ func (s *Server) adminModulesAPI(w http.ResponseWriter, r *http.Request) {
 			}
 			current.Settings.Modules[id] = *value
 		}
-		_, fields, err := s.siteSettings.Save(input.Revision, current.Settings)
+		_, fields, err := s.siteSettings.SaveContext(r.Context(), input.Revision, current.Settings)
+		if s.settingsWriteAccessError(w, r, err) {
+			return
+		}
 		if errors.Is(err, site.ErrRevisionConflict) {
 			s.writeAPIError(w, r, 409, "module.revision_conflict", "设置已更新，请重新载入", nil)
 			return
@@ -276,15 +319,32 @@ func (s *Server) adminModulesAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	snapshot := s.siteSettings.Snapshot()
-	writeJSON(w, 200, map[string]any{"schema": module.Version, "revision": snapshot.Revision, "items": s.moduleCatalog(snapshot.Settings.Modules)})
+	snapshot, err := s.siteSettings.SnapshotContext(r.Context())
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	value := map[string]any{"schema": module.Version, "revision": snapshot.Revision, "items": s.moduleCatalog(snapshot.Settings.Modules)}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		access := func() error { return s.adminReadAccess(r, auth.CapabilitySettingsManage) }
+		writePrivateJSON(w, r, http.StatusOK, value, nil, access, func(err error) { s.diagnosticReadError(w, r, err) })
+	} else {
+		s.writeSettingsJSON(w, r, 200, value)
+	}
 }
 
 func (s *Server) enabledMobileDock(items []navigationItemView) []navigationItemView {
-	return slices.DeleteFunc(items, func(item navigationItemView) bool { return !s.moduleURLAvailable(item.URL) })
+	return s.enabledMobileDockContext(context.Background(), items)
+}
+
+func (s *Server) enabledMobileDockContext(ctx context.Context, items []navigationItemView) []navigationItemView {
+	return slices.DeleteFunc(items, func(item navigationItemView) bool { return !s.moduleURLAvailableContext(ctx, item.URL) })
 }
 
 func (s *Server) moduleURLAvailable(raw string) bool {
+	return s.moduleURLAvailableContext(context.Background(), raw)
+}
+
+func (s *Server) moduleURLAvailableContext(ctx context.Context, raw string) bool {
 	target, err := url.Parse(raw)
 	if err != nil {
 		return false
@@ -293,5 +353,5 @@ func (s *Server) moduleURLAvailable(raw string) bool {
 	if target.Host != "" && (err != nil || !strings.EqualFold(target.Host, base.Host)) {
 		return true
 	}
-	return s.moduleEnabled(module.Owner(target.Path))
+	return s.moduleEnabledContext(ctx, module.Owner(target.Path))
 }

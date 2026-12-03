@@ -13,17 +13,17 @@ import (
 	"os"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 	_ "time/tzdata"
 
 	"newpress.local/newpress/internal/module"
+	"newpress.local/newpress/internal/settingswrite"
 )
 
 const (
 	documentSchema   = 1
 	documentKind     = "newpress/site-settings"
-	maxDocumentBytes = 256 << 10
+	MaxDocumentBytes = 256 << 10
 )
 
 var (
@@ -171,9 +171,9 @@ type SettingsSnapshot struct {
 }
 
 type Manager struct {
-	mu           sync.RWMutex
+	mu           settingswrite.RWMutex
 	moduleLeases map[string]moduleLease
-	saveGuard    func(Settings) (func(), map[string]string, error)
+	saveGuard    func(context.Context, Settings) (func(), map[string]string, error)
 	repository   DocumentRepository
 	path         string
 	settings     Settings
@@ -188,20 +188,29 @@ type moduleLease struct {
 // ModuleContext is cancelled on the first committed settings change that disables id.
 // Re-enabling creates a new lease, so an interrupted operation cannot resume silently.
 func (manager *Manager) ModuleContext(id string) (context.Context, bool) {
-	manager.mu.Lock()
+	ctx, enabled, _ := manager.ModuleContextFor(context.Background(), id)
+	return ctx, enabled
+}
+
+// ModuleContextFor bounds acquisition without tying the shared module lease to
+// one request. Only a committed settings change can revoke that lease.
+func (manager *Manager) ModuleContextFor(parent context.Context, id string) (context.Context, bool, error) {
+	if err := manager.mu.LockContext(parent); err != nil {
+		return nil, false, err
+	}
 	defer manager.mu.Unlock()
 	if !module.Allowed(manager.settings.Modules, id) {
-		return nil, false
+		return nil, false, nil
 	}
 	if lease, ok := manager.moduleLeases[id]; ok {
-		return lease.ctx, true
+		return lease.ctx, true, nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	if manager.moduleLeases == nil {
 		manager.moduleLeases = make(map[string]moduleLease)
 	}
 	manager.moduleLeases[id] = moduleLease{ctx, cancel}
-	return ctx, true
+	return ctx, true, nil
 }
 
 func DefaultSettings(title, tagline string) Settings {
@@ -290,37 +299,77 @@ func NewManager(path string, bootstrap Settings) (*Manager, error) {
 }
 
 func (manager *Manager) ModuleEnabled(id string) bool {
-	manager.mu.RLock()
+	enabled, _ := manager.ModuleEnabledContext(context.Background(), id)
+	return enabled
+}
+
+func (manager *Manager) ModuleEnabledContext(ctx context.Context, id string) (bool, error) {
+	if err := manager.mu.RLockContext(ctx); err != nil {
+		return false, err
+	}
 	defer manager.mu.RUnlock()
-	return module.Allowed(manager.settings.Modules, id)
+	return module.Allowed(manager.settings.Modules, id), nil
 }
 
 func (manager *Manager) Snapshot() SettingsSnapshot {
-	manager.mu.RLock()
+	result, _ := manager.SnapshotContext(context.Background())
+	return result
+}
+
+func (manager *Manager) SnapshotContext(ctx context.Context) (SettingsSnapshot, error) {
+	if err := manager.mu.RLockContext(ctx); err != nil {
+		return SettingsSnapshot{}, err
+	}
 	defer manager.mu.RUnlock()
-	return snapshot(manager.settings, manager.updatedAt)
+	return snapshot(manager.settings, manager.updatedAt), nil
 }
 
 func (manager *Manager) Preview(settings Settings) SettingsSnapshot {
-	manager.mu.RLock()
+	result, _ := manager.previewContext(context.Background(), settings)
+	return result
+}
+
+func (manager *Manager) PreviewContext(ctx context.Context, settings Settings) (SettingsSnapshot, error) {
+	return manager.previewContext(ctx, settings)
+}
+
+func (manager *Manager) previewContext(ctx context.Context, settings Settings) (SettingsSnapshot, error) {
+	if err := manager.mu.RLockContext(ctx); err != nil {
+		return SettingsSnapshot{}, err
+	}
 	updatedAt := manager.updatedAt
 	currentRevision := settingsRevision(manager.settings)
 	manager.mu.RUnlock()
 	preview := snapshot(settings, updatedAt)
 	preview.Revision = currentRevision
-	return preview
+	return preview, nil
 }
 
 func (manager *Manager) Save(expectedRevision string, settings Settings) (SettingsSnapshot, map[string]string, error) {
+	return manager.SaveContext(context.Background(), expectedRevision, settings)
+}
+
+func (manager *Manager) SaveContext(ctx context.Context, expectedRevision string, settings Settings) (SettingsSnapshot, map[string]string, error) {
+	if err := settingswrite.Check(ctx); err != nil {
+		return SettingsSnapshot{}, nil, err
+	}
 	normalized, fields := Validate(settings)
 	if len(fields) > 0 {
-		return manager.Preview(settings), fields, nil
+		preview, err := manager.previewContext(ctx, settings)
+		return preview, fields, err
 	}
-	return manager.saveValidated(expectedRevision, normalized)
+	return manager.saveValidated(ctx, expectedRevision, normalized)
 }
 
 func (manager *Manager) Reset(expectedRevision string) (SettingsSnapshot, error) {
-	snapshot, fields, err := manager.saveValidated(expectedRevision, DefaultSettings("", ""))
+	return manager.ResetContext(context.Background(), expectedRevision)
+}
+
+func (manager *Manager) ResetContext(ctx context.Context, expectedRevision string) (SettingsSnapshot, error) {
+	if err := settingswrite.Check(ctx); err != nil {
+		return SettingsSnapshot{}, err
+	}
+	snapshot, fields, err := manager.saveValidated(ctx, expectedRevision, DefaultSettings("", ""))
 	if err == nil && len(fields) > 0 {
 		err = errors.New("default site settings reference unavailable resources")
 	}
@@ -328,25 +377,51 @@ func (manager *Manager) Reset(expectedRevision string) (SettingsSnapshot, error)
 }
 
 func (manager *Manager) Import(reader io.Reader, expectedRevision string) (SettingsSnapshot, map[string]string, error) {
+	return manager.ImportContext(context.Background(), reader, expectedRevision)
+}
+
+func (manager *Manager) ImportContext(ctx context.Context, reader io.Reader, expectedRevision string) (SettingsSnapshot, map[string]string, error) {
+	if err := settingswrite.Check(ctx); err != nil {
+		return SettingsSnapshot{}, nil, err
+	}
 	doc, err := decodeDocument(reader)
+	if accessErr := settingswrite.Check(ctx); accessErr != nil {
+		return SettingsSnapshot{}, nil, accessErr
+	}
+	failed := func(cause error) (SettingsSnapshot, map[string]string, error) {
+		current, readErr := manager.SnapshotContext(ctx)
+		if readErr != nil {
+			return SettingsSnapshot{}, nil, readErr
+		}
+		return current, nil, cause
+	}
 	if err != nil {
-		return manager.Snapshot(), nil, fmt.Errorf("decode site settings: %w", err)
+		return failed(fmt.Errorf("decode site settings: %w", err))
 	}
 	if doc.Schema != documentSchema || doc.Kind != documentKind {
-		return manager.Snapshot(), nil, errors.New("site settings metadata is not supported")
+		return failed(errors.New("site settings metadata is not supported"))
 	}
 	normalized, fields, revisionMatches := normalizeDocumentSettings(doc)
 	if len(fields) > 0 {
-		return manager.Preview(doc.Settings), fields, errors.New("imported site settings failed validation")
+		preview, err := manager.previewContext(ctx, doc.Settings)
+		if err != nil {
+			return SettingsSnapshot{}, nil, err
+		}
+		return preview, fields, errors.New("imported site settings failed validation")
 	}
 	if doc.Revision == "" || !revisionMatches {
-		return manager.Snapshot(), nil, errors.New("imported site settings revision does not match its values")
+		return failed(errors.New("imported site settings revision does not match its values"))
 	}
-	return manager.saveValidated(expectedRevision, normalized)
+	return manager.saveValidated(ctx, expectedRevision, normalized)
 }
 
 func (manager *Manager) Export(writer io.Writer) error {
-	snapshot := manager.Snapshot()
+	return manager.Snapshot().Export(writer)
+}
+
+// Export encodes this immutable projection, keeping download metadata and
+// document values tied to the same snapshot during concurrent updates.
+func (snapshot SettingsSnapshot) Export(writer io.Writer) error {
 	doc := document{
 		Schema: documentSchema, Kind: documentKind, Revision: snapshot.Revision,
 		UpdatedAt: snapshot.UpdatedAt, Settings: snapshot.Settings,
@@ -356,24 +431,45 @@ func (manager *Manager) Export(writer io.Writer) error {
 	return encoder.Encode(doc)
 }
 
-func (manager *Manager) saveValidated(expectedRevision string, settings Settings) (SettingsSnapshot, map[string]string, error) {
-	if strings.TrimSpace(expectedRevision) == "" {
-		return manager.Snapshot(), nil, ErrRevisionRequired
+func (manager *Manager) saveValidated(ctx context.Context, expectedRevision string, settings Settings) (SettingsSnapshot, map[string]string, error) {
+	if err := ctx.Err(); err != nil {
+		return SettingsSnapshot{}, nil, err
 	}
-	manager.mu.RLock()
+	if strings.TrimSpace(expectedRevision) == "" {
+		current, err := manager.SnapshotContext(ctx)
+		if err != nil {
+			return SettingsSnapshot{}, nil, err
+		}
+		return current, nil, ErrRevisionRequired
+	}
+	if err := manager.mu.RLockContext(ctx); err != nil {
+		return SettingsSnapshot{}, nil, err
+	}
 	guard := manager.saveGuard
 	manager.mu.RUnlock()
 	if guard != nil {
-		release, fields, err := guard(settings)
+		release, fields, err := guard(ctx, settings)
 		if release != nil {
 			defer release()
 		}
-		if err != nil || len(fields) > 0 {
-			return manager.Preview(settings), fields, err
+		if accessErr := settingswrite.Check(ctx); accessErr != nil {
+			return SettingsSnapshot{}, nil, accessErr
+		}
+		if err != nil {
+			return SettingsSnapshot{}, fields, err
+		}
+		if len(fields) > 0 {
+			preview, err := manager.previewContext(ctx, settings)
+			return preview, fields, err
 		}
 	}
-	manager.mu.Lock()
+	if err := manager.mu.LockContext(ctx); err != nil {
+		return SettingsSnapshot{}, nil, err
+	}
 	defer manager.mu.Unlock()
+	if err := settingswrite.Check(ctx); err != nil {
+		return SettingsSnapshot{}, nil, err
+	}
 	currentRevision := settingsRevision(manager.settings)
 	if expectedRevision != currentRevision {
 		return snapshot(manager.settings, manager.updatedAt), nil, ErrRevisionConflict
@@ -387,7 +483,7 @@ func (manager *Manager) saveValidated(expectedRevision string, settings Settings
 		UpdatedAt: updatedAt, Settings: settings,
 	}
 	if manager.path != "" {
-		if err := writeDocument(manager.path, doc); err != nil {
+		if err := writeDocumentContext(ctx, manager.path, doc); err != nil {
 			return snapshot(manager.settings, manager.updatedAt), nil, err
 		}
 	}
@@ -396,7 +492,11 @@ func (manager *Manager) saveValidated(expectedRevision string, settings Settings
 		if err != nil {
 			return snapshot(manager.settings, manager.updatedAt), nil, err
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		if err := settingswrite.Check(ctx); err != nil {
+			cancel()
+			return SettingsSnapshot{}, nil, err
+		}
 		updated, saveErr := manager.repository.CompareAndSwap(ctx, currentRevision, doc.Revision, payload)
 		if saveErr != nil {
 			cancel()
@@ -412,32 +512,45 @@ func (manager *Manager) saveValidated(expectedRevision string, settings Settings
 				cancel()
 				return snapshot(manager.settings, manager.updatedAt), nil, errors.New("persistent site settings disappeared during update")
 			}
-			current, savedAt, decodeErr := decodeStoredDocument(latest)
+			current, savedAt, decodeErr := DecodeStoredDocument(latest)
 			if decodeErr != nil {
 				cancel()
 				return snapshot(manager.settings, manager.updatedAt), nil, fmt.Errorf("validate site settings after revision conflict: %w", decodeErr)
 			}
-			manager.settings, manager.updatedAt = current, savedAt
+			manager.publishSettingsLocked(current, savedAt)
 			cancel()
 			return snapshot(manager.settings, manager.updatedAt), nil, ErrRevisionConflict
 		}
 		cancel()
 	}
-	manager.settings = settings
+	manager.publishSettingsLocked(settings, updatedAt)
+	return snapshot(manager.settings, manager.updatedAt), nil, nil
+}
+
+// Caller holds manager.mu. Every adopted, validated committed snapshot must
+// apply the same lease revocation, including a repository conflict refresh.
+func (manager *Manager) publishSettingsLocked(settings Settings, updatedAt time.Time) {
+	manager.settings, manager.updatedAt = settings, updatedAt
 	for id, lease := range manager.moduleLeases {
 		if !module.Allowed(settings.Modules, id) {
 			lease.cancel()
 			delete(manager.moduleLeases, id)
 		}
 	}
-	manager.updatedAt = updatedAt
-	return snapshot(manager.settings, manager.updatedAt), nil, nil
 }
 
 // SetSaveGuard attaches application-level resource validation during assembly.
 // The returned lease spans validation through persistence, before the settings
 // mutex is acquired. Save, import and reset all use this boundary.
 func (manager *Manager) SetSaveGuard(guard func(Settings) (func(), map[string]string, error)) {
+	if guard == nil {
+		manager.SetSaveGuardContext(nil)
+		return
+	}
+	manager.SetSaveGuardContext(func(_ context.Context, value Settings) (func(), map[string]string, error) { return guard(value) })
+}
+
+func (manager *Manager) SetSaveGuardContext(guard func(context.Context, Settings) (func(), map[string]string, error)) {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	manager.saveGuard = guard

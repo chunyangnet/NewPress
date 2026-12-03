@@ -63,10 +63,14 @@ var ErrStale = errors.New("原内容或权限已变化，请重新选择当前�
 var ErrTransient = errors.New("模型线路临时不可用")
 
 func (q *Queue) SaveRules(epoch string, r Rules) error {
+	return q.SaveRulesContext(context.Background(), epoch, r)
+}
+
+func (q *Queue) SaveRulesContext(ctx context.Context, epoch string, r Rules) error {
 	if r.TopicLimit < 0 || r.TopicLimit > 10 || r.Author == "" || r.RetryLimit < 0 || r.RetryLimit > 3 || r.RandomHours < 0 || r.RandomHours > 8760 || r.CommentsPerPost < 0 || r.CommentsPerPost > 100 || r.DelayMinutes < 0 || r.DelayMinutes > 86400 || r.CategoryID < 0 || aieditor.LanguageName(r.Language) == "" || len(r.Persona) > 2048 || len(r.WakeWords) > 512 || len(r.BlockWords)+len(r.HoldWords) > 8192 {
 		return ErrInvalid
 	}
-	return q.change(true, 0, func(s *State) (bool, error) {
+	return q.changeContext(ctx, true, 0, func(s *State) (bool, error) {
 		if s.Epoch != epoch || r.Version != s.Rules.Version {
 			return false, ErrConflict
 		}
@@ -115,7 +119,11 @@ func appendWork(s *State, j Job, now time.Time) (bool, error) {
 // AcknowledgeExternal releases a collected result for normal queue rotation.
 // Lost acknowledgements are harmless: the result remains readable for 24 hours.
 func (q *Queue) AcknowledgeExternal(epoch, key string) error {
-	return q.change(true, 0, func(s *State) (bool, error) {
+	return q.AcknowledgeExternalContext(context.Background(), epoch, key)
+}
+
+func (q *Queue) AcknowledgeExternalContext(ctx context.Context, epoch, key string) error {
+	return q.changeContext(ctx, true, 0, func(s *State) (bool, error) {
 		if epoch != s.Epoch {
 			return false, ErrConflict
 		}
@@ -138,7 +146,11 @@ func (q *Queue) AcknowledgeExternal(epoch, key string) error {
 	})
 }
 func (q *Queue) AddWork(epoch string, jobs []Job, now time.Time) error {
-	err := q.change(true, 0, func(s *State) (bool, error) {
+	return q.AddWorkContext(context.Background(), epoch, jobs, now)
+}
+
+func (q *Queue) AddWorkContext(ctx context.Context, epoch string, jobs []Job, now time.Time) error {
+	err := q.changeContext(ctx, true, 0, func(s *State) (bool, error) {
 		if s.Epoch != epoch {
 			return false, ErrConflict
 		}
@@ -158,7 +170,11 @@ func (q *Queue) AddWork(epoch string, jobs []Job, now time.Time) error {
 	return err
 }
 func (q *Queue) Schedule(epoch string, plan Schedule, remove bool) error {
-	err := q.change(true, 0, func(s *State) (bool, error) {
+	return q.ScheduleContext(context.Background(), epoch, plan, remove)
+}
+
+func (q *Queue) ScheduleContext(ctx context.Context, epoch string, plan Schedule, remove bool) error {
+	err := q.changeContext(ctx, true, 0, func(s *State) (bool, error) {
 		if s.Epoch != epoch {
 			return false, ErrConflict
 		}
@@ -200,53 +216,65 @@ func (q *Queue) Schedule(epoch string, plan Schedule, remove bool) error {
 
 // Materialize at most one missed occurrence per strategy after downtime.
 func (q *Queue) tickSchedules(now time.Time) error {
-	return q.change(true, 0, func(s *State) (bool, error) {
-		if s.Paused {
-			return false, nil
+	return q.tickSchedulesContext(context.Background(), now)
+}
+
+func (q *Queue) tickSchedulesContext(ctx context.Context, now time.Time) error {
+	return q.withContext(ctx, true, 0, func(path string, _ uint64) error {
+		if q.state.Paused {
+			return nil
 		}
-		dirty := false
-		if s.Rules.RandomHours > 0 && !s.NextRandom.After(now) {
-			r := s.Rules
-			j := Job{Topic: "随机文章互动", PostType: "post", Author: r.Author, UserID: r.UserID, Provider: r.Provider, Model: r.Model, Language: r.Language, Priority: 1, Work: WorkSpec{Kind: "random", Key: "random/" + s.NextRandom.Format(time.RFC3339Nano), Rules: r}}
-			if _, err := appendWork(s, j, now); err != nil {
-				return false, err
-			}
-			s.NextRandom = now.Add(time.Duration(r.RandomHours) * time.Hour)
-			dirty = true
+		randomDue := q.state.Rules.RandomHours > 0 && !q.state.NextRandom.After(now)
+		planDue := func(p Schedule) bool { return !p.Paused && p.Remaining != 0 && !p.Next.After(now) }
+		// Idle ticks need no mutable snapshot. Check under the same lock as the write.
+		if !randomDue && !slices.ContainsFunc(q.state.Schedules, planDue) {
+			return nil
 		}
-		for i := range s.Schedules {
-			p := &s.Schedules[i]
-			if p.Paused || p.Remaining == 0 || p.Next.After(now) {
-				continue
-			}
-			j := Job{Topic: p.Brief, Provider: p.Provider, Model: p.Model, PostType: "post", Language: p.Language, Author: p.Author, UserID: p.UserID, CategoryID: p.CategoryID, Work: WorkSpec{Strategy: p.Strategy, Kind: "workflow", Key: p.ID + "/" + p.Next.UTC().Format(time.RFC3339Nano), Destination: p.Destination, Rules: s.Rules}}
-			j.Work.ScheduleID = p.ID
-			if len(p.Titles) > 0 {
-				j.Work.PlannedTitle = p.Titles[0]
-				j.Topic = p.Titles[0]
-			}
-			if _, err := appendWork(s, j, now); err != nil {
-				// Keep occurrences that fitted. Rolling them back would leave a
-				// single free slot unusable whenever multiple plans are due.
-				if errors.Is(err, ErrFull) && dirty {
-					return true, nil
+		return q.changeLocked(path, func(s *State) (bool, error) {
+			dirty := false
+			if randomDue {
+				r := s.Rules
+				j := Job{Topic: "随机文章互动", PostType: "post", Author: r.Author, UserID: r.UserID, Provider: r.Provider, Model: r.Model, Language: r.Language, Priority: 1, Work: WorkSpec{Kind: "random", Key: "random/" + s.NextRandom.Format(time.RFC3339Nano), Rules: r}}
+				if _, err := appendWork(s, j, now); err != nil {
+					return false, err
 				}
-				return false, err
+				s.NextRandom = now.Add(time.Duration(r.RandomHours) * time.Hour)
+				dirty = true
 			}
-			if len(p.Titles) > 0 {
-				p.Titles = slices.Clone(p.Titles[1:])
+			for i := range s.Schedules {
+				p := &s.Schedules[i]
+				if !planDue(*p) {
+					continue
+				}
+				j := Job{Topic: p.Brief, Provider: p.Provider, Model: p.Model, PostType: "post", Language: p.Language, Author: p.Author, UserID: p.UserID, CategoryID: p.CategoryID, Work: WorkSpec{Strategy: p.Strategy, Kind: "workflow", Key: p.ID + "/" + p.Next.UTC().Format(time.RFC3339Nano), Destination: p.Destination, Rules: s.Rules}}
+				j.Work.ScheduleID = p.ID
+				if len(p.Titles) > 0 {
+					j.Work.PlannedTitle = p.Titles[0]
+					j.Topic = p.Titles[0]
+				}
+				if _, err := appendWork(s, j, now); err != nil {
+					// Keep occurrences that fitted. Rolling them back would leave a
+					// single free slot unusable whenever multiple plans are due.
+					if errors.Is(err, ErrFull) && dirty {
+						return true, nil
+					}
+					return false, err
+				}
+				if len(p.Titles) > 0 {
+					p.Titles = slices.Clone(p.Titles[1:])
+				}
+				p.Next = now.Add(time.Duration(p.Hours) * time.Hour)
+				p.Remaining--
+				dirty = true
 			}
-			p.Next = now.Add(time.Duration(p.Hours) * time.Hour)
-			p.Remaining--
-			dirty = true
-		}
-		return dirty, nil
+			return dirty, nil
+		})
 	})
 }
 
 // Commit serializes the final local side effect with cancellation and plugin removal.
 func (q *Queue) Commit(ctx context.Context, j Job, write func() error) error {
-	return q.with(true, 0, func(_ string, _ uint64) error {
+	return q.withContext(ctx, true, 0, func(_ string, _ uint64) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -258,7 +286,11 @@ func (q *Queue) Commit(ctx context.Context, j Job, write func() error) error {
 }
 
 func (q *Queue) PauseSchedule(epoch, id string, paused bool) error {
-	err := q.change(true, 0, func(s *State) (bool, error) {
+	return q.PauseScheduleContext(context.Background(), epoch, id, paused)
+}
+
+func (q *Queue) PauseScheduleContext(ctx context.Context, epoch, id string, paused bool) error {
+	err := q.changeContext(ctx, true, 0, func(s *State) (bool, error) {
 		if s.Epoch != epoch {
 			return false, ErrConflict
 		}
@@ -286,7 +318,7 @@ func (s State) planPaused(id string) bool {
 	return true
 }
 func (q *Queue) StoreTitles(ctx context.Context, j Job, titles []string) error {
-	return q.change(true, 0, func(s *State) (bool, error) {
+	return q.changeContext(ctx, true, 0, func(s *State) (bool, error) {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}

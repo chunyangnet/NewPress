@@ -143,7 +143,11 @@ func (s *Server) adminMediaReferencesAPI(writer http.ResponseWriter, request *ht
 		s.writeAPIError(writer, request, http.StatusNotFound, "media.not_found", "媒体没有找到", nil)
 		return
 	}
-	item, err := s.media.Get(id)
+	access := s.mediaReadAccess(request, principal)
+	item, err := s.media.GetContext(request.Context(), id)
+	if s.mediaReadAccessError(writer, request, access, err) {
+		return
+	}
 	if err != nil {
 		if errors.Is(err, media.ErrNotFound) {
 			s.writeAPIError(writer, request, http.StatusNotFound, "media.not_found", "媒体没有找到", nil)
@@ -153,6 +157,9 @@ func (s *Server) adminMediaReferencesAPI(writer http.ResponseWriter, request *ht
 		return
 	}
 	report, err := s.mediaUsage.Report(request.Context(), item, mediaReferenceAccess(principal), (page-1)*mediausage.PageSize)
+	if s.mediaReadAccessError(writer, request, access, err) {
+		return
+	}
 	if err != nil {
 		slog.Error("list media references API", "id", id, "error", err)
 		s.writeAPIError(writer, request, http.StatusServiceUnavailable, "media.references_unavailable", "引用检查暂时不可用", nil)
@@ -173,7 +180,7 @@ func (s *Server) adminMediaReferencesAPI(writer http.ResponseWriter, request *ht
 	if report.HasMore {
 		pagination.Next = base + strconv.Itoa(page+1)
 	}
-	writeJSON(writer, http.StatusOK, struct {
+	s.writeMediaReadJSON(writer, request, struct {
 		Items      []adminMediaReference             `json:"items"`
 		Pagination adminContentPaginationAPIResponse `json:"pagination"`
 		Total      int                               `json:"total"`
@@ -183,5 +190,5 @@ func (s *Server) adminMediaReferencesAPI(writer http.ResponseWriter, request *ht
 		CanTrash   bool                              `json:"can_trash"`
 	}{items, pagination, report.Total, report.Hidden, report.Total > 0,
 		report.Total == 0 && item.Status() == media.StatusTrash && !readOnly && principal.Can(auth.CapabilityMediaWrite),
-		report.Total == 0 && item.Status() == media.StatusActive && !readOnly && principal.Can(auth.CapabilityMediaWrite)})
+		report.Total == 0 && item.Status() == media.StatusActive && !readOnly && principal.Can(auth.CapabilityMediaWrite)}, nil, access)
 }

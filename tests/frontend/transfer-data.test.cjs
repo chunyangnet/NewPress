@@ -6,6 +6,27 @@ const status=()=>({...clone(sample.snapshot),records:[clone(sample.record)],tota
 const preview=()=>clone(sample.preview),input=()=>({...clone(sample.input),authors:{},media:{}}),identity=sample.preview.default_author;
 const saved=sent=>{const settings=storage.normalizedStorage(sent);settings.profile_views=settings.profiles.map(p=>({...p,secret_saved:true,password_saved:false,token_saved:false}));return{ok:true,settings};};
 test('storage decodes actual Go projections including nullable collections and zero timestamps',()=>{assert.equal(storage.storageStatus(status()).records[0].filename,'fixture.png');const empty=clone(sample.snapshot);empty.records=null;empty.counts=null;empty.profile_counts=null;empty.profile_bytes=null;assert.deepEqual(storage.storageStatus(empty).records,[]);});
+test('storage file conditions decode known declarations and default only missing values to automatic',()=>{
+ for(const value of [undefined,'','create','create-delete']){
+  const settings=clone(sample.snapshot.settings);for(const profiles of [settings.profiles,settings.profile_views])profiles[0].file_conditions=value;
+  const parsed=storage.storageSettings(settings),expected=value==='create'||value==='create-delete'?value:'';
+  assert.equal(parsed.profiles[0].file_conditions,expected);assert.equal(storage.storageDraft(parsed).profiles[0].file_conditions,expected);
+ }
+ const inconsistent=clone(sample.snapshot.settings);inconsistent.profiles[0].file_conditions='create';inconsistent.profile_views[0].file_conditions='create-delete';assert.throws(()=>storage.storageSettings(inconsistent));
+});
+test('storage file conditions reject unknown strings and invalid types in either projection',()=>{
+ for(const value of [null,'future-condition',' create',true,0,{},[]])for(const fields of [['profiles'],['profile_views'],['profiles','profile_views']]){
+  const settings=clone(sample.snapshot.settings);for(const field of fields)settings[field][0].file_conditions=value;
+  assert.throws(()=>storage.storageSettings(settings),/响应不完整/);
+ }
+});
+test('automatic file condition saves reject malformed declarations in the server receipt',()=>{
+ const sent=storage.storageDraft(storage.storageSettings(sample.snapshot.settings));
+ for(const value of ['future-condition',null,false,{}]){
+  const receipt=saved(sent);for(const profiles of [receipt.settings.profiles,receipt.settings.profile_views])profiles[0].file_conditions=value;
+  assert.throws(()=>storage.storageSaved(receipt,sent,new Set()),/响应不完整/);
+ }
+});
 for(const [name,change] of [
  ['leaked credentials',s=>s.settings.profiles[0].secret_key='leak'],
  ['inconsistent flags',s=>s.settings.profile_views[0].name='different'],
@@ -25,6 +46,17 @@ test('storage reconciliation retains later input, destination credentials, addit
 });
 test('storage clears only confirmed submitted secrets and validates token clearing',()=>{
  const sent=storage.storageDraft(storage.storageSettings(sample.snapshot.settings));sent.profiles[0].secret_key='submitted';const accepted=storage.storageSaved(saved(sent),sent,new Set());assert.equal(storage.mergeStorage(sent,clone(sent),accepted).profiles[0].secret_key,'');const receipt=saved(sent);receipt.settings.profile_views[0].token_saved=true;assert.throws(()=>storage.storageSaved(receipt,sent,new Set(['archive'])));
+});
+
+test('file condition saves bind the receipt and preserve newer edits without changing credential identity',()=>{
+ const sent=storage.storageDraft(storage.storageSettings(sample.snapshot.settings));sent.profiles[0].file_conditions='create-delete';sent.profiles[0].secret_key='submitted';
+ const accepted=storage.storageSaved(saved(sent),sent,new Set());assert.equal(accepted.profiles[0].file_conditions,'create-delete');
+ const current=clone(sent);current.profiles[0].file_conditions='create';
+ const merged=storage.mergeStorage(sent,current,accepted);assert.equal(merged.profiles[0].file_conditions,'create');assert.equal(merged.profiles[0].secret_key,'');
+ current.profiles[0].provider='webdav';current.profiles[0].file_conditions='';current.profiles[0].password='new-provider-secret';
+ const changed=storage.mergeStorage(sent,current,accepted);assert.equal(changed.profiles[0].file_conditions,'');assert.equal(changed.profiles[0].password,'new-provider-secret');
+ const missing=saved(sent);for(const profiles of [missing.settings.profiles,missing.settings.profile_views])delete profiles[0].file_conditions;
+ assert.throws(()=>storage.storageSaved(missing,sent,new Set()));
 });
 test('record pages bind query filters, counts and clamped page',()=>{
  const page={records:[clone(sample.record)],total:1,page:1,pages:1};const query={profile:'archive',status:'orphaned',q:'fixture',page:3};assert.equal(storage.storageRecords(page,query).page,1);assert.throws(()=>storage.storageRecords(page,{...query,profile:'backup'}));assert.throws(()=>storage.storageRecords({...page,total:2},query));

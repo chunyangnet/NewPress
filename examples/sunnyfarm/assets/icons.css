@@ -1,0 +1,25 @@
+.ico{display:inline-block;flex:none;width:1.12em;height:1.12em;background:currentColor;mask-image:url(icons.png);mask-repeat:no-repeat;mask-size:2400% 100%;mask-position:var(--pos) 0}
+.i-house{--pos:0.0%}
+.i-inbox{--pos:4.3478260869565215%}
+.i-store{--pos:8.695652173913043%}
+.i-circle-help{--pos:13.043478260869565%}
+.i-expand{--pos:17.391304347826086%}
+.i-minus{--pos:21.73913043478261%}
+.i-plus{--pos:26.08695652173913%}
+.i-check{--pos:30.434782608695652%}
+.i-chevron-left{--pos:34.78260869565217%}
+.i-chevron-right{--pos:39.130434782608695%}
+.i-arrow-right{--pos:43.47826086956522%}
+.i-sun{--pos:47.82608695652174%}
+.i-clock-3{--pos:52.17391304347826%}
+.i-x{--pos:56.52173913043478%}
+.i-star{--pos:60.869565217391305%}
+.i-shopping-bag{--pos:65.21739130434783%}
+.i-layout-grid{--pos:69.56521739130434%}
+.i-info{--pos:73.91304347826087%}
+.i-send{--pos:78.26086956521739%}
+.i-rotate-ccw{--pos:82.6086956521739%}
+.i-coins{--pos:86.95652173913044%}
+.i-calendar-check{--pos:91.30434782608695%}
+.i-badge-check{--pos:95.65217391304348%}
+.i-compass{--pos:100.0%}

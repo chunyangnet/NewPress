@@ -48,12 +48,17 @@ function fixture({ statusMarkup = true } = {}) {
     setTimeout: (fn, delay) => { timers.set(++clock, { fn, delay }); return clock; },
     clearTimeout: id => timers.delete(id),
   });
-  const entry = new URL(document.currentScript.src); features.initHomeFeatures(entry, loader.createHomeLoader(entry));
-  return { document, window, timers, status, retry: status.children[1], dismiss: status.children[2],
+  const entry = new URL(document.currentScript.src), load = loader.createHomeLoader(entry);
+  features.initHomeFeatures(entry.pathname.includes('-glass'), load);
+  return { document, window, timers, status, load, retry: status.children[1], dismiss: status.children[2],
     button: (tag) => new Element(tag || 'button', true),
     get scripts() { return document.head.children.filter(node => node.tag === 'script'); },
     get styles() { return document.head.children.filter(node => node.tag === 'link'); },
-    finish: () => { window.ChunnelHomeFeaturesReady = true; for (const node of document.head.children) if (node.isConnected) node.onload?.(); },
+    finish: () => { for (const node of document.head.children) {
+      if (node.src?.includes('chunnel-cookie-settings.js')) window.ChunnelCookieSettings = { ready: true };
+      if (node.src?.includes('chunnel-home-features.js')) window.ChunnelHomeFeaturesReady = true;
+      if (node.isConnected) node.onload?.();
+    } },
   };
 }
 
@@ -70,6 +75,174 @@ test('homepage does not fetch enhancement scripts before explicit use', () => {
   assert.equal(f.scripts.length, 0);
   assert.equal(f.status.hidden, true);
   assert.equal(f.timers.size, 0);
+});
+
+test('a connected account runtime ready before its load callback settles at the existing deadline', async () => {
+  const f = fixture(); let completed = 0, failed = 0;
+  const ready = () => f.window.ChunnelHomeSession;
+  const task = f.load('chunnel-home-account.js', ready).then(() => completed++, () => failed++);
+  const script = f.scripts[0], lateLoad = script.onload, lateError = script.onerror;
+  f.window.ChunnelHomeSession = () => {};
+  const timer = [...f.timers.values()][0];
+  assert.equal(timer.delay, 15000); timer.fn();
+  await task;
+  assert.equal(completed, 1); assert.equal(failed, 0);
+  assert.equal(script.isConnected, true); assert.equal(f.timers.size, 0);
+  lateLoad(); lateError(); timer.fn();
+  await f.load('chunnel-home-account.js', ready);
+  assert.equal(completed, 1); assert.equal(failed, 0); assert.equal(f.scripts.length, 1);
+  assert.equal(script.isConnected, true);
+});
+
+test('a completed stylesheet ignores retained load, error and deadline callbacks', async () => {
+  const f = fixture();
+  const task = f.load('cookie-dialog.css');
+  const style = f.styles[0], lateLoad = style.onload, lateError = style.onerror;
+  const timer = [...f.timers.values()][0];
+  lateLoad(); await task;
+  lateError(); timer.fn(); lateLoad();
+  assert.equal(style.isConnected, true);
+  await f.load('cookie-dialog.css');
+  assert.equal(f.styles.length, 1); assert.equal(f.timers.size, 0);
+});
+
+test('an unconfirmed stylesheet still fails at the deadline and retries independently', async () => {
+  const f = fixture(); let failed = 0;
+  const task = f.load('cookie-dialog.css').catch(() => failed++);
+  const style = f.styles[0], lateLoad = style.onload;
+  [...f.timers.values()][0].fn(); await task;
+  assert.equal(failed, 1); assert.equal(style.isConnected, false);
+  const retry = f.load('cookie-dialog.css');
+  lateLoad();
+  assert.equal(f.styles[1].isConnected, true);
+  assert.equal(new URL(f.styles[1].href).searchParams.get('_chunnel_retry'), '1');
+  f.styles[1].onload(); await retry;
+});
+
+test('a detached runtime cannot turn a deadline into success through a global ready flag', async () => {
+  const f = fixture(); let failed = 0;
+  const task = f.load('chunnel-home-account.js', () => f.window.ChunnelHomeSession).catch(() => failed++);
+  f.scripts[0].remove(); f.window.ChunnelHomeSession = () => {};
+  [...f.timers.values()][0].fn(); await task;
+  assert.equal(failed, 1); assert.equal(f.timers.size, 0);
+});
+
+for (const cookie of [false, true]) {
+  test(`${cookie ? 'Cookie' : 'feature'} activation waits for CSS but consumes an initialized runtime at its deadline once`, async () => {
+    const f = fixture(), button = f.button();
+    if (cookie) button.setAttribute('data-cookie-open', '');
+    button.click();
+    const script = f.scripts[0], lateLoad = script.onload, lateError = script.onerror;
+    f.styles[0].onload();
+    if (cookie) f.window.ChunnelCookieSettings = { ready: true };
+    else f.window.ChunnelHomeFeaturesReady = true;
+    [...f.timers.values()][0].fn(); await flush();
+    assert.equal(button.acceptedClicks, 1); assert.equal(f.status.hidden, true);
+    assert.equal(script.isConnected, true); assert.equal(button.hasAttribute('aria-busy'), false);
+    lateLoad(); lateError(); await flush();
+    assert.equal(button.acceptedClicks, 1); assert.equal(f.styles[0].isConnected, true);
+  });
+}
+
+test('an initialized runtime deadline cannot bypass a pending stylesheet', async () => {
+  const f = fixture(), button = f.button(); button.click();
+  f.window.ChunnelHomeFeaturesReady = true;
+  [...f.timers.values()].at(-1).fn(); await flush();
+  assert.equal(button.acceptedClicks, 0); assert.equal(button.hasAttribute('aria-busy'), true);
+  f.styles[0].onload(); await flush();
+  assert.equal(button.acceptedClicks, 1); assert.equal(f.status.hidden, true);
+});
+
+for (const cancel of ['Escape', 'pagehide']) {
+  test(`${cancel} still retires a click when runtime readiness is consumed at the deadline`, async () => {
+    const f = fixture(), button = f.button(); button.click();
+    f.styles[0].onload(); f.window.ChunnelHomeFeaturesReady = true;
+    if (cancel === 'Escape') button.emit('keydown', { key: 'Escape' });
+    else f.window.emit('pagehide');
+    [...f.timers.values()][0].fn(); await flush();
+    assert.equal(button.acceptedClicks, 0); assert.equal(f.status.hidden, true);
+    assert.equal(button.hasAttribute('aria-busy'), false);
+    button.click(); assert.equal(button.acceptedClicks, 1);
+    assert.equal(f.scripts.length, 1);
+  });
+}
+
+test('Cookie settings wait for CSS and their controller without initializing community features', async () => {
+  const f = fixture(), button = f.button(); button.setAttribute('data-cookie-open', '');
+  button.click(); button.click();
+  assert.equal(f.styles.length, 1);
+  assert.match(f.styles[0].href, /\/cookie-dialog\.css\?v=0\.22\.5$/);
+  assert.equal(f.scripts.length, 1); assert.equal(button.acceptedClicks, 0);
+  assert.match(f.scripts[0].src, /chunnel-cookie-settings\.js/);
+  f.styles[0].onload(); await flush();
+  assert.equal(button.acceptedClicks, 0, 'settings wait for their controller');
+  f.finish(); await flush();
+  assert.equal(button.acceptedClicks, 1); assert.equal(f.status.hidden, true);
+  assert.equal(f.window.ChunnelHomeFeaturesReady, undefined);
+  button.click(); assert.equal(button.acceptedClicks, 2);
+  const login = f.button(); login.click(); assert.equal(f.scripts.length, 2);
+  f.finish(); await flush(); assert.equal(login.acceptedClicks, 1);
+});
+
+for (const cookie of [false, true]) for (const outcome of ['success', 'failure']) {
+  test(`${cookie ? 'Cookie' : 'feature'} control removed during ${outcome} clears pending feedback`, async () => {
+    const f = fixture(), button = f.button();
+    if (cookie) button.setAttribute('data-cookie-open', '');
+    button.click(); button.remove();
+    if (outcome === 'success') f.finish();
+    else f.styles[0].onerror();
+    await flush();
+    assert.equal(button.acceptedClicks, 0);
+    assert.equal(button.hasAttribute('aria-busy'), false);
+    assert.equal(f.status.hidden, true);
+  });
+}
+
+test('Cookie CSS timeout retries with a distinct URL and cannot reopen after Escape', async () => {
+  const f = fixture(), button = f.button(); button.setAttribute('data-cookie-open', ''); button.focus(); button.click();
+  const first = f.styles[0]; [...f.timers.values()][0].fn(); await flush();
+  assert.equal(first.isConnected, false); assert.equal(f.retry.hidden, false);
+  f.retry.click(); assert.notEqual(f.styles[1].href, first.href);
+  assert.equal(new URL(f.styles[1].href).searchParams.get('_chunnel_retry'), '1');
+  button.emit('keydown', { key: 'Escape' });
+  f.finish(); await flush();
+  assert.equal(button.acceptedClicks, 0); assert.equal(f.status.hidden, true);
+  button.click(); await flush(); assert.equal(button.acceptedClicks, 1);
+  assert.equal(f.styles.length, 2); assert.equal(f.scripts.length, 1);
+});
+
+test('saving or synchronizing consent cancels a pending Cookie settings activation', async () => {
+  const f = fixture(), button = f.button(); button.setAttribute('data-cookie-open', ''); button.click();
+  f.document.emit('newpress:cookie-consent'); f.finish(); await flush();
+  assert.equal(button.acceptedClicks, 0); assert.equal(f.status.hidden, true);
+  assert.equal(button.hasAttribute('aria-busy'), false);
+});
+
+for (const failure of ['network', 'timeout', 'initialization']) {
+  test(`Cookie controller ${failure} releases the script and retries without reloading CSS`, async () => {
+    const f = fixture(), button = f.button(); button.setAttribute('data-cookie-open', ''); button.click();
+    f.styles[0].onload();
+    if (failure === 'network') f.scripts[0].onerror();
+    if (failure === 'timeout') [...f.timers.values()][0].fn();
+    if (failure === 'initialization') f.scripts[0].onload();
+    await flush();
+    assert.equal(f.retry.hidden, false); assert.equal(button.acceptedClicks, 0);
+    assert.equal(f.scripts[0].isConnected, false);
+    f.retry.click();
+    assert.equal(f.styles.length, 1); assert.equal(f.scripts.length, 2);
+    assert.equal(new URL(f.scripts[1].src).searchParams.get('_chunnel_retry'), '1');
+    f.finish(); await flush();
+    assert.equal(button.acceptedClicks, 1); assert.equal(f.status.hidden, true);
+    assert.equal(f.window.ChunnelHomeFeaturesReady, undefined);
+  });
+}
+
+test('late Cookie CSS does not replace the most recent community dialog intent', async () => {
+  const f = fixture(), cookie = f.button(), login = f.button(); cookie.setAttribute('data-cookie-open', '');
+  cookie.click(); login.click();
+  f.styles[0].onload(); await flush();
+  assert.equal(cookie.acceptedClicks, 0); assert.equal(f.status.hidden, false);
+  f.finish(); await flush(); assert.equal(login.acceptedClicks, 1);
 });
 
 test('rapid first clicks deduplicate the download and apply the action once', async () => {

@@ -92,16 +92,13 @@ func (s *Server) socialEngagement(w http.ResponseWriter, r *http.Request) {
 	}
 	publicPosts := []int64{}
 	publicAuthors := []int64{}
+	headers, err := content.ReadPostHeaders(r.Context(), s.repository, posts)
+	if err != nil {
+		s.engagementError(w, r, err)
+		return
+	}
 	for _, id := range posts {
-		post, err := s.repository.GetByID(r.Context(), id)
-		if errors.Is(err, content.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			s.engagementError(w, r, err)
-			return
-		}
-		if s.publicEngagementTarget(post) {
+		if header, exists := headers[id]; exists && s.publicEngagementTarget(header.Post()) {
 			publicPosts = append(publicPosts, id)
 		}
 	}
@@ -332,6 +329,10 @@ func (s *Server) socialUpdateProfile(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.decodeStrictAPIJSONLimit(w, r, &input, 4096, "4 KiB"); !ok {
 		return
 	}
+	r, p, ok = s.refreshProfileWrite(w, r)
+	if !ok {
+		return
+	}
 	if input.Version <= 0 {
 		s.writeAPIError(w, r, 422, "profile.version_required", "请刷新个人资料后再保存", nil)
 		return
@@ -352,15 +353,8 @@ func (s *Server) socialUpdateProfile(w http.ResponseWriter, r *http.Request) {
 	if input.RemoveAvatar {
 		profile.AvatarMediaID = 0
 	}
-	release, err := s.mediaUsage.HoldAvatar(profile.AvatarMediaID)
-	if err != nil {
-		s.profileError(w, r, err)
-		return
-	}
-	updated, err := s.auth.UpdateProfile(r.Context(), p, input.Version, profile)
-	release()
-	if err != nil {
-		s.profileError(w, r, err)
+	updated, ok := s.commitProfileWrite(w, r, input.Version, profile)
+	if !ok {
 		return
 	}
 	if input.RemoveAvatar {

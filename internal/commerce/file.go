@@ -7,20 +7,25 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"newpress.local/newpress/internal/packagefs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
+
+	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/virtualcurrency"
 )
 
 const MaxStateBytes = 64 << 20
 
 type FileBackend struct {
-	mu     sync.Mutex
-	path   string
-	state  State
-	digest [32]byte
-	exists bool
+	mu           sync.Mutex
+	path         string
+	state        State
+	digest       [32]byte
+	exists       bool
+	digestBuffer []byte
 }
 
 func NewFileBackend(path string) (*FileBackend, error) {
@@ -64,19 +69,57 @@ func (b *FileBackend) unchanged() error {
 	if b.path == "" {
 		return nil
 	}
-	body, ok, e := readStateFile(b.path)
+	f, info, e := packagefs.OpenRegularNoSymlink(b.path)
+	if errors.Is(e, os.ErrNotExist) {
+		if b.exists {
+			return ErrUnavailable
+		}
+		return nil
+	}
 	if e != nil {
 		return e
 	}
-	if ok != b.exists || ok && sha256.Sum256(body) != b.digest {
+	defer f.Close()
+	if !b.exists || info.Size() > MaxStateBytes {
+		return ErrUnavailable
+	}
+	// Integrity checks still cover the complete bounded file, without allocating
+	// its entire contents on every read and twice during every transaction.
+	if b.digestBuffer == nil {
+		b.digestBuffer = make([]byte, 32<<10)
+	}
+	hash := sha256.New()
+	size, e := io.CopyBuffer(hash, io.LimitReader(f, MaxStateBytes+1), b.digestBuffer)
+	if e != nil {
+		return e
+	}
+	if size > MaxStateBytes || !bytes.Equal(hash.Sum(nil), b.digest[:]) {
 		return ErrUnavailable
 	}
 	return nil
 }
 func clone(s State) State {
-	body, _ := json.Marshal(s)
-	var out State
-	_ = json.Unmarshal(body, &out)
+	out := s
+	out.Codes = maps.Clone(s.Codes)
+	out.Claims = maps.Clone(s.Claims)
+	out.Settings.Channels = slices.Clone(s.Settings.Channels)
+	out.Settings.Products = slices.Clone(s.Settings.Products)
+	out.Settings.Exchanges = slices.Clone(s.Settings.Exchanges)
+	if s.Orders != nil {
+		out.Orders = make(map[string]Order, len(s.Orders))
+		for id, o := range s.Orders {
+			o.Checkout.Fields = maps.Clone(o.Checkout.Fields)
+			if o.ResourceTerms != nil {
+				terms := *o.ResourceTerms
+				if terms.EndsAt != nil {
+					end := *terms.EndsAt
+					terms.EndsAt = &end
+				}
+				o.ResourceTerms = &terms
+			}
+			out.Orders[id] = o
+		}
+	}
 	return out
 }
 func (b *FileBackend) Read(ctx context.Context) (State, error) {
@@ -113,7 +156,7 @@ func (b *FileBackend) Update(ctx context.Context, fn func(*State) error) error {
 	if len(body) > MaxStateBytes {
 		return ErrUnavailable
 	}
-	if e = ctx.Err(); e != nil {
+	if e = virtualcurrency.CheckWriteAuthorization(ctx); e != nil {
 		return e
 	}
 	if b.path != "" {
@@ -142,6 +185,9 @@ func (b *FileBackend) Update(ctx context.Context, fn func(*State) error) error {
 			return ce
 		}
 		if e = b.unchanged(); e != nil {
+			return e
+		}
+		if e = virtualcurrency.CheckWriteAuthorization(ctx); e != nil {
 			return e
 		}
 		if e = packagefs.ReplaceRegularFileNoSymlink(f.Name(), b.path); e != nil {

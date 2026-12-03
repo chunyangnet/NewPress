@@ -42,7 +42,7 @@ func scanSession(row pgx.Row) (auth.SessionRecord, error) {
 }
 
 func (s *SessionRepository) Get(ctx context.Context, id string) (auth.SessionRecord, error) {
-	return scanSession(s.pool.QueryRow(ctx, `SELECT `+sessionColumns+` FROM np_sessions WHERE id=$1`, id))
+	return scanSession(authorizationQueries(ctx, s.pool).QueryRow(ctx, `SELECT `+sessionColumns+` FROM np_sessions WHERE id=$1`, id))
 }
 
 func (s *SessionRepository) beginMutation(ctx context.Context) (pgx.Tx, error) {
@@ -100,7 +100,8 @@ func (s *SessionRepository) Create(ctx context.Context, r auth.SessionRecord, p 
 func (s *SessionRepository) Touch(ctx context.Context, id string, now time.Time, idleTTL time.Duration) error {
 	// There is no positive authentication cache and no UPSERT here. A deleted
 	// session is never recreated by a request that was already validating it.
-	updated, err := s.pool.Exec(ctx, `UPDATE np_sessions SET last_seen_at=GREATEST(last_seen_at,$2)
+	queries := authorizationQueries(ctx, s.pool)
+	updated, err := queries.Exec(ctx, `UPDATE np_sessions SET last_seen_at=GREATEST(last_seen_at,$2)
 		WHERE id=$1 AND expires_at>$2 AND last_seen_at>$3 AND last_seen_at<=$4`,
 		id, now, now.Add(-idleTTL), now.Add(-auth.SessionTouchInterval(idleTTL)))
 	if err != nil {
@@ -110,7 +111,7 @@ func (s *SessionRepository) Touch(ctx context.Context, id string, now time.Time,
 		return nil
 	}
 	var live bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM np_sessions WHERE id=$1 AND expires_at>$2 AND last_seen_at>$3)`,
+	if err := queries.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM np_sessions WHERE id=$1 AND expires_at>$2 AND last_seen_at>$3)`,
 		id, now, now.Add(-idleTTL)).Scan(&live); err != nil {
 		return err
 	}
@@ -139,7 +140,7 @@ func (s *SessionRepository) List(ctx context.Context, now time.Time, idleTTL tim
 }
 
 func (s *SessionRepository) Delete(ctx context.Context, id string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM np_sessions WHERE id=$1`, id)
+	_, err := authorizationQueries(ctx, s.pool).Exec(ctx, `DELETE FROM np_sessions WHERE id=$1`, id)
 	return err
 }
 

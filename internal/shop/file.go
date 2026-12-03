@@ -7,37 +7,45 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"newpress.local/newpress/internal/packagefs"
 	"os"
 	"path/filepath"
-	"sync"
+
+	"golang.org/x/sync/semaphore"
+	"newpress.local/newpress/internal/packagefs"
 )
 
 type FileBackend struct {
-	mu     sync.Mutex
-	path   string
-	state  State
-	digest [32]byte
-	exists bool
+	gate     *semaphore.Weighted
+	path     string
+	snapshot []byte
+	digest   [32]byte
+	exists   bool
 }
 
 func NewFileBackend(path string) (*FileBackend, error) {
-	b := &FileBackend{path: path, state: InitialState()}
+	state := InitialState()
+	b := &FileBackend{path: path, gate: semaphore.NewWeighted(1)}
 	if path != "" {
 		body, ok, e := readStateFile(path)
 		if e != nil {
 			return nil, e
 		}
 		if ok {
-			if b.state, e = packagefs.DecodeJSON[State](bytes.NewReader(body), MaxStateBytes, "shop state"); e != nil {
+			if state, e = packagefs.DecodeJSON[State](bytes.NewReader(body), MaxStateBytes, "shop state"); e != nil {
 				return nil, e
 			}
-			NormalizeState(&b.state)
-			if e = ValidateState(b.state); e != nil {
+			NormalizeState(&state)
+			if e = ValidateState(state); e != nil {
 				return nil, e
 			}
 			b.digest, b.exists = sha256.Sum256(body), true
 		}
+	}
+	// Publish immutable canonical bytes. Each caller decodes its own state.
+	var err error
+	b.snapshot, err = json.Marshal(state)
+	if err != nil {
+		return nil, err
 	}
 	return b, nil
 }
@@ -72,36 +80,50 @@ func (b *FileBackend) unchanged() error {
 	}
 	return nil
 }
-func clone(s State) State {
-	body, _ := json.Marshal(s)
-	var out State
-	_ = json.Unmarshal(body, &out)
-	NormalizeState(&out)
-	return out
+func decodeSnapshot(ctx context.Context, body []byte) (State, error) {
+	if err := ctx.Err(); err != nil {
+		return State{}, err
+	}
+	var state State
+	if err := json.Unmarshal(body, &state); err != nil {
+		return State{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return State{}, err
+	}
+	NormalizeState(&state)
+	return state, nil
 }
+
 func (b *FileBackend) Read(ctx context.Context) (State, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if e := ctx.Err(); e != nil {
-		return State{}, e
+	if err := b.gate.Acquire(ctx, 1); err != nil {
+		return State{}, err
 	}
-	if e := b.unchanged(); e != nil {
-		return State{}, e
+	err := b.unchanged()
+	body := b.snapshot
+	b.gate.Release(1)
+	if err != nil {
+		return State{}, err
 	}
-	return clone(b.state), nil
+	return decodeSnapshot(ctx, body)
 }
 func (b *FileBackend) Update(ctx context.Context, fn func(*State) error) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if e := ctx.Err(); e != nil {
-		return e
+	if err := b.gate.Acquire(ctx, 1); err != nil {
+		return err
 	}
-	if e := b.unchanged(); e != nil {
-		return e
+	defer b.gate.Release(1)
+	if err := b.unchanged(); err != nil {
+		return err
 	}
-	s := clone(b.state)
+	s, err := decodeSnapshot(ctx, b.snapshot)
+	if err != nil {
+		return err
+	}
 	if e := fn(&s); e != nil {
 		return e
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if e := ValidateState(s); e != nil {
 		return e
@@ -113,12 +135,11 @@ func (b *FileBackend) Update(ctx context.Context, fn func(*State) error) error {
 	if len(body) > MaxStateBytes {
 		return ErrUnavailable
 	}
-	previous, _ := json.Marshal(b.state)
-	if bytes.Equal(body, previous) {
-		return nil
-	}
 	if e = ctx.Err(); e != nil {
 		return e
+	}
+	if bytes.Equal(body, b.snapshot) {
+		return nil
 	}
 	if b.path != "" {
 		if e = os.MkdirAll(filepath.Dir(b.path), 0700); e != nil {
@@ -148,13 +169,14 @@ func (b *FileBackend) Update(ctx context.Context, fn func(*State) error) error {
 		if e = b.unchanged(); e != nil {
 			return e
 		}
+		if e = ctx.Err(); e != nil {
+			return e
+		}
 		if e = packagefs.ReplaceRegularFileNoSymlink(f.Name(), b.path); e != nil {
 			return e
 		}
 		b.digest, b.exists = sha256.Sum256(body), true
 	}
-	// Mutation callbacks may retain input slices or result maps. Publish an
-	// isolated snapshot so no caller can mutate state outside a transaction.
-	b.state = clone(s)
+	b.snapshot = body
 	return nil
 }

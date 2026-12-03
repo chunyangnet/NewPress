@@ -6,16 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
 	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/settingswrite"
 )
 
 var ErrConflict = errors.New("公众号配置或任务已变化，请刷新后重试")
@@ -23,6 +24,7 @@ var ErrDisabled = errors.New("请先配置并开启公众号同步")
 var ErrBusy = errors.New("同一篇文章已有任务正在处理，请先查看同步记录")
 
 const MaxJobs = 5000
+const maxStateBytes = 16 << 20
 
 type Config struct {
 	Version        int64     `json:"version"`
@@ -94,7 +96,7 @@ type State struct {
 func NewState() State { return State{Schema: 1, Config: Defaults(), Jobs: []Job{}} }
 func Decode(b []byte) (State, error) {
 	var s State
-	if len(b) > 16<<20 {
+	if len(b) > maxStateBytes {
 		return s, errors.New("公众号存储超过容量限制")
 	}
 	if err := json.Unmarshal(b, &s); err != nil {
@@ -141,7 +143,7 @@ func ReadConfig(ctx context.Context, store Store) (Config, error) {
 }
 
 type FileStore struct {
-	mu    sync.Mutex
+	mu    settingswrite.RWMutex
 	path  string
 	state State
 }
@@ -152,54 +154,74 @@ func NewFileStore(path string) (*FileStore, error) {
 	if path == "" {
 		return f, nil
 	}
-	if info, err := packagefs.LstatNoSymlink(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	} else if err == nil && (!info.Mode().IsRegular() || info.Size() > 16<<20) {
-		return nil, errors.New("公众号存储文件无效或过大")
-	}
-	b, err := os.ReadFile(path)
+	file, before, err := packagefs.OpenRegularNoSymlink(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return f, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	f.state, err = Decode(b)
-	return f, err
+	defer file.Close()
+	f.state, err = readStateSnapshot(file, before)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
 }
+
+func readStateSnapshot(file *os.File, before os.FileInfo) (State, error) {
+	if before.Size() < 0 || before.Size() > maxStateBytes {
+		return State{}, errors.New("公众号存储文件无效或过大")
+	}
+	// Read one extra byte to detect a file that grew after opening.
+	body, err := io.ReadAll(io.LimitReader(file, before.Size()+1))
+	if err != nil {
+		return State{}, err
+	}
+	after, err := file.Stat()
+	if err != nil {
+		return State{}, err
+	}
+	if int64(len(body)) != before.Size() || after.Size() != before.Size() || !before.ModTime().Equal(after.ModTime()) {
+		return State{}, errors.New("读取期间公众号存储文件已更改")
+	}
+	return Decode(body)
+}
+
 func clone(s State) State { b, _ := json.Marshal(s); var c State; _ = json.Unmarshal(b, &c); return c }
 func (f *FileStore) ViewConfig(ctx context.Context) (Config, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := f.mu.RLockContext(ctx); err != nil {
 		return Config{}, err
 	}
+	defer f.mu.RUnlock()
 	return f.state.Config, nil
 }
 
 func (f *FileStore) View(ctx context.Context) (State, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := f.mu.RLockContext(ctx); err != nil {
 		return State{}, err
 	}
-	return clone(f.state), nil
+	defer f.mu.RUnlock()
+	state := clone(f.state)
+	return state, ctx.Err()
 }
 func (f *FileStore) Update(ctx context.Context, fn func(*State) error) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := f.mu.LockContext(ctx); err != nil {
 		return err
 	}
+	defer f.mu.Unlock()
 	candidate := clone(f.state)
 	if err := fn(&candidate); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := Validate(candidate); err != nil {
 		return err
 	}
 	if reflect.DeepEqual(candidate, f.state) {
-		return nil
+		return ctx.Err()
 	}
 	if f.path != "" {
 		if err := packagefs.MkdirAllNoSymlink(filepath.Dir(f.path), 0700); err != nil {
@@ -212,7 +234,7 @@ func (f *FileStore) Update(ctx context.Context, fn func(*State) error) error {
 		if err != nil {
 			return err
 		}
-		if len(b) > 16<<20 {
+		if len(b) > maxStateBytes {
 			return fmt.Errorf("公众号记录容量已满")
 		}
 		tmp, err := os.CreateTemp(filepath.Dir(f.path), ".wechat-*")
@@ -234,9 +256,14 @@ func (f *FileStore) Update(ctx context.Context, fn func(*State) error) error {
 		if closeErr != nil {
 			return closeErr
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err = os.Rename(name, f.path); err != nil {
 			return err
 		}
+	} else if err := ctx.Err(); err != nil {
+		return err
 	}
 	f.state = candidate
 	return nil

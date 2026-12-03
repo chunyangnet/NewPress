@@ -147,7 +147,7 @@ func (s *Server) runAIWorkflow(ctx context.Context, j aijobs.Job) (string, error
 	})
 	if err == nil && in.Status == content.StatusPublish {
 		if post, e := s.repository.GetByID(ctx, id); e == nil {
-			s.enqueuePublished(post)
+			s.enqueuePublished(ctx, post)
 		}
 	}
 	return fmt.Sprintf("文章 #%d · %s", id, doc.Title), err
@@ -187,8 +187,24 @@ func hitsRule(text, words string) bool {
 	return false
 }
 func (s *Server) aiDiscussion(ctx context.Context, j aijobs.Job, p content.Post) (string, error) {
-	if !s.moduleEnabled("comments") || !s.jobCapability(ctx, j, auth.CapabilityCommentsModerate) {
+	module, enabled := s.siteSettings.ModuleContext("comments")
+	if !enabled || !s.jobCapability(ctx, j, auth.CapabilityCommentsModerate) {
 		return "", aijobs.ErrActor
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(module, cancel)
+	defer stop()
+	access := func() error {
+		// AfterFunc runs asynchronously. Check the original generation as well
+		// so disabling and re-enabling cannot revive already admitted work.
+		if module.Err() != nil {
+			return context.Canceled
+		}
+		return ctx.Err()
+	}
+	if err := access(); err != nil {
+		return "", err
 	}
 	if !content.PublicAt(p, time.Now()) || p.CommentStatus != content.CommentOpen {
 		return "", aijobs.ErrStale
@@ -198,12 +214,15 @@ func (s *Server) aiDiscussion(ctx context.Context, j aijobs.Job, p content.Post)
 	if j.Work.CommentID != 0 {
 		var err error
 		c, err = s.comments.Get(ctx, j.Work.CommentID)
+		if err := access(); err != nil {
+			return "", err
+		}
 		if err != nil || c.PostID != p.ID || c.Version != j.Work.CommentVersion || c.Status != comment.StatusPending && c.Status != comment.StatusApproved {
 			return "", aijobs.ErrStale
 		}
 	}
 	if j.Work.Kind == "release" {
-		return s.releaseAIComment(ctx, j, p, c)
+		return s.releaseAIComment(ctx, j, p, c, access)
 	}
 	facts := map[string]any{"文章": p.Title, "正文": aiCommentContext(p.ContentSource, 6000), "评论": c.ContentSource, "角色": r.Persona}
 	var text string
@@ -218,7 +237,7 @@ func (s *Server) aiDiscussion(ctx context.Context, j aijobs.Job, p content.Post)
 			return "命中人工复核规则，保留待审", nil
 		} else if moderate || reply {
 			facts["唤醒角色"] = wake
-			raw, err := s.autoText(ctx, j, quotedMessages("根据文章和评论审核垃圾广告并拟回复。只返回 JSON {decision: approved、pending 或 spam, reply: 回复文本}。不确定时保留 pending。不得编造购买经历或冒充读者", facts, j.Language), nil, 900)
+			raw, err := s.autoTextChecked(ctx, j, quotedMessages("根据文章和评论审核垃圾广告并拟回复。只返回 JSON {decision: approved、pending 或 spam, reply: 回复文本}。不确定时保留 pending。不得编造购买经历或冒充读者", facts, j.Language), nil, 900, access)
 			if err != nil {
 				return "", err
 			}
@@ -230,6 +249,9 @@ func (s *Server) aiDiscussion(ctx context.Context, j aijobs.Job, p content.Post)
 			text = out.Reply
 		}
 		if moderate {
+			if err := access(); err != nil {
+				return "", err
+			}
 			switch decision {
 			case "pending":
 				return "保留人工复核", nil
@@ -238,7 +260,11 @@ func (s *Server) aiDiscussion(ctx context.Context, j aijobs.Job, p content.Post)
 				return "", aijobs.ErrOutput
 			}
 			err := s.aiJobs.Commit(ctx, j, func() error {
-				if !s.jobCapability(ctx, j, auth.CapabilityCommentsModerate) {
+				allowed := s.jobCapability(ctx, j, auth.CapabilityCommentsModerate)
+				if err := access(); err != nil {
+					return err
+				}
+				if !allowed {
 					return aijobs.ErrActor
 				}
 				v, e := s.comments.ChangeStatus(ctx, c.ID, comment.Mutation{ExpectedVersion: c.Version, Actor: "AI Pro Max · " + j.Author}, decision)
@@ -256,7 +282,7 @@ func (s *Server) aiDiscussion(ctx context.Context, j aijobs.Job, p content.Post)
 		}
 		j.Work.CommentVersion = c.Version
 	} else {
-		raw, err := s.autoText(ctx, j, quotedMessages("以标注为 AI 的讨论助手身份，就文章提出一个具体问题或补充看法，仅输出一条评论正文。不要编造亲身经历", facts, j.Language), nil, 450)
+		raw, err := s.autoTextChecked(ctx, j, quotedMessages("以标注为 AI 的讨论助手身份，就文章提出一个具体问题或补充看法，仅输出一条评论正文。不要编造亲身经历", facts, j.Language), nil, 450, access)
 		if err != nil {
 			return "", err
 		}
@@ -273,9 +299,12 @@ func (s *Server) aiDiscussion(ctx context.Context, j aijobs.Job, p content.Post)
 	if c.ID != 0 {
 		due = due.Add(time.Duration(r.DelayMinutes) * time.Minute)
 	}
+	if err := access(); err != nil {
+		return "", err
+	}
 	return "", &aijobs.NextStage{Work: j.Work, Due: due}
 }
-func (s *Server) releaseAIComment(ctx context.Context, j aijobs.Job, p content.Post, c comment.Comment) (string, error) {
+func (s *Server) releaseAIComment(ctx context.Context, j aijobs.Job, p content.Post, c comment.Comment, access func() error) (string, error) {
 	key := aiDigest(fmt.Sprintf("comment/%s/%d", j.Work.Key, j.Work.Remaining))
 	name := strings.TrimSpace(j.Work.Rules.Persona)
 	if name == "" {
@@ -283,15 +312,25 @@ func (s *Server) releaseAIComment(ctx context.Context, j aijobs.Job, p content.P
 	}
 	name = "AI · " + aiCommentContext(name, 60)
 	err := s.aiJobs.Commit(ctx, j, func() error {
-		if !s.jobCapability(ctx, j, auth.CapabilityCommentsModerate) || !s.moduleEnabled("comments") {
+		allowed := s.jobCapability(ctx, j, auth.CapabilityCommentsModerate)
+		if err := access(); err != nil {
+			return err
+		}
+		if !allowed {
 			return aijobs.ErrActor
 		}
 		current, e := s.aiBaseContent().GetByID(ctx, p.ID)
+		if err := access(); err != nil {
+			return err
+		}
 		if e != nil || !content.PublicAt(current, time.Now()) || current.CommentStatus != content.CommentOpen {
 			return aijobs.ErrStale
 		}
 		if c.ID != 0 {
 			parent, e := s.comments.Get(ctx, c.ID)
+			if err := access(); err != nil {
+				return err
+			}
 			if e != nil || parent.Status != comment.StatusApproved || parent.Version != c.Version {
 				return aijobs.ErrStale
 			}

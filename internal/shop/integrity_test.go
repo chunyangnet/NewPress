@@ -48,10 +48,6 @@ func TestChangedGroupTermsRequireANewGroup(t *testing.T) {
 func TestStateRejectsBrokenPaymentReferencesAndOverflow(t *testing.T) {
 	f := newFixture(t, item("digital", "virtual", "direct"))
 	order := f.pay(t, f.create(t, "digital", 1, nil), 0)
-	pristine, err := f.s.Backend.Read(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, mutate := range []func(*State){
 		func(st *State) { delete(st.Receipts, order.Schedule[0].PaymentRef) },
 		func(st *State) {
@@ -68,7 +64,10 @@ func TestStateRejectsBrokenPaymentReferencesAndOverflow(t *testing.T) {
 		func(st *State) { o := st.Orders[order.ID]; o.Snapshot.Key = "wrong"; st.Orders[o.ID] = o },
 		func(st *State) { o := st.Orders[order.ID]; o.OriginalSubtotal = 0; st.Orders[o.ID] = o },
 	} {
-		st := clone(pristine)
+		st, err := f.s.Backend.Read(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
 		mutate(&st)
 		if ValidateState(st) == nil {
 			t.Fatal("corrupt state accepted")

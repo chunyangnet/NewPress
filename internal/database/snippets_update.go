@@ -175,6 +175,9 @@ func (r *PostRepository) ApplySnippetUpdate(ctx context.Context, u content.Snipp
 		if receipt.Fingerprint != content.SnippetUpdateFingerprint(u, a) {
 			return content.SnippetResult{}, content.ErrSnippetReplay
 		}
+		if _, err = r.resolveSnippetAuthority(ctx, tx, a, false); err != nil {
+			return content.SnippetResult{}, err
+		}
 		return content.SnippetResult{Receipt: receipt, Replayed: true}, tx.Commit(ctx)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -220,6 +223,15 @@ func (r *PostRepository) ApplySnippetUpdate(ctx context.Context, u content.Snipp
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO np_snippet_receipts(identity,request_key,snippet_id,data) VALUES($1,$2,$3,$4)`, a.Identity, u.RequestKey, u.SnippetID, raw); err != nil {
 		return content.SnippetResult{}, err
+	}
+	a, err = r.resolveSnippetAuthority(ctx, tx, a, false)
+	if err != nil {
+		return content.SnippetResult{}, err
+	}
+	for _, p := range posts {
+		if !content.SnippetPostWritable(p, a) {
+			return content.SnippetResult{}, content.ErrSnippetPermission
+		}
 	}
 	return content.SnippetResult{Receipt: receipt}, tx.Commit(ctx)
 }

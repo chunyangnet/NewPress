@@ -91,7 +91,7 @@ func TestWriteDocumentRejectsOversizedEncodingWithoutChangingExistingFile(t *tes
 		t.Fatal(err)
 	}
 	oversized := baseline
-	oversized.Settings.Identity.Description = strings.Repeat("x", maxDocumentBytes)
+	oversized.Settings.Identity.Description = strings.Repeat("x", MaxDocumentBytes)
 	if err := writeDocument(path, oversized); err == nil {
 		t.Fatal("oversized site settings document was written")
 	}

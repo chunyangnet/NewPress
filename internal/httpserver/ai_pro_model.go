@@ -54,7 +54,11 @@ func (s *Server) autoText(ctx context.Context, j aijobs.Job, messages []aieditor
 func (s *Server) autoTextChecked(ctx context.Context, j aijobs.Job, messages []aieditor.Message, image *aieditor.VisionImage, tokens int, access func() error) (string, error) {
 	choices := []aieditor.Connection{{ProviderID: j.Provider, Model: j.Model}}
 	if j.Work.Rules.Fallback {
-		for _, p := range s.aiSettings.Snapshot().Providers {
+		settings, err := s.aiSettings.SnapshotContext(ctx)
+		if err != nil {
+			return "", err
+		}
+		for _, p := range settings.Providers {
 			if p.ID != j.Provider && !aieditorIsImageProtocol(p.Protocol) {
 				choices = append(choices, aieditor.Connection{ProviderID: p.ID})
 			}
@@ -65,8 +69,11 @@ func (s *Server) autoTextChecked(ctx context.Context, j aijobs.Job, messages []a
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		c, err := s.aiSettings.Resolve(choice, true)
+		c, err := s.aiSettings.ResolveContext(ctx, choice, true)
 		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
 			continue
 		}
 		// A previous provider or workflow stage may have outlived the owner's
@@ -81,7 +88,10 @@ func (s *Server) autoTextChecked(ctx context.Context, j aijobs.Job, messages []a
 		if !allowed {
 			return "", aijobs.ErrActor
 		}
-		o := s.observeAI(choice.ProviderID, c, "text", j.UserID)
+		o, err := s.observeAI(ctx, choice.ProviderID, c, "text", j.UserID)
+		if err != nil {
+			return "", err
+		}
 		o.record.Purpose = "pro_" + j.Work.Kind
 		if j.Work.Kind == "" {
 			o.record.Purpose = "content_queue"

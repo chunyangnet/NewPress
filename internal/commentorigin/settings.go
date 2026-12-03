@@ -19,6 +19,7 @@ type Rule struct {
 }
 type Settings struct {
 	Version         int64  `json:"version"`
+	TrustedProxies  string `json:"trusted_proxies"`
 	Provider        string `json:"provider"`
 	Key             string `json:"key,omitempty"`
 	Endpoint        string `json:"endpoint"`
@@ -44,6 +45,9 @@ func Defaults() Settings {
 }
 
 func validate(s Settings) error {
+	if _, err := ParseTrustedProxies(s.TrustedProxies); err != nil {
+		return err
+	}
 	if s.FlagMode != "off" && s.FlagMode != "all" && s.FlagMode != "foreign" {
 		return errors.New("国旗显示请选择关闭、全部显示或仅国外")
 	}

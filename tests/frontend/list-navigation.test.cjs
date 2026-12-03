@@ -21,8 +21,8 @@ function fixture(kind) {
   let region = node('initial');
   const history = {
     state: { unrelated: 'preserved', chunnelScroll: 780 },
-    replaceState(state, title, url) { this.state = state; if (url) location.href = url; },
-    pushState(state, title, url) { entries.push(this.state); this.state = state; location.href = url; },
+    replaceState(state, title, url) { this.state = state; if (url) location.href = new URL(url, location).href; },
+    pushState(state, title, url) { entries.push(this.state); this.state = state; location.href = new URL(url, location).href; },
   };
   const window = { scrollY: 780, scrollTo({ top }) { positions.push(top); this.scrollY = top; }, addEventListener(type, callback) { events.set(type, callback); } };
   const errors = [];
@@ -161,6 +161,46 @@ test('home layout switches reuse article nodes, update filter URLs and cancel st
   await pending;
   assert.equal(panel.innerHTML, 'initial');
   assert.equal(f.location.search, '?view=grid');
+});
+
+test('a failed replacement of a pending home Back visit restores the displayed feed URL', async () => {
+  const f = fixture('home');
+  const initial = f.navigate(new URL('?sort=updated', f.location).href);
+  f.requests[0].resolve('updated'); await initial;
+  f.location.search = '?sort=published';
+  const back = f.navigate(f.location.href, { history: 'none' });
+  const next = f.navigate(new URL('?sort=title', f.location).href);
+  f.requests[2].reject(new Error('offline')); await next;
+  assert.equal(f.location.search, '?sort=updated');
+  assert.equal(f.document.title, 'updated');
+  assert.equal(f.region().innerHTML, 'updated');
+  assert.equal(f.history.state.unrelated, 'preserved');
+  f.requests[1].resolve('late history'); await back;
+  assert.equal(f.location.search, '?sort=updated');
+  assert.equal(f.region().innerHTML, 'updated');
+});
+
+for (const inactive of [false, true]) test(`home restoration retains its displayed URL when outgoing history is inactive: ${inactive}`, async () => {
+  const f = fixture('home');
+  const initial = f.navigate(new URL('?sort=updated', f.location).href);
+  f.requests[0].resolve('updated'); await initial;
+  f.location.search = '?sort=published';
+  const back = f.navigate(f.location.href, { history: 'none' });
+  const replace = f.history.replaceState;
+  if (inactive) f.history.replaceState = () => { throw new Error('inactive document'); };
+  f.events.get('pagehide')();
+  f.history.replaceState = replace;
+  f.events.get('pageshow')({ persisted: true });
+  assert.equal(f.location.search, '?sort=updated');
+  assert.equal(f.requests[1].signal.aborted, true);
+  assert.equal(f.region().attributes.has('aria-busy'), false);
+  assert.equal(f.history.scrollRestoration, 'auto');
+  const retry = f.navigate(new URL('?sort=title', f.location).href);
+  f.requests[1].resolve('late history'); await back;
+  assert.equal(f.region().innerHTML, 'updated');
+  assert.equal(f.region().attributes.has('aria-busy'), true);
+  f.requests[2].resolve('title'); await retry;
+  assert.equal(f.location.search, '?sort=title');
 });
 
 test('home loads badge styles before committing newly badged feed content and shares concurrent loads', async () => {

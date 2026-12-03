@@ -91,6 +91,9 @@ func redirectCapacity(ctx context.Context, tx pgx.Tx) error {
 }
 
 func (r *PostRepository) SaveRedirect(ctx context.Context, id int64, m content.Mutation, input content.RedirectInput) (content.Redirect, error) {
+	if err := content.CheckSeriesRedirectWrite(ctx); err != nil {
+		return content.Redirect{}, err
+	}
 	input, fields := content.NormalizeRedirectInput(input)
 	if len(fields) > 0 {
 		return content.Redirect{}, &content.ValidationError{Fields: fields}
@@ -133,6 +136,9 @@ func (r *PostRepository) SaveRedirect(ctx context.Context, id int64, m content.M
 	if occupied {
 		return current, content.ErrRedirectConflict
 	}
+	if err = content.CheckSeriesRedirectWrite(ctx); err != nil {
+		return current, err
+	}
 	if id > 0 && input == current.RedirectInput {
 		return current, tx.Commit(ctx)
 	}
@@ -148,10 +154,16 @@ func (r *PostRepository) SaveRedirect(ctx context.Context, id int64, m content.M
 	if err != nil {
 		return current, err
 	}
+	if err = content.CheckSeriesRedirectWrite(ctx); err != nil {
+		return content.Redirect{}, err
+	}
 	return current, tx.Commit(ctx)
 }
 
 func (r *PostRepository) DeleteRedirect(ctx context.Context, id int64, m content.Mutation) error {
+	if err := content.CheckSeriesRedirectWrite(ctx); err != nil {
+		return err
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -167,7 +179,13 @@ func (r *PostRepository) DeleteRedirect(ctx context.Context, id int64, m content
 	if current.Version != m.ExpectedVersion {
 		return content.ErrVersionConflict
 	}
+	if err = content.CheckSeriesRedirectWrite(ctx); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(ctx, `DELETE FROM np_content_redirects WHERE id=$1`, id); err != nil {
+		return err
+	}
+	if err = content.CheckSeriesRedirectWrite(ctx); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

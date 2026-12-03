@@ -58,14 +58,18 @@ func (s *Server) socialImportPreferences(w http.ResponseWriter, r *http.Request)
 			s.engagementError(w, r, engagement.ErrInvalid)
 			return
 		}
-		post, err := s.repository.GetByID(r.Context(), id)
-		if errors.Is(err, content.ErrNotFound) || err == nil && (post.Type != content.TypePost || !content.PublicAt(post, time.Now())) {
+	}
+	posts, err := content.ReadPostHeaders(r.Context(), s.repository, body.Likes)
+	if err != nil {
+		s.engagementError(w, r, err)
+		return
+	}
+	now := time.Now()
+	for _, id := range body.Likes {
+		post, ok := posts[id]
+		if !ok || post.Type != content.TypePost || !content.PublicAt(post.Post(), now) {
 			skipped++
 			continue
-		}
-		if err != nil {
-			s.engagementError(w, r, err)
-			return
 		}
 		inputs = append(inputs, engagement.Input{UserID: p.UserID, TargetID: id, Kind: engagement.Like, Active: true})
 	}

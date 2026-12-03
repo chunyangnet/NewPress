@@ -49,6 +49,12 @@ func TestFeedbackAssetsReachAdminAndEveryBundledTheme(t *testing.T) {
 					t.Fatalf("%s returned %d", path, response.Code)
 				}
 				body := response.Body.String()
+				if slug == "chunnel" && path == "/" {
+					if !strings.Contains(body, `data-newpress-feedback="`+coreui.AssetURL("js/newpress-feedback-loader.js")+`"`) || script.MatchString(body) {
+						t.Fatal("homepage must receive the core bridge location without a duplicate script")
+					}
+					continue
+				}
 				if strings.Contains(body, "newpress-feedback.css") || len(script.FindAllString(body, -1)) != 1 {
 					t.Fatalf("%s must load feedback exactly once", path)
 				}
@@ -64,5 +70,22 @@ func TestFeedbackAssetsReachAdminAndEveryBundledTheme(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFeedbackBundledBridgeReceivesVersionedCDNLocation(t *testing.T) {
+	input := []byte(`<html><head><script src="https://theme.example.test/home.js?v=1" data-home-entry data-newpress-feedback=""></script></head></html>`)
+	output := withFeedbackAssets(input, "https://core.example.test")
+	want := `data-newpress-feedback="https://core.example.test` + coreui.AssetURL("js/newpress-feedback-loader.js") + `"`
+	if !bytes.Contains(output, []byte(want)) || bytes.Count(output, []byte("<script")) != 1 {
+		t.Fatalf("bundled bridge configuration: %s", output)
+	}
+	if !bytes.Equal(withFeedbackAssets(output), output) {
+		t.Fatal("bundled bridge configuration must be idempotent")
+	}
+	for _, markup := range []string{`<html><head></head><p data-newpress-feedback=""></p></html>`, `<html><head><script data-newpress-feedback=""></script></head></html>`} {
+		if !feedbackScript.Match(withFeedbackAssets([]byte(markup))) {
+			t.Fatal("only an external bundle may replace the feedback bridge")
+		}
 	}
 }

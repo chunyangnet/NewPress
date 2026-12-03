@@ -169,6 +169,11 @@
           "const": "liquid-glass",
           "title": "iOS 26 液态玻璃",
           "description": "品牌色光晕、冷白通透浮层与圆润的玻璃控件。"
+        },
+        {
+          "const": "renewed",
+          "title": "焕然一新",
+          "description": "分栏首屏、精选文章与清晰的内容层次；首页采用新版式，内页保留基础布局。"
         }
       ],
       "x-newpress": {

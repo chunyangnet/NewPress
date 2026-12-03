@@ -34,14 +34,18 @@ func (repository *NavigationRepository) List(ctx context.Context) ([]navigation.
 	if repository == nil || repository.pool == nil {
 		return nil, errors.New("navigation repository is nil")
 	}
-	return loadNavigationMenus(ctx, repository.pool)
+	return navigationReadSnapshot(ctx, repository.pool, func(tx pgx.Tx) ([]navigation.Menu, error) {
+		return loadNavigationMenus(ctx, tx)
+	})
 }
 
 func (repository *NavigationRepository) Get(ctx context.Context, id int64) (navigation.Menu, error) {
 	if repository == nil || repository.pool == nil || id <= 0 {
 		return navigation.Menu{}, navigation.ErrNotFound
 	}
-	return loadNavigationMenu(ctx, repository.pool, id)
+	return navigationReadSnapshot(ctx, repository.pool, func(tx pgx.Tx) (navigation.Menu, error) {
+		return loadNavigationMenu(ctx, tx, id)
+	})
 }
 
 func (repository *NavigationRepository) GetLocation(ctx context.Context, location string) (navigation.Menu, error) {
@@ -49,13 +53,30 @@ func (repository *NavigationRepository) GetLocation(ctx context.Context, locatio
 	if repository == nil || repository.pool == nil || !navigation.ValidLocation(location) {
 		return navigation.Menu{}, navigation.ErrNotFound
 	}
-	var id int64
-	if err := repository.pool.QueryRow(ctx, `SELECT menu_id FROM np_navigation_locations WHERE location=$1`, location).Scan(&id); errors.Is(err, pgx.ErrNoRows) {
-		return navigation.Menu{}, navigation.ErrNotFound
-	} else if err != nil {
-		return navigation.Menu{}, fmt.Errorf("resolve navigation location: %w", err)
+	return navigationReadSnapshot(ctx, repository.pool, func(tx pgx.Tx) (navigation.Menu, error) {
+		var id int64
+		if err := tx.QueryRow(ctx, `SELECT menu_id FROM np_navigation_locations WHERE location=$1`, location).Scan(&id); errors.Is(err, pgx.ErrNoRows) {
+			return navigation.Menu{}, navigation.ErrNotFound
+		} else if err != nil {
+			return navigation.Menu{}, fmt.Errorf("resolve navigation location: %w", err)
+		}
+		return loadNavigationMenu(ctx, tx, id)
+	})
+}
+
+// Menu headers, locations and items must describe the same committed registry.
+func navigationReadSnapshot[T any](ctx context.Context, pool *pgxpool.Pool, read func(pgx.Tx) (T, error)) (T, error) {
+	var result T
+	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		result, err = read(tx)
+		return err
+	})
+	if err != nil {
+		var zero T
+		return zero, err
 	}
-	return loadNavigationMenu(ctx, repository.pool, id)
+	return result, nil
 }
 
 func (repository *NavigationRepository) Create(ctx context.Context, input navigation.MenuInput, actor string) (navigation.Menu, error) {

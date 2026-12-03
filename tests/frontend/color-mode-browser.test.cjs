@@ -108,6 +108,17 @@ for (const entry of ['TypeScript', 'generated']) {
       assert.equal(f.requests.filter(url => url.includes('reveal')).length, 1);
     });
 
+    await t.test('a duplicate runtime preserves the existing animation owner', async scenario => {
+      const f = await fixture(scenario); await f.go(); await f.page.keyboard.press('Tab');
+      await f.page.waitForFunction(() => typeof window.ChunnelColorReveal === 'function');
+      await f.page.evaluate(() => { window.originalReveal = window.ChunnelColorReveal; document.querySelector('[data-color-mode="dark"]').click(); });
+      await f.page.addScriptTag({ url: origin + '/assets/js/chunnel-color-reveal.js?duplicate=1' });
+      assert.equal(await f.page.evaluate(() => window.ChunnelColorReveal === window.originalReveal), true);
+      await f.page.getByRole('button', { name: '浅色模式' }).click(); await f.waitTheme(f.page, 'light');
+      await f.page.waitForFunction(() => document.getAnimations().length === 0);
+      assert.equal(await f.page.evaluate(() => localStorage.getItem('newpress.colorMode')), 'light');
+    });
+
     await t.test('a narrow keyboard toggle returns focus to the visible choice with reduced motion', async scenario => {
       const f = await fixture(scenario, { width: 390, reducedMotion: 'reduce' }); await f.go();
       await f.page.keyboard.press('Tab');

@@ -10,7 +10,7 @@ import { icon, showToast } from './admin-feedback';
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 8000);
     void fetch('/api/v1/admin/updates', {credentials:'same-origin', cache:'no-store', signal:controller.signal, headers:{Accept:'application/json'}}).then(async response => {
-      if (!response.ok) return;
+      if (!response.ok) { await response.body?.cancel(); return; }
       const value: unknown = await response.json();
       if (!value || typeof value !== 'object' || !('available' in value)) return;
       const available = value.available;

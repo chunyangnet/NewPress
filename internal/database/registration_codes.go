@@ -45,6 +45,9 @@ func (r *UserRepository) MutateRegistrationCodes(ctx context.Context, input auth
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(914037)`); err != nil {
 		return nil, err
 	}
+	if err := checkUserWrite(ctx, r.pool, tx); err != nil {
+		return nil, err
+	}
 	current, err := listRegistrationCodes(ctx, tx)
 	if err != nil {
 		return nil, err
@@ -67,7 +70,7 @@ func (r *UserRepository) MutateRegistrationCodes(ctx context.Context, input auth
 	if err = insertAuthAudit(ctx, tx, auth.UserMutation{Actor: actor}, "registration_codes."+input.Action, 0, map[string]any{"count": len(affected)}); err != nil {
 		return nil, err
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err = commitUserWrite(ctx, r.pool, tx); err != nil {
 		return nil, err
 	}
 	return affected, nil

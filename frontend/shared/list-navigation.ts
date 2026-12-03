@@ -14,6 +14,7 @@ import { requestDeadline } from './async-state';
   const scroll = window.ChunnelScroll;
   let request: AbortController | null = null;
   let current = location.pathname + location.search;
+  let resumeLocation: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const remember = () => { clearTimeout(timer); scroll.remember(); };
   const load = async (url: string, { traversal = false, page = false, focus = null }: {traversal?: boolean; page?: boolean; focus?: {href?: string; name?: string} | null} = {}) => {
@@ -74,7 +75,9 @@ import { requestDeadline } from './async-state';
       if (page) scroll.restore(region.getBoundingClientRect().top + window.scrollY - 96);
     } catch (error) {
       if (request !== pending || pending.signal.aborted && !deadline.timedOut) return;
-      if (traversal) history.replaceState(history.state, '', current);
+      // A click or form can replace a still-pending Back/Forward request.
+      // Its failure must also restore the URL of the list we retained.
+      if (location.pathname + location.search !== current) history.replaceState(history.state, '', current);
       scroll.error(region, deadline.timedOut ? '加载超时，已保留当前列表，请再次操作重试。' : '内容加载失败，已保留当前列表，请再次操作重试。');
     } finally {
       deadline.dispose();
@@ -114,7 +117,21 @@ import { requestDeadline } from './async-state';
     clearTimeout(timer);
     if (!request) timer = setTimeout(remember, 150);
   }, { passive: true });
-  const suspend = () => { clearTimeout(timer); request?.abort(); request = null; region.removeAttribute('aria-busy'); history.scrollRestoration = 'auto'; };
+  const suspend = () => {
+    if (request && location.pathname + location.search !== current) {
+      // A pending POP already changed the address, but retained the old DOM.
+      // A cached document must resume at the location it actually rendered.
+      resumeLocation = current;
+      try { history.replaceState(history.state, '', resumeLocation); } catch {}
+    }
+    clearTimeout(timer); request?.abort(); request = null;
+    region.removeAttribute('aria-busy'); history.scrollRestoration = 'auto';
+  };
   window.addEventListener('pagehide', suspend);
-  window.addEventListener('pageshow', event => { if (event.persisted) suspend(); });
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) return;
+    suspend();
+    // pagehide may run after the outgoing document stopped being fully active.
+    if (resumeLocation) { history.replaceState(history.state, '', resumeLocation); resumeLocation = null; }
+  });
 })();

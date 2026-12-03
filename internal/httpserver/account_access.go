@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"newpress.local/newpress/internal/auth"
+	"newpress.local/newpress/internal/maildelivery"
 )
 
 func (s *Server) accountAccessPage(w http.ResponseWriter, r *http.Request) {
@@ -164,8 +165,14 @@ func (s *Server) socialAccessComplete(w http.ResponseWriter, r *http.Request) {
 	p, _ := s.currentAdmin(r)
 	u, err := s.auth.CompleteAccess(r.Context(), input.Token, input.Kind, auth.UserInput{}, input.Password)
 	if err != nil {
-		s.accessError(w, r, err)
-		return
+		if !errors.Is(err, auth.ErrRecoverySessionCleanup) || u.ID <= 0 {
+			s.accessError(w, r, err)
+			return
+		}
+		// The password and one-use link are already committed. Old session
+		// fingerprints fail validation even if their physical deletion failed.
+		// Preserve the successful outcome; do not ask the user to reuse the link.
+		slog.Warn("password recovery committed; session cleanup unavailable")
 	}
 	if p.UserID == u.ID {
 		s.clearAdminCookie(w)
@@ -194,7 +201,7 @@ func (s *Server) adminInvitations(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.auth.ListInvitations(r.Context())
 	if err != nil {
-		s.accessError(w, r, err)
+		s.invitationError(w, r, err)
 		return
 	}
 	rows := []map[string]any{}
@@ -207,7 +214,12 @@ func (s *Server) adminInvitations(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, map[string]any{"id": t.Hash, "email": t.Email, "created_at": t.CreatedAt, "expires_at": t.ExpiresAt, "state": state})
 	}
-	writeJSON(w, 200, map[string]any{"items": rows, "available": s.accessDeliveryReady(), "registration": s.siteSettings.Snapshot().Settings.AccountRegistration()})
+	registration := s.siteSettings.Snapshot().Settings.AccountRegistration()
+	if err := s.invitationAccess(r.Context(), r, false); err != nil {
+		s.invitationError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": rows, "available": s.accessDeliveryReady(), "registration": registration})
 }
 
 func (s *Server) adminIssueInvitation(w http.ResponseWriter, r *http.Request) {
@@ -221,8 +233,9 @@ func (s *Server) adminIssueInvitation(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.decodeStrictAPIJSONLimit(w, r, &input, 2048, "2 KiB"); !ok {
 		return
 	}
-	if s.siteSettings.Snapshot().Settings.AccountRegistration() == "closed" {
-		s.writeAPIError(w, r, 409, "auth.registration_closed", "请先在站点设置中启用邀请注册或开放注册", nil)
+	r = r.WithContext(s.invitationWriteContext(r, true))
+	if err := auth.CheckWriteAuthorization(r.Context()); err != nil {
+		s.invitationError(w, r, err)
 		return
 	}
 	if !s.accessDeliveryReady() {
@@ -231,7 +244,7 @@ func (s *Server) adminIssueInvitation(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, t, err := s.auth.IssueAccess(r.Context(), auth.AccessInvite, input.Email, p.Username)
 	if err != nil {
-		s.accessError(w, r, err)
+		s.invitationError(w, r, err)
 		return
 	}
 	if err = s.sendAccessMail(r, raw, t); err != nil {
@@ -252,12 +265,17 @@ func (s *Server) adminRevokeInvitation(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.decodeStrictAPIJSONLimit(w, r, &input, 1024, "1 KiB"); !ok {
 		return
 	}
+	r = r.WithContext(s.invitationWriteContext(r, false))
+	if err := auth.CheckWriteAuthorization(r.Context()); err != nil {
+		s.invitationError(w, r, err)
+		return
+	}
 	if len(input.ID) != 64 {
 		s.accessError(w, r, auth.ErrAccessInvalid)
 		return
 	}
 	if err := s.auth.RevokeInvitation(r.Context(), input.ID, p.Username); err != nil {
-		s.accessError(w, r, err)
+		s.invitationError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -269,6 +287,10 @@ func (s *Server) accessError(w http.ResponseWriter, r *http.Request, err error) 
 		return
 	}
 	switch {
+	case errors.Is(err, maildelivery.ErrUncertain):
+		// Issuance already committed. The relay may have accepted the link;
+		// retain it and distinguish this outcome from a safe retry failure.
+		s.writeAPIError(w, r, 503, "auth.delivery_uncertain", "邮件投递结果尚未确认，请先检查收件箱及垃圾邮件，避免重复申请", nil)
 	case errors.Is(err, auth.ErrSessionUnavailable):
 		s.sessionStorageError(w, r)
 	case errors.Is(err, auth.ErrRegistrationCodeInvalid):

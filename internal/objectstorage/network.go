@@ -35,8 +35,17 @@ type storageTransport struct {
 }
 
 func (t *storageTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r == nil || r.URL == nil {
+		if r != nil && r.Body != nil {
+			r.Body.Close()
+		}
+		return nil, errors.New("存储请求缺少地址")
+	}
 	u := r.URL
-	if u == nil || !t.hosts[strings.ToLower(u.Host)] || u.Scheme != t.scheme || u.User != nil || u.Opaque != "" || u.Fragment != "" || (r.Host != "" && !strings.EqualFold(r.Host, u.Host)) {
+	if !t.hosts[strings.ToLower(u.Host)] || u.Scheme != t.scheme || u.User != nil || u.Opaque != "" || u.Fragment != "" || (r.Host != "" && !strings.EqualFold(r.Host, u.Host)) {
+		if r.Body != nil {
+			r.Body.Close()
+		}
 		return nil, errors.New("存储请求超出已配置的服务范围")
 	}
 	resp, err := t.base.RoundTrip(r)

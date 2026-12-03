@@ -173,14 +173,12 @@ func (s *Server) adminSeries(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			data.Series.Current = item
-			for _, postID := range item.PostIDs {
-				post, err := s.repository.GetByID(r.Context(), postID)
-				if err != nil {
-					s.seriesError(w, r, err)
-					return
-				}
-				data.Series.Chapters = append(data.Series.Chapters, post)
+			chapters, err := s.repository.GetByIDs(r.Context(), item.PostIDs)
+			if err != nil {
+				s.seriesError(w, r, err)
+				return
 			}
+			data.Series.Chapters = chapters
 		}
 	} else {
 		list, err := s.repository.ListSeries(r.Context(), q)
@@ -194,6 +192,9 @@ func (s *Server) adminSeries(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) seriesError(w http.ResponseWriter, r *http.Request, err error) {
+	if s.seriesRedirectWriteAccessError(w, r, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, content.ErrNotFound):
 		s.writeAPIError(w, r, 404, "series.not_found", "专题或系列没有找到", nil)
@@ -273,6 +274,7 @@ func (s *Server) adminSeriesSaveAPI(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	r = s.bindSeriesRedirectWrite(r, p, auth.CapabilityTaxonomyManage, r.Header.Get("X-CSRF-Token"))
 	if _, ok := s.strictAPIQuery(w, r, nil); !ok {
 		return
 	}
@@ -300,16 +302,24 @@ func (s *Server) adminSeriesSaveAPI(w http.ResponseWriter, r *http.Request) {
 	status := 200
 	if current.ID == 0 {
 		status = 201
-		w.Header().Set("Location", fmt.Sprintf("/api/v1/admin/series/%d", item.ID))
 	}
-	w.Header().Set("ETag", seriesETag(item))
-	writeJSON(w, status, seriesAdminResponse{item, seriesETag(item)})
+	writePrivateJSON(w, r, status, seriesAdminResponse{item, seriesETag(item)}, func() {
+		if current.ID == 0 {
+			w.Header().Set("Location", fmt.Sprintf("/api/v1/admin/series/%d", item.ID))
+		}
+		w.Header().Set("ETag", seriesETag(item))
+	}, func() error { return content.CheckSeriesRedirectWrite(r.Context()) }, func(err error) {
+		if !s.seriesRedirectWriteAccessError(w, r, err) {
+			s.seriesError(w, r, err)
+		}
+	})
 }
 func (s *Server) adminSeriesDeleteAPI(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.requireAdminJSONWrite(w, r, auth.CapabilityTaxonomyManage)
 	if !ok {
 		return
 	}
+	r = s.bindSeriesRedirectWrite(r, p, auth.CapabilityTaxonomyManage, r.Header.Get("X-CSRF-Token"))
 	if _, ok := s.strictAPIQuery(w, r, nil); !ok || !s.requireEmptyAPIBody(w, r) {
 		return
 	}
@@ -319,6 +329,9 @@ func (s *Server) adminSeriesDeleteAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.repository.DeleteSeries(r.Context(), item.ID, content.Mutation{ExpectedVersion: item.Version, Actor: p.Username}); err != nil {
 		s.seriesError(w, r, err)
+		return
+	}
+	if s.seriesRedirectWriteAccessError(w, r, nil) {
 		return
 	}
 	w.WriteHeader(204)

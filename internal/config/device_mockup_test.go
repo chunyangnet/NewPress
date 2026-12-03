@@ -20,6 +20,9 @@ func TestDeviceMockupWorkerOrigin(t *testing.T) {
 		{"http://user:secret@127.0.0.1:4173", false},
 		{"http://127.0.0.1:4173/api", false},
 		{"http://127.0.0.1:4173?target=x", false},
+		{"http://127.0.0.1:4173?", false},
+		{"http://127.0.0.1:4173/#", false},
+		{"http://127.0.0.1:", false},
 		{"http://127.0.0.1:4173#fragment", false},
 	} {
 		t.Run(test.url, func(t *testing.T) {

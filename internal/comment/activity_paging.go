@@ -7,7 +7,9 @@ import (
 )
 
 func (s *FileStore) PendingActivityAfter(ctx context.Context, now time.Time, limit int, after string) ([]activity.Event, error) {
-	s.mu.RLock()
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer s.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err

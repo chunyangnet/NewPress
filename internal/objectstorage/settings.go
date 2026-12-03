@@ -78,6 +78,13 @@ func normalizeSettings(c Settings) (Settings, error) {
 }
 
 func normalizeProfile(p Profile) (Profile, error) {
+	if p.FileConditions != "" && p.FileConditions != "create" && p.FileConditions != "create-delete" {
+		return p, errors.New("文件并发保护设置无效")
+	}
+	if (p.Provider == "cloudreve" || p.Provider == "qiniu") && p.FileConditions != "" ||
+		(p.Provider == "r2" || p.Provider == "oss" || p.Provider == "cos") && p.FileConditions == "create-delete" {
+		return p, errors.New("此服务尚不支持所选的文件并发保护方式")
+	}
 	p.Name = strings.TrimSpace(p.Name)
 	p.Endpoint = strings.TrimRight(strings.TrimSpace(p.Endpoint), "/")
 	p.PublicURL = strings.TrimRight(strings.TrimSpace(p.PublicURL), "/")

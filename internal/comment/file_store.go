@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"newpress.local/newpress/internal/activity"
@@ -34,7 +33,7 @@ type fileDocument struct {
 }
 
 type FileStore struct {
-	mu          sync.RWMutex
+	mu          storeRWMutex
 	path        string
 	audit       *audit.Ledger
 	auditFault  error
@@ -107,7 +106,9 @@ func (store *FileStore) Ready(ctx context.Context) error {
 	if store == nil {
 		return errors.New("comment store is nil")
 	}
-	store.mu.RLock()
+	if err := store.mu.RLockContext(ctx); err != nil {
+		return err
+	}
 	defer store.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -119,7 +120,7 @@ func (store *FileStore) Ready(ctx context.Context) error {
 		return fmt.Errorf("comment store audit failure: %w", store.auditFault)
 	}
 	if store.audit != nil {
-		if err := store.audit.Ready(); err != nil {
+		if err := store.audit.ReadyContext(ctx); err != nil {
 			return fmt.Errorf("comment store audit is not ready: %w", err)
 		}
 	}
@@ -143,7 +144,9 @@ func (store *FileStore) ListApproved(ctx context.Context, postID int64, limit, o
 	if limit <= 0 || limit > MaxListLimit {
 		limit = defaultPubSize
 	}
-	store.mu.RLock()
+	if err := store.mu.RLockContext(ctx); err != nil {
+		return nil, 0, err
+	}
 	defer store.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
@@ -183,7 +186,9 @@ func (store *FileStore) ListAdmin(ctx context.Context, query Query) (List, error
 	if err != nil {
 		return List{}, err
 	}
-	store.mu.RLock()
+	if err := store.mu.RLockContext(ctx); err != nil {
+		return List{}, err
+	}
 	defer store.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return List{}, err
@@ -247,7 +252,9 @@ func (store *FileStore) Get(ctx context.Context, id int64) (Comment, error) {
 	if store == nil || id <= 0 {
 		return Comment{}, ErrNotFound
 	}
-	store.mu.RLock()
+	if err := store.mu.RLockContext(ctx); err != nil {
+		return Comment{}, err
+	}
 	defer store.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return Comment{}, err
@@ -269,7 +276,9 @@ func (store *FileStore) Snapshot(ctx context.Context) (Snapshot, error) {
 	if store == nil {
 		return Snapshot{}, errors.New("comment store is nil")
 	}
-	store.mu.RLock()
+	if err := store.mu.RLockContext(ctx); err != nil {
+		return Snapshot{}, err
+	}
 	defer store.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err

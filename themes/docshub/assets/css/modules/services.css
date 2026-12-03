@@ -28,6 +28,8 @@
 .docshub :is(.ui-modal,.ui-drawer,.billing-dialog,.recognition-dialog,.account-collection-dialog) { color:var(--ink); }
 .docshub :is(.ui-modal,.ui-drawer) > section { background:var(--page); border:1px solid var(--line); }
 .docshub :is(.ui-modal,.ui-drawer) input,.docshub :is(.ui-modal,.ui-drawer) textarea { color:var(--ink); }
+.docshub .interaction-login input { border:1px solid var(--line); border-radius:8px; background:var(--page); }
+.docshub .interaction-login .password-input button { top:0; right:0; width:44px; height:44px; }
 .docshub .account-profile-cover { background:linear-gradient(120deg,var(--accent-soft),var(--panel)); height:106px; overflow:hidden; }
 .docs-account-cover-text { display:block; padding:26px; color:var(--accent); opacity:.38; font-size:clamp(18px,3vw,38px); font-weight:700; letter-spacing:.14em; text-align:right; }
 .docshub .account-room-layout { grid-template-columns:180px minmax(0,1fr); align-items:start; }

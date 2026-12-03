@@ -28,22 +28,14 @@ func (s *FileStore) PurchaseHistory(ctx context.Context, user int64) ([]Entry, e
 	if user < 1 {
 		return nil, ErrInvalid
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return nil, err
 	}
+	defer s.mu.RUnlock()
 	if err := s.unchanged(); err != nil {
 		return nil, err
 	}
-	entries := []Entry{}
-	for i := len(s.data.Entries) - 1; i >= 0; i-- {
-		e := s.data.Entries[i]
-		if e.UserID == user && e.Kind == PurchasePayment {
-			entries = append(entries, e)
-		}
-	}
-	return entries, nil
+	return s.purchaseHistory(ctx, user)
 }
 
 type SpendInput struct {
@@ -65,7 +57,7 @@ func ValidateSpendReceipt(e Entry, in SpendInput) bool {
 }
 
 func (s *FileStore) spendReceipt(in SpendInput) (Entry, bool, error) {
-	op, found := findOperation(s.data.Operations, in.UserID, in.RequestID)
+	op, found := s.findOperation(in.UserID, in.RequestID)
 	if !found {
 		return Entry{}, false, nil
 	}
@@ -86,7 +78,9 @@ func (s *FileStore) SpendReceipt(ctx context.Context, in SpendInput) (Entry, boo
 	if !ValidSpend(in) {
 		return Entry{}, false, ErrInvalid
 	}
-	s.mu.RLock()
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return Entry{}, false, err
+	}
 	defer s.mu.RUnlock()
 	if err := s.unchanged(); err != nil {
 		return Entry{}, false, err
@@ -109,7 +103,9 @@ func (s *FileStore) spend(ctx context.Context, in SpendInput, cancel bool) (Entr
 	if !ValidSpend(in) {
 		return Entry{}, false, ErrInvalid
 	}
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return Entry{}, false, err
+	}
 	defer s.mu.Unlock()
 	if err := s.unchanged(); err != nil {
 		return Entry{}, false, err
@@ -118,6 +114,11 @@ func (s *FileStore) spend(ctx context.Context, in SpendInput, cancel bool) (Entr
 		return Entry{}, false, err
 	}
 	if prior, found, err := s.spendReceipt(in); found || err != nil {
+		if err == nil {
+			if err = CheckWriteAuthorization(ctx); err != nil {
+				return Entry{}, false, err
+			}
+		}
 		return prior, found, err
 	}
 	key := strconv.FormatInt(in.UserID, 10)

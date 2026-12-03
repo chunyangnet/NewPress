@@ -24,13 +24,17 @@ func ActivityEvents(before, after Comment) []activity.Event {
 }
 
 func (s *FileStore) PendingActivity(ctx context.Context, now time.Time, limit int) ([]activity.Event, error) {
-	s.mu.RLock()
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer s.mu.RUnlock()
 	return activity.Pending(s.activities, now, limit), ctx.Err()
 }
 
 func (s *FileStore) AckActivity(ctx context.Context, key string) error {
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err

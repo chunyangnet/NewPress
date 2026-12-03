@@ -91,10 +91,14 @@ func (s *Server) adminAIWorkbench(w http.ResponseWriter, r *http.Request) {
 		Models       []string `json:"models"`
 		DefaultModel string   `json:"default_model"`
 	}
-	settings := s.aiSettings.Snapshot()
+	settings, err := s.aiSettings.SnapshotContext(r.Context())
+	if err != nil {
+		access.fail(w, err)
+		return
+	}
 	providers := []provider{}
 	for _, p := range settings.Providers {
-		if _, err := s.aiSettings.Resolve(aieditor.Connection{ProviderID: p.ID}, true); err == nil {
+		if _, err := s.aiSettings.ResolveContext(r.Context(), aieditor.Connection{ProviderID: p.ID}, true); err == nil {
 			providers = append(providers, provider{p.ID, p.Name, p.Models, p.DefaultModel})
 		}
 	}
@@ -297,7 +301,7 @@ func (s *Server) adminAIWorkbenchGenerate(w http.ResponseWriter, r *http.Request
 		s.writeAPIError(w, r, 400, "ai.invalid_preview", "请先预览资料并选择已配置的文本接口", nil)
 		return
 	}
-	connection, err := s.aiSettings.Resolve(aieditor.Connection{ProviderID: input.ProviderID, Model: input.Model}, true)
+	connection, err := s.aiSettings.ResolveContext(r.Context(), aieditor.Connection{ProviderID: input.ProviderID, Model: input.Model}, true)
 	if err != nil {
 		s.aiEditorError(w, r, err)
 		return
@@ -366,7 +370,10 @@ func (s *Server) adminAIWorkbenchGenerate(w http.ResponseWriter, r *http.Request
 				return nil
 			}
 		}
-		observed := s.observeAI(input.ProviderID, connection, "text", p.UserID)
+		observed, err := s.observeAI(ctx, input.ProviderID, connection, "text", p.UserID)
+		if err != nil {
+			return
+		}
 		observed.record.Purpose = preview.Task
 		defer observed.finish(ctx)
 		system, user := preview.Prompt()
@@ -411,7 +418,7 @@ func (s *Server) adminAIWorkbenchGenerate(w http.ResponseWriter, r *http.Request
 			_ = send(aiStreamEvent{"error", map[string]string{"message": "模型未返回完整报告，已保留收到的文字，请缩短材料后重试。"}})
 			return
 		}
-		name, _ := s.aiSettings.Accounting(input.ProviderID, connection.Model)
+		name := observed.record.Provider
 		preview.Token = ""
 		report := aiworkbench.Report{ID: aiworkbench.NewID(), Owner: p.UserID, Task: preview.Task, Title: preview.Title, CreatedAt: time.Now().UTC(), Provider: name, Model: connection.Model, Content: result.Text, Source: &preview}
 		saveErr := s.aiReports.SaveChecked(report, time.Now(), func() error { return guard.check(true) })

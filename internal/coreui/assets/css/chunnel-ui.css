@@ -445,7 +445,7 @@ button { color: inherit; }
   .portal-feature-grid { grid-template-rows: 215px 123px; }.feature-card-lead .feature-copy { left: 13px; }.feature-copy h1 { font-size: 21px; }.feature-card-side h2 { font-size: var(--type-ui); }.feature-card-side .feature-meta b { display: none; }.collection-info p { display: none; }.collection-info { padding-top: 18px; }.circle-card { grid-template-columns: 112px 1fr; }.circle-body h3 { font-size: var(--type-meta); }.circle-body p { display: none; }.component-hero-actions { flex-wrap: wrap; }.component-hero-actions .ui-button { flex: 1; }.component-orbit { width: 95px; height: 95px; }.component-orbit > span { font-size: 32px; }.component-orbit > b { top: 34px; right: 5px; font-size: 11px; }.component-orbit > small { top: 48px; right: 4px; font-size: 4px; }.component-section-title h2 { font-size: 18px; }.button-showcase .ui-button { flex: 1 1 auto; }.mini-product { grid-template-columns: 78px 1fr; gap: 9px; }.mini-product-cover { min-height: 105px; }.mini-product h3 { font-size: var(--type-meta); }.membership-card > footer { align-items: start; flex-direction: column; gap: 13px; }.membership-card > footer .ui-button { width: 100%; }.profile-stats { gap: 10px; }.ui-drawer > section { width: calc(100% - 14px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
 }
 
 /* Article integrations use the same reusable contracts as the laboratory. */

@@ -8,11 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 	"time"
 	"unicode/utf8"
 
 	"newpress.local/newpress/internal/packagefs"
+	"newpress.local/newpress/internal/settingswrite"
 )
 
 var ErrMaintenanceEnvelope = errors.New("invalid plugin maintenance envelope; restore a verified backup")
@@ -21,7 +21,7 @@ var ErrMaintenanceEnvelope = errors.New("invalid plugin maintenance envelope; re
 // rejects damaged records before a normal backend can be created. Callers must
 // hold the site's directory lock and quiesce every worker before any mutation.
 type FileMaintenance struct {
-	mu   sync.Mutex
+	mu   settingswrite.RWMutex
 	path string
 }
 
@@ -253,7 +253,7 @@ func (m *FileMaintenance) read(ctx context.Context) (*maintenanceEnvelope, []byt
 	if err := ctx.Err(); err != nil {
 		return nil, nil, false, err
 	}
-	body, exists, err := readStateFile(m.path)
+	body, exists, err := readStateFile(ctx, m.path)
 	if err != nil {
 		return nil, nil, exists, err
 	}
@@ -269,7 +269,9 @@ func (m *FileMaintenance) InspectRecords(ctx context.Context, query DiagnosticQu
 	if err != nil {
 		return DiagnosticPage{}, err
 	}
-	m.mu.Lock()
+	if err := m.mu.LockContext(ctx); err != nil {
+		return DiagnosticPage{}, err
+	}
 	defer m.mu.Unlock()
 	e, body, _, err := m.read(ctx)
 	if errors.Is(err, ErrMaintenanceEnvelope) || errors.Is(err, ErrCapacity) {
@@ -296,7 +298,9 @@ func (m *FileMaintenance) ListQuarantines(ctx context.Context, query DiagnosticQ
 	if err != nil {
 		return QuarantinePage{}, err
 	}
-	m.mu.Lock()
+	if err := m.mu.LockContext(ctx); err != nil {
+		return QuarantinePage{}, err
+	}
 	defer m.mu.Unlock()
 	e, _, _, err := m.read(ctx)
 	if err != nil {
@@ -331,7 +335,7 @@ func (m *FileMaintenance) commit(ctx context.Context, before, after []byte, exis
 	if closed != nil {
 		return closed
 	}
-	current, exists, err := readStateFile(m.path)
+	current, exists, err := readStateFile(ctx, m.path)
 	if err != nil {
 		return err
 	}
@@ -349,7 +353,9 @@ func (m *FileMaintenance) QuarantineRecord(ctx context.Context, request Quaranti
 	if err != nil || now.IsZero() {
 		return QuarantineSummary{}, ErrInvalid
 	}
-	m.mu.Lock()
+	if err := m.mu.LockContext(ctx); err != nil {
+		return QuarantineSummary{}, err
+	}
 	defer m.mu.Unlock()
 	e, body, exists, err := m.read(ctx)
 	if err != nil {
@@ -396,7 +402,9 @@ func (m *FileMaintenance) RepairRecord(ctx context.Context, request RepairReques
 	if err != nil {
 		return QuarantineSummary{}, err
 	}
-	m.mu.Lock()
+	if err := m.mu.LockContext(ctx); err != nil {
+		return QuarantineSummary{}, err
+	}
 	defer m.mu.Unlock()
 	e, body, exists, err := m.read(ctx)
 	if err != nil {

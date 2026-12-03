@@ -8,6 +8,7 @@ import (
 	"errors"
 	"newpress.local/newpress/internal/audit"
 	"regexp"
+	"strconv"
 	"time"
 )
 
@@ -137,7 +138,9 @@ func (s *FileUserStore) FindRegistration(ctx context.Context, kind, key string) 
 	if err := ctx.Err(); err != nil {
 		return User{}, err
 	}
-	s.mu.RLock()
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return User{}, err
+	}
 	defer s.mu.RUnlock()
 	if key == "" {
 		return User{}, ErrUserNotFound
@@ -169,7 +172,9 @@ func (s *FileUserStore) BindRegistration(ctx context.Context, id, version int64,
 	if err := ctx.Err(); err != nil {
 		return User{}, err
 	}
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return User{}, err
+	}
 	defer s.mu.Unlock()
 	u, ok := s.users[id]
 	if !ok || u.Status != UserStatusActive || !storedHasExternal(u, input.ExternalKey) {
@@ -220,13 +225,11 @@ func (s *FileUserStore) BindRegistration(ctx context.Context, id, version int64,
 	u.RegistrationDigest = n.RegistrationDigest
 	u.RegistrationVersion = u.Version
 	u.UpdatedAt = now
-	candidate := cloneStoredUsers(s.users)
-	candidate[id] = u
-	event := audit.Event{Action: "user.identity_bound", ObjectType: "user", Actor: "self-service", Metadata: map[string]any{"version": u.Version}}
-	if err := s.persistCandidate(candidate, s.roles, s.nextUserID, s.nextRoleID, now, &event); err != nil {
+	event := audit.Event{Action: "user.identity_bound", ObjectType: "user", ObjectID: strconv.FormatInt(id, 10), Actor: "self-service", Metadata: map[string]any{"version": u.Version}}
+	if err := s.persistCandidateReplacingUser(ctx, s.users, s.roles, s.nextUserID, s.nextRoleID, now, &event, s.accessTokens, s.registrationCodes, &u); err != nil {
 		return User{}, err
 	}
-	s.users = candidate
+	s.users[id] = u
 	s.updatedAt = now
 	return s.userLocked(u), nil
 }

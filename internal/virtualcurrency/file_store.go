@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -32,12 +31,15 @@ type fileState struct {
 }
 
 type FileStore struct {
-	mu     sync.RWMutex
-	path   string
-	data   fileState
-	digest [32]byte
-	exists bool
-	now    func() time.Time
+	mu                   storeRWMutex
+	path                 string
+	data                 fileState
+	operationPositions   map[operationLookupKey]int
+	userEntryPositions   map[int64][]int
+	rewardEntryPositions []int
+	digest               [32]byte
+	exists               bool
+	now                  func() time.Time
 }
 
 func NewFileStore(path string) (*FileStore, error) {
@@ -66,6 +68,8 @@ func NewFileStore(path string) (*FileStore, error) {
 		return nil, err
 	}
 	s.data, s.digest, s.exists = data, sha256.Sum256(body), true
+	s.indexOperations(0)
+	s.indexEntries(0)
 	return s, nil
 }
 
@@ -103,11 +107,10 @@ func (s *FileStore) unchanged() error {
 }
 
 func (s *FileStore) Ready(ctx context.Context) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return err
 	}
+	defer s.mu.RUnlock()
 	return s.unchanged()
 }
 
@@ -120,20 +123,18 @@ func (s *FileStore) settings() Settings {
 }
 
 func (s *FileStore) Settings(ctx context.Context) (Settings, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return Settings{}, err
 	}
+	defer s.mu.RUnlock()
 	return s.settings(), nil
 }
 
 func (s *FileStore) UpdateSettings(ctx context.Context, expected int64, value Settings) (Settings, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.LockContext(ctx); err != nil {
 		return Settings{}, err
 	}
+	defer s.mu.Unlock()
 	value, err := PrepareSettings(s.data.Settings, value, expected, len(s.data.Entries) > 0, s.now())
 	if err != nil {
 		return Settings{}, err
@@ -155,35 +156,22 @@ func (s *FileStore) Balance(ctx context.Context, userID int64) (int64, error) {
 	if userID < 1 {
 		return 0, ErrInvalid
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return 0, err
 	}
+	defer s.mu.RUnlock()
 	return s.data.Balances[strconv.FormatInt(userID, 10)], nil
-}
-
-func currencyHistory(d fileState, userID, before int64, limit int) []Entry {
-	result := make([]Entry, 0, limit)
-	for i := len(d.Entries) - 1; i >= 0 && len(result) < limit; i-- {
-		e := d.Entries[i]
-		if e.UserID == userID && (before == 0 || e.ID < before) {
-			result = append(result, e)
-		}
-	}
-	return result
 }
 
 func (s *FileStore) History(ctx context.Context, userID, before int64, limit int) ([]Entry, error) {
 	if userID < 1 || before < 0 || limit < 1 || limit > MaxHistoryPage {
 		return nil, ErrInvalid
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return nil, err
 	}
-	return currencyHistory(s.data, userID, before, limit), nil
+	defer s.mu.RUnlock()
+	return s.currencyHistory(ctx, userID, before, limit)
 }
 
 func saturatingAdd(a, b int64) int64 {
@@ -197,34 +185,11 @@ func (s *FileStore) Wallet(ctx context.Context, userID, before int64, limit int)
 	if userID < 1 || before < 0 || limit < 1 || limit > MaxHistoryPage {
 		return Wallet{}, ErrInvalid
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return Wallet{}, err
 	}
-	value := Wallet{Settings: s.settings(), Balance: s.data.Balances[strconv.FormatInt(userID, 10)], Entries: currencyHistory(s.data, userID, before, limit)}
-	cutoff := s.now().Add(-24 * time.Hour)
-	for _, e := range s.data.Entries {
-		if e.UserID != userID {
-			continue
-		}
-		if e.Kind == RewardCheckIn {
-			next := value.Settings.CheckInRule().Next(e.CreatedAt)
-			if next.After(value.NextCheckInAt) {
-				value.NextCheckInAt = next
-			}
-		}
-		if !e.CreatedAt.After(cutoff) {
-			continue
-		}
-		if e.Kind == "transfer_out" {
-			value.TransferredToday = saturatingAdd(value.TransferredToday, -e.Delta)
-		}
-		if IsReward(e.Kind) {
-			value.RewardedToday = saturatingAdd(value.RewardedToday, e.Delta)
-		}
-	}
-	return value, nil
+	defer s.mu.RUnlock()
+	return s.readWallet(ctx, userID, before, limit)
 }
 
 func (s *FileStore) Adjust(ctx context.Context, in Adjustment) (Entry, error) {
@@ -246,17 +211,19 @@ func (s *FileStore) Credit(ctx context.Context, in CreditInput) (Entry, error) {
 }
 
 func (s *FileStore) applySingle(ctx context.Context, actor, user, delta, version int64, requestID, reason, kind, fp string, requireEnabled bool) (Entry, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.LockContext(ctx); err != nil {
 		return Entry{}, err
 	}
-	if prior, ok := findOperation(s.data.Operations, actor, requestID); ok {
+	defer s.mu.Unlock()
+	if prior, ok := s.findOperation(actor, requestID); ok {
 		if prior.Fingerprint != fp {
 			return Entry{}, ErrIdempotencyConflict
 		}
 		if len(prior.EntryIDs) != 1 {
 			return Entry{}, ErrStoreUnavailable
+		}
+		if err := CheckWriteAuthorization(ctx); err != nil {
+			return Entry{}, err
 		}
 		return findEntry(s.data.Entries, prior.EntryIDs[0]), nil
 	}
@@ -297,18 +264,20 @@ func (s *FileStore) Transfer(ctx context.Context, in TransferInput) (TransferRes
 	if in.UserID < 1 || in.RecipientID < 1 || in.UserID == in.RecipientID || in.Amount < 1 || in.ExpectedVersion < 1 || !ValidRequestID(in.RequestID) {
 		return TransferResult{}, ErrInvalid
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.LockContext(ctx); err != nil {
 		return TransferResult{}, err
 	}
+	defer s.mu.Unlock()
 	fp := TransferFingerprint(in.RecipientID, in.Amount)
-	if prior, ok := findOperation(s.data.Operations, in.UserID, in.RequestID); ok {
+	if prior, ok := s.findOperation(in.UserID, in.RequestID); ok {
 		if prior.Fingerprint != fp {
 			return TransferResult{}, ErrIdempotencyConflict
 		}
 		if len(prior.EntryIDs) != 2 {
 			return TransferResult{}, ErrStoreUnavailable
+		}
+		if err := CheckWriteAuthorization(ctx); err != nil {
+			return TransferResult{}, err
 		}
 		return TransferResult{Sent: findEntry(s.data.Entries, prior.EntryIDs[0]), Received: findEntry(s.data.Entries, prior.EntryIDs[1]), Replayed: true}, nil
 	}
@@ -333,13 +302,11 @@ func (s *FileStore) Transfer(ctx context.Context, in TransferInput) (TransferRes
 	if to > c.MaxBalance-in.Amount {
 		return TransferResult{}, ErrBalanceLimit
 	}
-	var spent int64
 	now := s.now().UTC()
 	cutoff := now.Add(-24 * time.Hour)
-	for _, e := range s.data.Entries {
-		if e.UserID == in.UserID && e.Kind == "transfer_out" && e.CreatedAt.After(cutoff) {
-			spent = saturatingAdd(spent, -e.Delta)
-		}
+	spent, err := s.transferredSince(ctx, in.UserID, cutoff)
+	if err != nil {
+		return TransferResult{}, err
 	}
 	if spent > c.DailyTransferLimit-in.Amount {
 		return TransferResult{}, ErrRateLimit
@@ -366,17 +333,19 @@ func (s *FileStore) Reward(ctx context.Context, in RewardInput) (RewardResult, e
 	if err != nil {
 		return RewardResult{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err = ctx.Err(); err != nil {
+	if err = s.mu.LockContext(ctx); err != nil {
 		return RewardResult{}, err
 	}
-	if prior, ok := findOperation(s.data.Operations, actor, requestID); ok {
+	defer s.mu.Unlock()
+	if prior, ok := s.findOperation(actor, requestID); ok {
 		if prior.Fingerprint != fp {
 			return RewardResult{}, ErrIdempotencyConflict
 		}
 		if len(prior.EntryIDs) != 1 {
 			return RewardResult{}, ErrStoreUnavailable
+		}
+		if err := CheckWriteAuthorization(ctx); err != nil {
+			return RewardResult{}, err
 		}
 		return RewardResult{Entry: findEntry(s.data.Entries, prior.EntryIDs[0]), Replayed: true}, nil
 	}
@@ -386,23 +355,21 @@ func (s *FileStore) Reward(ctx context.Context, in RewardInput) (RewardResult, e
 	if err != nil {
 		return RewardResult{}, err
 	}
-	var userTotal, globalTotal int64
-	publicationCount := 0
-	for i := len(s.data.Entries) - 1; i >= 0; i-- {
-		e := s.data.Entries[i]
-		if in.Kind == RewardCheckIn && e.UserID == in.UserID && e.Kind == RewardCheckIn && now.Before(cfg.CheckInRule().Next(e.CreatedAt)) {
-			return RewardResult{Entry: e, Replayed: true}, nil
+	if in.Kind == RewardCheckIn {
+		entry, found, err := s.checkInReceipt(ctx, in.UserID, cfg, now)
+		if err != nil {
+			return RewardResult{}, err
 		}
-		if !IsReward(e.Kind) || !e.CreatedAt.After(now.Add(-24*time.Hour)) {
-			continue
-		}
-		globalTotal = saturatingAdd(globalTotal, e.Delta)
-		if e.UserID == in.UserID {
-			userTotal = saturatingAdd(userTotal, e.Delta)
-			if e.Kind == RewardPublication {
-				publicationCount++
+		if found {
+			if err := CheckWriteAuthorization(ctx); err != nil {
+				return RewardResult{}, err
 			}
+			return RewardResult{Entry: entry, Replayed: true}, nil
 		}
+	}
+	userTotal, globalTotal, publicationCount, err := s.rewardUsageSince(ctx, in.UserID, now.Add(-24*time.Hour))
+	if err != nil {
+		return RewardResult{}, err
 	}
 	if userTotal > cfg.DailyRewardLimit-amount || globalTotal > cfg.DailyIssuanceLimit-amount || in.Kind == RewardPublication && publicationCount >= cfg.PublicationDailyLimit {
 		return RewardResult{}, ErrRewardLimit
@@ -411,25 +378,15 @@ func (s *FileStore) Reward(ctx context.Context, in RewardInput) (RewardResult, e
 	return RewardResult{Entry: entry}, err
 }
 
-func findOperation(ops []Operation, actor int64, request string) (Operation, bool) {
-	for _, op := range ops {
-		if op.ActorID == actor && op.RequestID == request {
-			return op, true
-		}
-	}
-	return Operation{}, false
-}
-
 func (s *FileStore) Receipt(ctx context.Context, actor int64, request string) ([]Entry, string, error) {
 	if actor < 0 || !ValidRequestID(request) {
 		return nil, "", ErrInvalid
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := s.mu.RLockContext(ctx); err != nil {
 		return nil, "", err
 	}
-	op, ok := findOperation(s.data.Operations, actor, request)
+	defer s.mu.RUnlock()
+	op, ok := s.findOperation(actor, request)
 	if !ok {
 		return nil, "", nil
 	}
@@ -440,7 +397,9 @@ func (s *FileStore) Receipt(ctx context.Context, actor int64, request string) ([
 	return entries, op.Fingerprint, nil
 }
 func findEntry(entries []Entry, id int64) Entry {
-	for _, e := range entries {
+	// File validation and append-only writes guarantee ID == position + 1.
+	if id > 0 && id <= int64(len(entries)) {
+		e := entries[id-1]
 		if e.ID == id {
 			return e
 		}
@@ -498,17 +457,28 @@ func (s *FileStore) persist(ctx context.Context, d fileState) error {
 		if closeErr != nil {
 			return closeErr
 		}
-		if err = ctx.Err(); err != nil {
+		if err = CheckWriteAuthorization(ctx); err != nil {
 			return err
 		}
+		// Session storage can block. Preserve the final conflict check after
+		// that wait so an independent writer's commit is not overwritten.
 		if err = s.unchanged(); err != nil {
+			return err
+		}
+		if err = ctx.Err(); err != nil {
 			return err
 		}
 		if err = packagefs.ReplaceRegularFileNoSymlink(f.Name(), s.path); err != nil {
 			return err
 		}
 		s.digest, s.exists = sha256.Sum256(body), true
+	} else if err := CheckWriteAuthorization(ctx); err != nil {
+		return err
 	}
+	firstNewOperation := len(s.data.Operations)
+	firstNewEntry := len(s.data.Entries)
 	s.data = d
+	s.indexOperations(firstNewOperation)
+	s.indexEntries(firstNewEntry)
 	return nil
 }

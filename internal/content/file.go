@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/trace"
-	"sync"
 	"sync/atomic"
 
 	"newpress.local/newpress/internal/activity"
@@ -25,7 +24,7 @@ const maxContentFileBytes = 128 << 20
 // It is intended for a single process. PostgreSQL remains the shared-store
 // option. Readers only see a candidate after its durable replacement succeeds.
 type FileRepository struct {
-	mu     sync.RWMutex
+	mu     storeRWMutex
 	state  *MemoryRepository
 	path   string
 	digest [sha256.Size]byte
@@ -100,6 +99,16 @@ func NewFileRepository(path string, seed bool) (*FileRepository, error) {
 	}
 	repository.searchState.Store(repository.state)
 	return repository, nil
+}
+
+// StoredAt reports whether path names this repository's configured snapshot.
+func (repository *FileRepository) StoredAt(path string) bool {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	relative, err := filepath.Rel(repository.path, absolute)
+	return err == nil && relative == "."
 }
 
 func readContentFile(path string) ([]byte, error) {
@@ -229,6 +238,10 @@ func replaceContentFile(ctx context.Context, path string, populate func(io.Write
 		return err
 	}
 	region = trace.StartRegion(ctx, "content.file.replace")
+	if err := checkContentCommit(ctx); err != nil {
+		region.End()
+		return err
+	}
 	err = packagefs.ReplaceRegularFileNoSymlink(temporary.Name(), path)
 	region.End()
 	if err != nil {
@@ -561,14 +574,17 @@ func fileContentChangeWithClone[T any](ctx context.Context, repository *FileRepo
 		defer task.End()
 	}
 	region := trace.StartRegion(ctx, "content.file.lock")
-	repository.mu.Lock()
+	err := repository.mu.LockContext(ctx)
 	region.End()
+	if err != nil {
+		return zero, err
+	}
 	defer repository.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
 	region = trace.StartRegion(ctx, "content.file.verify")
-	err := repository.readyLocked()
+	err = repository.readyLocked()
 	region.End()
 	if err != nil {
 		return zero, err
@@ -631,7 +647,9 @@ func (repository *FileRepository) Ready(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	repository.mu.RLock()
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return err
+	}
 	defer repository.mu.RUnlock()
 	return repository.readyLocked()
 }

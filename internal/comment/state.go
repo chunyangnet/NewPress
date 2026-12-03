@@ -62,7 +62,9 @@ func (s *FileStore) GetCommentStates(ctx context.Context, ids []int64) (map[int6
 	if s == nil {
 		return nil, ErrNotFound
 	}
-	s.mu.RLock()
+	if err := s.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer s.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err

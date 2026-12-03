@@ -11,11 +11,23 @@ import (
 // Trash retains the original object and identity, changing only its indexed
 // availability. Application callers must check references before this write.
 func (m *Manager) Trash(id, expectedVersion int64) (Item, error) {
+	return m.TrashContext(context.Background(), id, expectedVersion)
+}
+
+func (m *Manager) TrashContext(ctx context.Context, id, expectedVersion int64) (Item, error) {
+	if err := ctx.Err(); err != nil {
+		return Item{}, err
+	}
 	if m == nil || id <= 0 {
 		return Item{}, ErrNotFound
 	}
-	m.mu.Lock()
+	if err := m.mu.LockContext(ctx); err != nil {
+		return Item{}, err
+	}
 	defer m.mu.Unlock()
+	if err := CheckWriteAccess(ctx); err != nil {
+		return Item{}, err
+	}
 	current, exists := m.items[id]
 	if !exists {
 		return Item{}, ErrNotFound
@@ -28,7 +40,10 @@ func (m *Manager) Trash(id, expectedVersion int64) (Item, error) {
 	}
 	updated := current
 	updated.TrashedAt = time.Now().UTC()
-	return m.saveStateLocked(current, updated)
+	if err := CheckWriteAccess(ctx); err != nil {
+		return Item{}, err
+	}
+	return m.saveStateLocked(ctx, current, updated)
 }
 
 // Restore validates the retained bytes before making the original URL public.
@@ -39,8 +54,13 @@ func (m *Manager) Restore(ctx context.Context, id, expectedVersion int64) (Item,
 	if m == nil || id <= 0 {
 		return Item{}, ErrNotFound
 	}
-	m.mu.Lock()
+	if err := m.mu.LockContext(ctx); err != nil {
+		return Item{}, err
+	}
 	defer m.mu.Unlock()
+	if err := CheckWriteAccess(ctx); err != nil {
+		return Item{}, err
+	}
 	current, exists := m.items[id]
 	if !exists {
 		return Item{}, ErrNotFound
@@ -72,21 +92,21 @@ func (m *Manager) Restore(ctx context.Context, id, expectedVersion int64) (Item,
 			return current, ErrObjectCorrupt
 		}
 	}
-	if err := ctx.Err(); err != nil {
+	if err := CheckWriteAccess(ctx); err != nil {
 		return current, err
 	}
 	updated := current
 	updated.TrashedAt = time.Time{}
-	return m.saveStateLocked(current, updated)
+	return m.saveStateLocked(ctx, current, updated)
 }
 
-func (m *Manager) saveStateLocked(current, updated Item) (Item, error) {
+func (m *Manager) saveStateLocked(ctx context.Context, current, updated Item) (Item, error) {
 	updated.Version++
 	updated.UpdatedAt = time.Now().UTC()
 	previousUpdatedAt := m.updatedAt
 	m.items[current.ID] = updated
 	m.updatedAt = updated.UpdatedAt
-	if err := m.persistLocked(); err != nil {
+	if err := m.persistLockedContext(ctx); err != nil {
 		m.items[current.ID] = current
 		m.updatedAt = previousUpdatedAt
 		return current, err

@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -50,6 +51,7 @@ func (s *Server) adminSiteSettingsSubmit(writer http.ResponseWriter, request *ht
 			s.renderSiteSettings(writer, request, http.StatusBadRequest, principal, false, nil, site.SettingsSnapshot{}, adminNotice{"导入文件格式不正确", "error"})
 			return
 		}
+		defer request.MultipartForm.RemoveAll()
 	case mediaErr == nil && strings.EqualFold(mediaType, "application/x-www-form-urlencoded"):
 		if err := request.ParseForm(); err != nil {
 			s.renderSiteSettings(writer, request, http.StatusBadRequest, principal, false, nil, site.SettingsSnapshot{}, adminNotice{"设置请求格式不正确", "error"})
@@ -57,6 +59,17 @@ func (s *Server) adminSiteSettingsSubmit(writer http.ResponseWriter, request *ht
 		}
 	default:
 		writeJSON(writer, http.StatusUnsupportedMediaType, map[string]string{"error": "site_settings_form_content_type_required"})
+		return
+	}
+	if request.Context().Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
+	request, ok = s.freshSessionRequest(writer, request)
+	if !ok {
+		return
+	}
+	principal, _, ok = s.requireAdminPageCapability(writer, request, auth.CapabilitySettingsManage)
+	if !ok {
 		return
 	}
 	form := request.PostForm
@@ -69,6 +82,7 @@ func (s *Server) adminSiteSettingsSubmit(writer http.ResponseWriter, request *ht
 		writeJSON(writer, http.StatusForbidden, map[string]string{"error": "csrf_validation_failed"})
 		return
 	}
+	request = request.WithContext(s.settingsWriteContext(request, auth.CapabilitySettingsManage, form.Get("csrf_token")))
 
 	switch action {
 	case "save":
@@ -78,27 +92,34 @@ func (s *Server) adminSiteSettingsSubmit(writer http.ResponseWriter, request *ht
 			s.renderSiteSettings(writer, request, http.StatusBadRequest, principal, false, nil, site.SettingsSnapshot{}, adminNotice{"设置字段未知、重复或缺失", "error"})
 			return
 		}
-		candidate.Modules = s.siteSettings.Snapshot().Settings.Modules
-		preview := s.siteSettings.Preview(candidate)
+		preview, err := s.siteSettings.SnapshotContext(request.Context())
+		if s.settingsWriteAccessError(writer, request, err) {
+			return
+		}
+		candidate.Modules = preview.Settings.Modules
 		if len(fieldErrors) > 0 {
+			preview, err = s.siteSettings.PreviewContext(request.Context(), candidate)
+			if s.settingsWriteAccessError(writer, request, err) {
+				return
+			}
 			s.renderSiteSettings(writer, request, http.StatusUnprocessableEntity, principal, false, fieldErrors, preview, adminNotice{"有些站点设置未通过校验，请检查标记字段", "error"})
 			return
 		}
-		snapshot, fieldErrors, err := s.siteSettings.Save(revision, candidate)
+		snapshot, fieldErrors, err := s.siteSettings.SaveContext(request.Context(), revision, candidate)
 		if s.handleSiteSettingsSaveError(writer, request, principal, err, fieldErrors, snapshot) {
 			return
 		}
-		http.Redirect(writer, request, "/admin/settings/?notice=saved", http.StatusSeeOther)
+		s.redirectSettingsWrite(writer, request, "/admin/settings/?notice=saved")
 	case "reset":
 		if len(form) != 3 {
 			writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid_site_settings_reset_shape"})
 			return
 		}
-		snapshot, err := s.siteSettings.Reset(revision)
+		snapshot, err := s.siteSettings.ResetContext(request.Context(), revision)
 		if s.handleSiteSettingsSaveError(writer, request, principal, err, nil, snapshot) {
 			return
 		}
-		http.Redirect(writer, request, "/admin/settings/?notice=reset", http.StatusSeeOther)
+		s.redirectSettingsWrite(writer, request, "/admin/settings/?notice=reset")
 	case "import":
 		if len(form) != 3 || request.MultipartForm == nil || len(request.MultipartForm.File) != 1 {
 			writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid_site_settings_import_shape"})
@@ -115,7 +136,10 @@ func (s *Server) adminSiteSettingsSubmit(writer http.ResponseWriter, request *ht
 			return
 		}
 		defer file.Close()
-		snapshot, fieldErrors, err := s.siteSettings.Import(file, revision)
+		snapshot, fieldErrors, err := s.siteSettings.ImportContext(request.Context(), file, revision)
+		if s.settingsWriteAccessError(writer, request, err) {
+			return
+		}
 		if err != nil && !errors.Is(err, site.ErrRevisionConflict) && !errors.Is(err, site.ErrRevisionRequired) {
 			s.renderSiteSettings(writer, request, http.StatusUnprocessableEntity, principal, false, fieldErrors, snapshot, adminNotice{"导入失败：" + err.Error(), "error"})
 			return
@@ -123,7 +147,7 @@ func (s *Server) adminSiteSettingsSubmit(writer http.ResponseWriter, request *ht
 		if s.handleSiteSettingsSaveError(writer, request, principal, err, fieldErrors, snapshot) {
 			return
 		}
-		http.Redirect(writer, request, "/admin/settings/?notice=imported", http.StatusSeeOther)
+		s.redirectSettingsWrite(writer, request, "/admin/settings/?notice=imported")
 	default:
 		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "unknown_site_settings_action"})
 	}
@@ -136,20 +160,34 @@ func (s *Server) adminSiteSettingsExport(writer http.ResponseWriter, request *ht
 	if _, ok := s.strictAPIQuery(writer, request, nil); !ok {
 		return
 	}
-	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-	writer.Header().Set("Content-Disposition", `attachment; filename="newpress-site-settings.json"`)
-	writer.Header().Set("Cache-Control", "no-store")
-	if err := s.siteSettings.Export(writer); err != nil {
-		slog.Error("export site settings", "error", err)
+	access := func() error { return s.adminReadAccess(request, auth.CapabilitySettingsManage) }
+	snapshot, err := s.siteSettings.SnapshotContext(request.Context())
+	if err != nil {
+		s.diagnosticReadError(writer, request, err)
+		return
 	}
+	var encoded bytes.Buffer
+	if err := snapshot.Export(&encoded); err != nil {
+		slog.Error("export site settings", "error", err)
+		if s.recheckDiagnosticPage(writer, request, access) {
+			s.renderError(writer, http.StatusInternalServerError, "站点设置暂时无法导出，请稍后重试")
+		}
+		return
+	}
+	s.writeSettingsExport(writer, request, "newpress-site-settings.json", encoded.Bytes(), access)
 }
 
 func (s *Server) renderSiteSettings(writer http.ResponseWriter, request *http.Request, status int, principal auth.Principal, readOnly bool, fieldErrors map[string]string, override site.SettingsSnapshot, notice adminNotice) {
+	access := func() error { return s.diagnosticPageAccess(request, principal, auth.CapabilitySettingsManage) }
+	check := func() bool { return s.recheckDiagnosticPage(writer, request, access) }
+	if !check() {
+		return
+	}
 	data := s.baseViewFor(writer, "站点设置", "集中管理站点身份、写作、评论、阅读、API、SEO 与运维策略", "/admin/settings/")
 	data.BodyClass = "is-admin is-admin-site-settings"
 	data.ActiveNav = "account"
 	data.IsAdmin = true
-	data.Admin = s.adminView("settings", principal, readOnly)
+	data.Admin = s.adminViewContext(request.Context(), "settings", principal, readOnly)
 	if override.Revision != "" {
 		data.Admin.SiteSettings = override
 	}
@@ -157,10 +195,13 @@ func (s *Server) renderSiteSettings(writer http.ResponseWriter, request *http.Re
 	data.Admin.Notice = notice.Message
 	data.Admin.NoticeTone = notice.Tone
 	data.Admin.Runtime = s.siteRuntimeSettings()
-	s.render(writer, status, "admin-settings", data)
+	s.renderChecked(writer, status, "admin-settings", data, request, check, access)
 }
 
 func (s *Server) handleSiteSettingsSaveError(writer http.ResponseWriter, request *http.Request, principal auth.Principal, err error, fieldErrors map[string]string, snapshot site.SettingsSnapshot) bool {
+	if s.settingsWriteAccessError(writer, request, err) {
+		return true
+	}
 	switch {
 	case errors.Is(err, site.ErrRevisionRequired):
 		s.renderSiteSettings(writer, request, http.StatusPreconditionRequired, principal, false, fieldErrors, snapshot, adminNotice{"缺少设置修订号，请刷新页面后重试", "error"})

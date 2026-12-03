@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -112,10 +113,26 @@ func (s *Store) Runtime() Settings {
 	return clone(s.settings, false)
 }
 
+// TryRuntime returns an independent committed snapshot without waiting for a
+// settings writer. A false result must be retried outside storage locks.
+func (s *Store) TryRuntime() (Settings, bool) {
+	if !s.mu.TryRLock() {
+		return Settings{}, false
+	}
+	defer s.mu.RUnlock()
+	return clone(s.settings, false), true
+}
+
 func ValidCallbackBase(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || len(raw) > 2048 || strings.ContainsAny(raw, "\\\r\n\t") {
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || strings.HasSuffix(u.Host, ":") || (u.EscapedPath() != "" && u.EscapedPath() != "/") || len(raw) > 2048 || strings.ContainsAny(raw, "?#\\\r\n\t") {
 		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return false
+		}
 	}
 	return u.Scheme == "https" || u.Scheme == "http" && slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname())
 }
@@ -126,10 +143,11 @@ func validCredential(raw string, max int) bool {
 
 func normalize(in, old Settings) (Settings, error) {
 	in = clone(in, false)
-	in.CallbackBaseURL = strings.TrimRight(strings.TrimSpace(in.CallbackBaseURL), "/")
+	in.CallbackBaseURL = strings.TrimSpace(in.CallbackBaseURL)
 	if in.CallbackBaseURL != "" && !ValidCallbackBase(in.CallbackBaseURL) {
 		return Settings{}, errors.New("回调站点地址须为 HTTPS 域名，不含路径、查询或凭据；本地调试可用 HTTP localhost")
 	}
+	in.CallbackBaseURL = strings.TrimSuffix(in.CallbackBaseURL, "/")
 	if len(in.Providers) > len(site.LoginProviderOrder) {
 		return Settings{}, errors.New("第三方登录配置过多")
 	}

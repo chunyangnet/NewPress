@@ -30,7 +30,7 @@ func (b *RecognitionBackend) Read(ctx context.Context) (recognition.State, error
 	return state, e
 }
 func (b *RecognitionBackend) Update(ctx context.Context, fn func(*recognition.State) error) error {
-	tx, e := b.pool.Begin(ctx)
+	tx, e := beginRedemptionLedger(ctx, b.pool, pgx.TxOptions{})
 	if e != nil {
 		return e
 	}
@@ -66,5 +66,5 @@ func (b *RecognitionBackend) Update(ctx context.Context, fn func(*recognition.St
 	if _, e = tx.Exec(ctx, `UPDATE np_recognition_state SET data=$1 WHERE id=1`, raw); e != nil {
 		return e
 	}
-	return tx.Commit(ctx)
+	return commitCurrencyWrite(ctx, b.pool, tx)
 }

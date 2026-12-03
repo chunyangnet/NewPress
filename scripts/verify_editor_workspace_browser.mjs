@@ -107,7 +107,10 @@ for (const name of selected) {
       'chunnel-emoji.js', 'chunnel-article-badge-editor.js', 'chunnel-selects.js',
       'newpress-resource-loader.js', 'newpress-editor-media-loader.js', 'newpress-component-loader.js', 'newpress-editor-tools-loader.js'];
     assert.deepEqual(initialScripts.filter(script => merged.includes(script)), []);
+    // The common feedback bridge stays small and the included native selects
+    // request the shared menu runtime; neither restores legacy editor entries.
     assert.deepEqual([...initialScripts].sort(), ['chunnel-color-mode.js', 'chunnel-ai-loader.js',
+      'chunnel-choice-menu.js', 'newpress-feedback-loader.js',
       'newpress-editor-page.js', 'newpress-document-editor.js'].sort());
     assert.equal(await page.locator('script[data-editor-media-loader][data-component-loader][data-editor-tools-loader]').count(), 1);
     assert.equal(await page.locator('[data-content-status]').getAttribute('data-choice'), '');
@@ -236,6 +239,16 @@ for (const name of selected) {
 
     await fresh(); mode = 'lost'; await setTitle('丢失回执的原保存'); await save();
     await page.waitForFunction(() => document.querySelector('[data-content-editor]').dataset.editorPendingSubmission === 'true' && !document.querySelector('[data-content-editor]').hasAttribute('aria-busy'));
+    await page.locator('.np-feedback[data-tone=error]').first().waitFor();
+    for (const width of [390,1280]) {
+      await page.setViewportSize({width,height:900});
+      const button = await page.locator('button[name=action][value=save]').boundingBox();
+      for (const notice of await page.locator('.np-feedback').all()) {
+        const rect = await notice.boundingBox();
+        assert.ok(rect && button && (rect.x+rect.width <= button.x || rect.x >= button.x+button.width || rect.y+rect.height <= button.y || rect.y >= button.y+button.height), 'persistent feedback must leave save actions unobstructed');
+      }
+      await page.screenshot({path:resolve(directory, `${variant}-editor-save-retry-${name}-${width}.png`)});
+    }
     const sent = editRequests().at(-1); await setTitle('丢失回执后的新输入'); mode = 'replay'; await save(); await idle();
     assert.equal(editRequests().at(-1).key, sent.key); assert.equal(editRequests().at(-1).body, sent.body);
     assert.equal(await page.locator('[name="title"]').inputValue(), '丢失回执后的新输入');

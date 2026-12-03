@@ -9,6 +9,25 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 for (const variant of ['TypeScript', 'generated']) {
 const source = variant === 'TypeScript' ? compile('frontend/shared/account.ts') : readFileSync('themes/chunnel/assets/js/chunnel-account.js', 'utf8');
 const test = (name, fn) => nodeTest(variant + ': account ' + name, fn);
+
+test('guest session notifications stay idle and login reloads the guest page once', () => {
+  const events = {}, root = { dataset: { accountUser: '0' }, hidden: false, querySelector: () => null };
+  let reloads = 0;
+  vm.runInNewContext(source, {
+    document: { querySelector: () => root, addEventListener(name, listener) { events[name] = listener; } },
+    window: { ChunnelInteractions: { api() { throw new Error('guest must not load private data'); }, getSession: async () => ({ authenticated: false }), run() {} }, ChunnelEngagement: {} },
+    location: { reload() { reloads++; } },
+  });
+  assert.doesNotThrow(() => events['chunnel:session']({ detail: { authenticated: false } }));
+  assert.equal(reloads, 0);
+  assert.equal(root.hidden, false);
+  assert.doesNotThrow(() => events['chunnel:session']({ detail: { authenticated: true, id: 2 } }));
+  assert.equal(reloads, 1);
+  assert.equal(root.hidden, true);
+  events['chunnel:session']({ detail: { authenticated: true, id: 2 } });
+  assert.equal(reloads, 1);
+});
+
 function fixture(view = 'like') {
   class Element {
     constructor(tag = 'div') { Object.assign(this, { tag, dataset: {}, attributes: {}, children: [], listeners: {}, selectors: new Map(), value: '', _text: '', hidden: false, disabled: false, replacements: 0 }); }

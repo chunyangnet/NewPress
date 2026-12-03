@@ -24,11 +24,12 @@ func TestBulkCommentModerationKeepsPostgreSQLAtomicContract(t *testing.T) {
 		"defer tx.Rollback(ctx)",
 		"ORDER BY id",
 		"FOR UPDATE",
+		"checkCommentWrite(ctx, repository.pool, tx)",
 		"len(locked) != len(ids)",
 		"item.Version != expectedVersions[item.ID]",
 		"UPDATE np_comments",
 		"INSERT INTO np_audit_events",
-		"tx.Commit(ctx)",
+		"commitCommentWrite(ctx, repository.pool, tx)",
 	}
 	position := -1
 	for _, marker := range markers {

@@ -11,7 +11,6 @@ import (
 	"math/big"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"newpress.local/newpress/internal/accessconfig"
@@ -23,11 +22,12 @@ import (
 const accessBrowserCookie = "np_access_browser"
 
 type registrationRuntime struct {
-	mu      sync.Mutex
-	codes   map[string]*contactCode
-	states  map[string]oauthState
-	pending map[string]oauthPending
-	client  *http.Client // injectable transport for protocol tests
+	browsers registrationBrowsers
+	mu       registrationMutex
+	codes    map[string]*contactCode
+	states   map[string]oauthState
+	pending  map[string]oauthPending
+	client   *http.Client // injectable transport for protocol tests
 }
 type contactCode struct {
 	Browser, Channel, Target, Purpose, Digest string
@@ -142,7 +142,9 @@ func (s *Server) socialRegistrationCode(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if input.Purpose == "bind" {
-		s.registration.mu.Lock()
+		if !s.lockRegistration(w, r) {
+			return
+		}
 		s.registration.prepare()
 		pending, ok := s.registration.pending[browser]
 		s.registration.mu.Unlock()
@@ -184,7 +186,22 @@ func (s *Server) socialRegistrationCode(w http.ResponseWriter, r *http.Request) 
 	if !s.requireVerification(w, r, scene, input.VerificationToken) {
 		return
 	}
-	s.registration.mu.Lock()
+	if !s.lockRegistration(w, r) {
+		return
+	}
+	// Issuance can queue behind an account mutation. Re-read the relevant
+	// switches before reserving a code and starting delivery.
+	settings = s.siteSettings.Snapshot().Settings
+	if input.Purpose == "login" && !settings.RegistrationPolicy().AllowsCodeLogin() {
+		s.registration.mu.Unlock()
+		s.writeAPIError(w, r, 403, "auth.code_login_disabled", "本站已关闭验证码登录，请使用密码或快捷登录", nil)
+		return
+	}
+	if input.Purpose == "register" && settings.AccountRegistration() == "closed" {
+		s.registration.mu.Unlock()
+		s.writeAPIError(w, r, 403, "auth.registration_closed", "本站暂未开放注册", nil)
+		return
+	}
 	s.registration.prepare()
 	for _, old := range s.registration.codes {
 		if old.Channel == input.Channel && old.Target == input.Target && time.Since(old.Sent) < time.Minute {
@@ -241,7 +258,8 @@ func (s *Server) socialRegistrationCode(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, 200, map[string]any{"ok": true, "challenge": raw, "retry_after": 60, "expires_in": 600})
 }
 
-// Caller holds registration.mu until the resulting account mutation commits.
+// Caller holds registration.mu while inspecting the proof and keeps its browser
+// operation admitted until the account commits and the checked proof is consumed.
 func (s *Server) checkContact(browser, channel, target, purpose, challenge, code string) error {
 	entry := s.registration.codes[secretDigest(challenge)]
 	if entry == nil || entry.Failed || !entry.Ready || entry.Browser != browser || entry.Channel != channel || entry.Target != target || entry.Purpose != purpose || !time.Now().Before(entry.Expires) || entry.Attempts >= 5 {
@@ -348,26 +366,47 @@ func (s *Server) registerOrBind(w http.ResponseWriter, r *http.Request, binding 
 	requestKey := secretDigest(browser + ":" + input.RequestID)
 	// Reconcile a committed registration before consuming another verification
 	// proof. The browser secret and complete request digest must both match.
-	if s.reconcileRegistration(w, r, requestKey, digest, p) {
+	if prior, handled := s.reconcileRegistration(w, r, requestKey, digest, p); handled {
+		if prior.ID > 0 {
+			s.finishRegistration(w, r, prior)
+		}
 		return
 	}
-	s.registration.mu.Lock()
-	defer s.registration.mu.Unlock()
+	unlock, ok := s.lockRegistrationBrowser(w, r, browser)
+	if !ok {
+		return
+	}
+	defer unlock()
+	if !s.lockRegistration(w, r) {
+		return
+	}
+	s.registration.prepare()
+	pending, hasPending := s.registration.pending[browser]
+	s.registration.mu.Unlock()
+	// A queued request must use the policy that is in effect after admission.
+	settings = s.siteSettings.Snapshot().Settings
+	p = settings.RegistrationPolicy()
+	if settings.AccountRegistration() == "invite" && p.Referrals().Enabled {
+		p.Fields.InvitationCode = "required"
+	}
 	// Another attempt can commit while this one waits for the lock. Recheck
 	// before looking at the one-time codes or OAuth state that it consumed.
-	if s.reconcileRegistration(w, r, requestKey, digest, p) {
+	if prior, handled := s.reconcileRegistration(w, r, requestKey, digest, p); handled {
+		unlock()
+		if prior.ID > 0 {
+			s.finishRegistration(w, r, prior)
+		}
 		return
 	}
 	if !s.requireVerification(w, r, "register", input.VerificationToken) {
 		return
 	}
-	s.registration.prepare()
-	var pending oauthPending
+	if !binding {
+		pending = oauthPending{}
+	}
 	var existing auth.User
 	if binding {
-		var ok bool
-		pending, ok = s.registration.pending[browser]
-		if !ok || !secretEqual(pending.BindingID, input.BindingID) {
+		if !hasPending || !secretEqual(pending.BindingID, input.BindingID) {
 			s.writeAPIError(w, r, 401, "auth.binding_expired", "快捷登录已过期，请重新授权", nil)
 			return
 		}
@@ -426,6 +465,7 @@ func (s *Server) registerOrBind(w http.ResponseWriter, r *http.Request, binding 
 		return
 	}
 	var linkEmail string
+	var proofExpiry time.Time
 	if input.Token != "" {
 		record, err := s.auth.RegistrationLink(r.Context(), input.Token, input.Kind)
 		if err != nil {
@@ -433,6 +473,7 @@ func (s *Server) registerOrBind(w http.ResponseWriter, r *http.Request, binding 
 			return
 		}
 		linkEmail = record.Email
+		proofExpiry = record.ExpiresAt
 		input.Email = record.Email
 	}
 	fields := validateRegistrationInput(p, &input, binding)
@@ -515,19 +556,34 @@ func (s *Server) registerOrBind(w http.ResponseWriter, r *http.Request, binding 
 	if binding {
 		purpose = "bind"
 	}
-	if input.Email != "" && p.EmailVerification && !verifiedEmail {
-		if err := s.checkContact(browser, "email", input.Email, purpose, input.EmailChallenge, input.EmailCode); err != nil {
-			s.accessError(w, r, err)
-			return
+	checkedContacts := map[string]*contactCode{}
+	if err := func() error {
+		if err := s.registration.mu.LockContext(r.Context()); err != nil {
+			return err
 		}
-		verifiedEmail = true
-	}
-	if input.Phone != "" && p.PhoneVerification && !verifiedPhone {
-		if err := s.checkContact(browser, "phone", input.Phone, purpose, input.PhoneChallenge, input.PhoneCode); err != nil {
-			s.accessError(w, r, err)
-			return
+		defer s.registration.mu.Unlock()
+		if input.Email != "" && p.EmailVerification && !verifiedEmail {
+			if err := s.checkContact(browser, "email", input.Email, purpose, input.EmailChallenge, input.EmailCode); err != nil {
+				return err
+			}
+			key := secretDigest(input.EmailChallenge)
+			checkedContacts[key] = s.registration.codes[key]
+			proofExpiry = earlierRegistrationExpiry(proofExpiry, checkedContacts[key].Expires)
+			verifiedEmail = true
 		}
-		verifiedPhone = true
+		if input.Phone != "" && p.PhoneVerification && !verifiedPhone {
+			if err := s.checkContact(browser, "phone", input.Phone, purpose, input.PhoneChallenge, input.PhoneCode); err != nil {
+				return err
+			}
+			key := secretDigest(input.PhoneChallenge)
+			checkedContacts[key] = s.registration.codes[key]
+			proofExpiry = earlierRegistrationExpiry(proofExpiry, checkedContacts[key].Expires)
+			verifiedPhone = true
+		}
+		return nil
+	}(); err != nil {
+		s.accessError(w, r, err)
+		return
 	}
 	if input.Username == "" {
 		raw, err := auth.RandomCredential()
@@ -558,42 +614,55 @@ func (s *Server) registerOrBind(w http.ResponseWriter, r *http.Request, binding 
 	}
 	var u auth.User
 	var err error
+	writeContext := s.registrationWriteContext(r.Context(), settings.AccountRegistration(), p, existing.ID == 0, pending, proofExpiry)
 	if existing.ID > 0 {
-		u, err = s.auth.BindRegistration(r.Context(), existing, uinput, password)
+		u, err = s.auth.BindRegistration(writeContext, existing, uinput, password)
 	} else if input.Token != "" {
-		u, err = s.auth.CompleteAccess(r.Context(), input.Token, input.Kind, uinput, password)
+		u, err = s.auth.CompleteAccess(writeContext, input.Token, input.Kind, uinput, password)
 	} else {
-		u, err = s.auth.RegisterAccount(r.Context(), uinput, password)
+		u, err = s.auth.RegisterAccount(writeContext, uinput, password)
 	}
 	if err != nil {
-		s.accessError(w, r, err)
+		s.registrationCommitError(w, r, err)
 		return
 	}
-	delete(s.registration.codes, secretDigest(input.EmailChallenge))
-	delete(s.registration.codes, secretDigest(input.PhoneChallenge))
-	delete(s.registration.pending, browser)
+	// Commit cleanup must run even when the request was canceled after the
+	// durable write. Delete only proofs this operation actually checked; newer
+	// OAuth state published while storage was busy belongs to another attempt.
+	s.registration.mu.Lock()
+	for key, checked := range checkedContacts {
+		if s.registration.codes[key] == checked {
+			delete(s.registration.codes, key)
+		}
+	}
+	if binding && s.registration.pending[browser] == pending {
+		delete(s.registration.pending, browser)
+	}
+	s.registration.mu.Unlock()
+	// The account and consumed proofs are committed. Session storage and
+	// rewards no longer need to retain this browser's account admission.
+	unlock()
 	s.finishRegistration(w, r, u)
 }
 
-func (s *Server) reconcileRegistration(w http.ResponseWriter, r *http.Request, requestKey, digest string, p site.RegistrationPolicy) bool {
+func (s *Server) reconcileRegistration(w http.ResponseWriter, r *http.Request, requestKey, digest string, p site.RegistrationPolicy) (auth.User, bool) {
 	prior, err := s.auth.FindRegistration(r.Context(), "request", requestKey)
 	if errors.Is(err, auth.ErrUserNotFound) {
-		return false
+		return auth.User{}, false
 	}
 	if err != nil {
 		s.accessError(w, r, err)
-		return true
+		return auth.User{}, true
 	}
 	if prior.RegistrationDigest != digest || prior.RegistrationVersion != prior.Version || time.Since(prior.UpdatedAt) > 15*time.Minute {
 		s.accessError(w, r, auth.ErrRegistrationConflict)
-		return true
+		return auth.User{}, true
 	}
 	if len(prior.OAuthBindings) > 0 && len(missingOAuthBindings(p, prior)) > 0 {
 		s.writeAPIError(w, r, 409, "auth.registration_updated", "绑定要求已更新，请重新快捷登录", nil)
-		return true
+		return auth.User{}, true
 	}
-	s.finishRegistration(w, r, prior)
-	return true
+	return prior, true
 }
 
 func (s *Server) finishRegistration(w http.ResponseWriter, r *http.Request, u auth.User) {
@@ -644,11 +713,24 @@ func (s *Server) socialCodeLogin(w http.ResponseWriter, r *http.Request) {
 	if input.Channel == "email" {
 		input.Target = strings.ToLower(input.Target)
 	}
-	s.registration.mu.Lock()
-	defer s.registration.mu.Unlock()
+	unlock, ok := s.lockRegistrationBrowser(w, r, browser)
+	if !ok {
+		return
+	}
+	defer unlock()
+	if !s.lockRegistration(w, r) {
+		return
+	}
 	s.registration.prepare()
-	if err := s.checkContact(browser, input.Channel, input.Target, "login", input.Challenge, input.Code); err != nil {
+	checked := s.registration.codes[secretDigest(input.Challenge)]
+	err := s.checkContact(browser, input.Channel, input.Target, "login", input.Challenge, input.Code)
+	s.registration.mu.Unlock()
+	if err != nil {
 		s.accessError(w, r, err)
+		return
+	}
+	if !s.siteSettings.Snapshot().Settings.RegistrationPolicy().AllowsCodeLogin() {
+		s.writeAPIError(w, r, 403, "auth.code_login_disabled", "本站已关闭验证码登录，请使用密码或快捷登录", nil)
 		return
 	}
 	u, err := s.auth.FindRegistration(r.Context(), input.Channel, input.Target)
@@ -656,6 +738,27 @@ func (s *Server) socialCodeLogin(w http.ResponseWriter, r *http.Request) {
 		s.writeAPIError(w, r, 401, "auth.login_failed", "未找到可使用此验证方式登录的账号", nil)
 		return
 	}
-	delete(s.registration.codes, secretDigest(input.Challenge))
+	if !s.siteSettings.Snapshot().Settings.RegistrationPolicy().AllowsCodeLogin() {
+		s.writeAPIError(w, r, 403, "auth.code_login_disabled", "本站已关闭验证码登录，请使用密码或快捷登录", nil)
+		return
+	}
+	if !s.lockRegistration(w, r) {
+		return
+	}
+	// The private account read may have waited. Recheck expiry and identity
+	// before consuming this proof; all account operations for this browser
+	// remain ordered by its separate admission lock.
+	err = s.checkContact(browser, input.Channel, input.Target, "login", input.Challenge, input.Code)
+	if err == nil && s.registration.codes[secretDigest(input.Challenge)] == checked {
+		delete(s.registration.codes, secretDigest(input.Challenge))
+	} else if err == nil {
+		err = auth.ErrAccessInvalid
+	}
+	s.registration.mu.Unlock()
+	if err != nil {
+		s.accessError(w, r, err)
+		return
+	}
+	unlock()
 	s.finishRegistration(w, r, u)
 }

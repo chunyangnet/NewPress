@@ -95,7 +95,7 @@ func TestApprovedCountsErrorAndCancellation(t *testing.T) {
 				s.mu.Lock()
 				go func() { <-observed.entered; cancel(); s.mu.Unlock() }()
 			case "scan":
-				ctx = &commentReadCancelContext{Context: parent, cancel: cancel, at: 5}
+				ctx = &commentReadCancelContext{Context: parent, cancel: cancel, at: 7} // Two added lock-admission checks.
 			case "fallback":
 				store = &approvedFallback{Store: s, after: cancel}
 			case "batch":

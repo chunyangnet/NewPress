@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"sort"
@@ -81,17 +82,27 @@ func settingsBodyClasses(schema *settingSchema, values map[string]any) string {
 // PreviewSettings validates and projects an isolated candidate. It never changes
 // the manager's active settings, revision, timestamps or persisted document.
 func (m *Manager) PreviewSettings(values map[string]any) (SettingsSnapshot, string, string, map[string]string) {
-	m.mu.RLock()
+	snapshot, css, classes, fields, _ := m.PreviewSettingsContext(context.Background(), values)
+	return snapshot, css, classes, fields
+}
+
+func (m *Manager) PreviewSettingsContext(ctx context.Context, values map[string]any) (SettingsSnapshot, string, string, map[string]string, error) {
+	if err := m.mu.RLockContext(ctx); err != nil {
+		return SettingsSnapshot{}, "", "", nil, err
+	}
 	defer m.mu.RUnlock()
 	if m.settingsSchema == nil {
-		return SettingsSnapshot{}, "", "", map[string]string{"theme": "当前主题没有设置项"}
+		return SettingsSnapshot{}, "", "", map[string]string{"theme": "当前主题没有设置项"}, nil
 	}
 	normalized, fields := m.settingsSchema.validate(values)
+	if err := ctx.Err(); err != nil {
+		return SettingsSnapshot{}, "", "", nil, err
+	}
 	if len(fields) > 0 {
-		return SettingsSnapshot{}, "", "", fields
+		return SettingsSnapshot{}, "", "", fields, nil
 	}
 	snapshot := m.settingsSnapshot(normalized)
-	return snapshot, settingsCSS(m.settingsSchema, normalized), settingsBodyClasses(m.settingsSchema, normalized), nil
+	return snapshot, settingsCSS(m.settingsSchema, normalized), settingsBodyClasses(m.settingsSchema, normalized), nil, ctx.Err()
 }
 
 func settingCSSValue(property settingProperty, value any) (string, bool) {

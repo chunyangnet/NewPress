@@ -13,12 +13,17 @@ const until = async predicate => { const end = Date.now() + 15000; while (!predi
 for (const name of names) {
   const browser = await engines[name].launch(), context = await browser.newContext({ viewport: { width: 1365, height: 960 }, reducedMotion: 'reduce', timezoneId: 'America/Los_Angeles' }), page = await context.newPage();
   page.setDefaultTimeout(15000);
-  const errors = [], writes = [], external = [], scripts = [], counts = new Map();
+  const errors = [], runtimeErrors = [], writes = [], external = [], scripts = [], counts = new Map();
   let mode = 'valid', held = null, heldRead = null, sessionFailure = false, adminOverride = null;
   const json = (route, value, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
   const pendingKey = (owner, code = 'PHOTO-5') => `newpress.shop.coupon.pending.${owner}.${code}`;
   const check = message => { evidence.push({ browser: name, variant, message }); console.log(`${name}: ${message}`); };
-  page.on('pageerror', error => errors.push(error.message)); page.on('dialog', dialog => dialog.accept());
+  page.on('pageerror', error => errors.push({message:error.message,stack:error.stack,url:page.url(),after:evidence.at(-1)?.message})); page.on('dialog', dialog => dialog.accept());
+  await context.addInitScript(() => {
+    addEventListener('error', event => console.info('NEWPRESS_AUDIT_RUNTIME '+JSON.stringify({type:'error',message:event.message})));
+    addEventListener('unhandledrejection', event => console.info('NEWPRESS_AUDIT_RUNTIME '+JSON.stringify({type:'unhandledrejection',message:String(event.reason)})));
+  });
+  page.on('console', message => {if (message.text().startsWith('NEWPRESS_AUDIT_RUNTIME ')) runtimeErrors.push(JSON.parse(message.text().slice(23)));});
   page.on('request', request => { if (request.resourceType() === 'script') scripts.push(request.url()); });
   await context.request.get(fixture.login);
   const actualSession = await (await context.request.get(fixture.url + '/api/v1/shop/session')).json();
@@ -195,9 +200,15 @@ for (const name of names) {
     for (const [style, scheme, width] of [['classic', 'light', 1365], ['liquid-glass', 'dark', 390]]) {
       await context.request.post(fixture.url + '/fixture/style/' + style); await page.setViewportSize({ width, height: 960 }); await page.emulateMedia({ colorScheme: scheme });
       for (const route of ['home', 'admin', 'shop']) {
-        if (route === 'home') { await open('/'); await page.evaluate(() => sessionStorage.clear()); await open('/'); await ready(); }
+        if (route === 'home') {
+          await open('/'); await page.waitForLoadState('networkidle');
+          await page.evaluate(() => sessionStorage.clear()); await open('/'); await ready();
+        }
         else if (route === 'admin') await openEditor(1);
         else { await open('/shop/product/group/'); await text('[data-shop-detail-service]', '2'); }
+        // This loop inspects settled layouts. Deliberately held/aborted reads
+        // are exercised above; do not retire the next page during lazy setup.
+        await page.waitForLoadState('networkidle');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `${style} ${width} ${route}`);
         await page.screenshot({ path: resolve(directory, `${name}-${variant}-${style}-${width}-${route}.png`), fullPage: true });
       }
@@ -205,6 +216,8 @@ for (const name of names) {
     }
     await context.request.get(fixture.url + '/fixture/login/reader');
     assert.equal((await context.request.get(fixture.url + '/api/v1/admin/shop')).status(), 403);
+    await writeFile(resolve(directory, `${name}-${variant}-diagnostics.json`), JSON.stringify({errors,runtimeErrors,external,checks:evidence.filter(item => item.browser === name)}, null, 2)+'\n');
+    assert.deepEqual(runtimeErrors, []);
     assert.deepEqual(errors, []); assert.deepEqual(external, []); assert.equal(scripts.some(url => /analytics-react|echarts|react-dom/.test(url)), false);
     check('No page errors, external requests or analytics dependencies; readers cannot access shop administration.');
     await writeFile(resolve(directory, `${name}-${variant}.json`), JSON.stringify({ browser: name, variant, checks: evidence.filter(item => item.browser === name), mutationsIntercepted: writes.length, pageErrors: errors, externalRequests: external, scripts: [...new Set(scripts)] }, null, 2) + '\n');

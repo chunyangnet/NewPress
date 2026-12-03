@@ -35,9 +35,10 @@ for (const name of selected) {
         return json(route,profileMode==='malformed'?{...data,version:'wrong'}:{...data,display_name:body.display_name,bio:body.bio,locale:body.locale,version:data.version+1});
       }
       if(path==='/api/v1/social/profile/avatar') { const actual=await context.request.get(fixture.url+'/api/v1/social/profile');const data=await actual.json();return json(route,{...data,version:data.version+1}); }
-      if(path==='/api/v1/social/access/register') return json(route,registerMode==='unconfirmed'?{}:{ok:true,username:'migration-reader'});
+      if(path==='/api/v1/social/access/register') return json(route,registerMode==='unconfirmed'?{}:{ok:true,username:'migration-reader',authenticated:true});
       if(path==='/api/v1/social/access/code') return json(route,{ok:true,challenge:'browser-fixture-challenge',retry_after:60});
-      if(path==='/api/v1/social/access/code-login'||path==='/api/v1/social/access/request'||path==='/api/v1/social/access/complete')return json(route,{ok:true,username:'migration-reader'});
+      if(path==='/api/v1/social/access/code-login')return json(route,{ok:true,username:'migration-reader',authenticated:true});
+      if(path==='/api/v1/social/access/request'||path==='/api/v1/social/access/complete')return json(route,{ok:true,username:'migration-reader'});
       return json(route,{error:{message:'浏览器验收未保存该操作'}},409);
     }
     if(path==='/api/v1/social/access') {

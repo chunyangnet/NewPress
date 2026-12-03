@@ -1,0 +1,46 @@
+{{define "home-renewed"}}
+<div class="home-portal home-renewed shell" data-home-portal data-home-renewed>
+  <header class="home-masthead"><div class="home-masthead-copy"><h1>{{.Site.Title}}</h1></div><div class="home-date"><b>{{.Home.DateLabel}}</b><span>{{.Home.Weekday}}</span></div></header>
+  <div class="home-top">
+    {{if index .ThemeValues "market_module"}}<section class="home-module home-coupon-module" aria-label="商城优惠券" data-home-coupons hidden><header class="home-section-head"><div><h2><a href="/shop/">优惠券 {{template "icon" "arrow-right"}}</a></h2></div><a class="home-coupon-more" href="/shop/">去商城</a></header><div class="home-coupon-grid" data-home-coupon-list></div></section>{{end}}
+    {{range .Home.Top}}<section id="home-{{.Key}}" class="home-module home-device-{{.Visibility}}" data-home-module="{{.Key}}" aria-label="{{.Title}}">{{template "home-renewed-block" (dict "Key" .Key "Custom" .Custom "Page" $)}}</section>{{end}}
+  </div>
+  <div class="home-layout {{if and .Home.HasDesktopSidebar .Home.HasDesktopMain}}has-home-sidebar{{end}}">
+    <div class="home-content">{{range .Home.Main}}<section class="home-module home-device-{{.Visibility}}" data-home-module="{{.Key}}" aria-label="{{.Title}}">{{template "home-renewed-block" (dict "Key" .Key "Custom" .Custom "Page" $)}}</section>{{end}}</div>
+    {{if .Home.Aside}}<aside class="home-sidebar" aria-label="社区小工具">{{range .Home.Aside}}<section class="home-module home-device-{{.Visibility}}" data-home-module="{{.Key}}" aria-label="{{.Title}}">{{template "home-renewed-block" (dict "Key" .Key "Custom" .Custom "Page" $)}}</section>{{end}}</aside>{{end}}
+  </div>
+</div>
+{{end}}
+
+{{define "home-renewed-block"}}
+{{if eq .Key "hero"}}{{template "home-renewed-hero" .Page}}{{else if eq .Key "search_banner"}}{{template "home-renewed-search" .Page}}{{else}}{{template "home-block" .}}{{end}}
+{{end}}
+
+{{define "home-renewed-search"}}
+<div class="renewed-hero{{if not .Featured}} renewed-hero-empty{{end}}"><div class="renewed-intro">
+  <h2>{{index .ThemeValues "home_search_title"}}</h2>
+  {{if index .ThemeValues "home_search_summary"}}<p>{{index .ThemeValues "home_search_summary"}}</p>{{end}}
+  {{template "home-renewed-search-form" .}}
+</div>{{template "home-renewed-picks" .}}</div>
+{{end}}
+
+{{define "home-renewed-search-form"}}
+<form class="renewed-search" action="/explore/" method="get" role="search" aria-label="搜索站点内容">
+  <label><span class="sr-only">搜索文章、作者或关键词</span>{{template "icon" "search"}}<input type="search" name="q" placeholder="{{index .ThemeValues "home_search_placeholder"}}" maxlength="80" autocomplete="off"></label><button type="submit">搜索</button>
+</form>
+{{if .Home.SearchTerms}}<nav class="renewed-search-terms" aria-label="热门搜索">{{range .Home.SearchTerms}}<a href="{{.URL}}">{{.Title}}</a>{{end}}</nav>{{end}}
+{{end}}
+
+{{define "home-renewed-hero"}}
+<div class="renewed-hero{{if not .Featured}} renewed-hero-empty{{end}}">
+  <div class="renewed-intro"><h2>{{index .ThemeValues "hero_title"}}</h2>{{if index .ThemeValues "hero_summary"}}<p>{{index .ThemeValues "hero_summary"}}</p>{{end}}{{template "home-renewed-search-form" .}}</div>
+  {{template "home-renewed-picks" .}}
+</div>
+{{end}}
+
+{{define "home-renewed-picks"}}
+  {{if .Featured}}<div class="renewed-picks" aria-label="精选文章">{{range $i, $post := .Featured}}{{if lt $i 3}}<article class="renewed-pick{{if eq $i 0}} renewed-pick-lead{{end}}">
+    <div class="renewed-pick-cover"><img {{with index $.Images .CoverURL}}src="{{.CardSrc}}" srcset="{{.CardSrcSet}}"{{else}}src="{{assetOr .CoverURL "images/editorial/cover-print-small.webp"}}"{{end}} sizes="{{if eq $i 0}}(max-width: 760px) 94vw, 560px{{else}}72px{{end}}" alt="" width="720" height="430" {{if eq $i 0}}fetchpriority="high"{{else}}loading="lazy"{{end}}>{{template "article-badge-cover" .ArticleBadge}}</div>
+    <div class="renewed-pick-copy"><span>{{.Category}}</span><h3><a href="{{.URL}}">{{.Title}}</a></h3><p>{{.AuthorName}}</p></div>
+  </article>{{end}}{{end}}</div>{{end}}
+{{end}}

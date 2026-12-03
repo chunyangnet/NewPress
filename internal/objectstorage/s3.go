@@ -22,6 +22,7 @@ const storageChecksumMetadata = "newpress-sha256"
 type s3Backend struct {
 	client     *s3.Client
 	httpClient *http.Client
+	profile    Profile
 	bucket     string
 	timeout    time.Duration
 }
@@ -48,7 +49,7 @@ func newS3Backend(p Profile) (Backend, error) {
 	if p.Endpoint != "" {
 		options.BaseEndpoint = aws.String(p.Endpoint)
 	}
-	return &s3Backend{client: s3.New(options), httpClient: httpClient, bucket: p.Bucket, timeout: storageOperationTimeout(p)}, nil
+	return &s3Backend{client: s3.New(options), httpClient: httpClient, profile: p, bucket: p.Bucket, timeout: storageOperationTimeout(p)}, nil
 }
 
 func (b *s3Backend) Close() error {
@@ -164,6 +165,10 @@ func validateStorageUpload(key string, body io.ReadSeeker, info ObjectInfo) erro
 	if err := validateStorageKey(key); err != nil {
 		return err
 	}
+	return validateUploadBody(body, info)
+}
+
+func validateUploadBody(body io.ReadSeeker, info ObjectInfo) error {
 	if body == nil || info.Size < 0 || strings.ContainsAny(info.ContentType, "\r\n") {
 		return errors.New("上传内容无效")
 	}

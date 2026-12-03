@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -83,6 +84,40 @@ func TestAdminContentAPIAuthenticationSessionAndReadDTOs(t *testing.T) {
 	notModified := serveContentAPI(handler, cookie, http.MethodGet, target, "", map[string]string{"If-None-Match": item.Header().Get("ETag")})
 	if notModified.Code != http.StatusNotModified || notModified.Body.Len() != 0 || notModified.Header().Get("ETag") != item.Header().Get("ETag") {
 		t.Fatalf("conditional item = %d %#v %s", notModified.Code, notModified.Header(), notModified.Body.String())
+	}
+}
+
+func TestAdminContentListUsesRequestPermalinks(t *testing.T) {
+	s, _, repo, cookie, _ := newAuthenticatedContentServer(t)
+	want := make(map[int64]string)
+	for _, slug := range []string{"first-list-item", "second-list-item"} {
+		post, err := repo.Create(t.Context(), content.PostInput{Title: slug, Slug: slug, Status: content.StatusDraft})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[post.ID] = "/posts/id/" + strconv.FormatInt(post.ID, 10)
+	}
+	// The request began with ID permalinks. The live manager now uses slugs.
+	saved := s.siteSettings.Snapshot()
+	saved.Settings.Writing.PostPermalink = "id"
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), siteRequestKey{}, siteRequestState{snapshot: saved})
+		s.adminContentsAPI(w, r.WithContext(ctx))
+	})
+	w := serveContentAPI(h, cookie, http.MethodGet, "https://example.test/api/v1/admin/contents", "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("list status = %d", w.Code)
+	}
+	var list adminContentsAPIResponse
+	decodeAPIResponse(t, w, &list)
+	if len(list.Items) != len(want) {
+		t.Fatalf("got %d items, want %d", len(list.Items), len(want))
+	}
+	for _, item := range list.Items {
+		if expected := want[item.ID]; expected == "" || item.Permalink != expected {
+			t.Errorf("article %d permalink = %q, want %q", item.ID, item.Permalink, expected)
+		}
+		delete(want, item.ID)
 	}
 }
 

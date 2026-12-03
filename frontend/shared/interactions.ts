@@ -138,7 +138,8 @@ export function mountInteractions(): void {
     });
   }
   function applySession(session: ClientSession) {
-    const changed = (state.session?.id || 0) !== (session.id || 0) || state.session?.authenticated !== session.authenticated;
+    const changed = (state.session?.id || 0) !== (session.id || 0) || state.session?.authenticated !== session.authenticated
+      || state.session?.csrf_token !== session.csrf_token;
     if (changed) {
       saveActiveDraft();
       state.epoch++;

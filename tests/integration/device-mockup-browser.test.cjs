@@ -40,3 +40,21 @@ test('Chromium screenshots use pinned DNS and block redirects, frames, fetch and
   await assert.rejects(renderViewport(new URL('/redirect', url), policy, { id: 'redirect', width: 390, height: 844, mobile: false }, 0), /已阻止/);
   assert.equal(forbiddenHits, 0, 'private redirect destination was contacted');
 });
+
+test('cancelled one-shot capture releases a viewport during navigation', { timeout: 20000 }, async t => {
+  const { ensureBrowser, closeBrowser, renderViewport } = await import('../../scripts/device_mockup_server.mjs');
+  const { targetPolicy } = await import('../../scripts/device_mockup_network.mjs');
+  const controller = new AbortController();
+  const target = http.createServer((_req, res) => {
+    controller.abort(new Error('client cancelled capture'));
+    const timer = setTimeout(() => res.end('<title>Slow preview</title>'), 1500);
+    res.once('close', () => clearTimeout(timer));
+  });
+  await new Promise(resolve => target.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { target.closeAllConnections(); target.close(resolve); }));
+  const url = new URL('http://127.0.0.1:' + target.address().port);
+  const policy = await targetPolicy(url);
+  await ensureBrowser();
+  t.after(closeBrowser);
+  await assert.rejects(renderViewport(url, policy, {id:'cancel',width:390,height:844,mobile:false}, 0, null, controller.signal), /client cancelled capture/);
+});

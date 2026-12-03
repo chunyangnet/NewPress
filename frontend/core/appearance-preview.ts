@@ -1,4 +1,4 @@
-import { fetchPreview, syncPreviewColorMode } from './appearance-preview-support';
+import { fetchPreview, previewErrorMessage, syncPreviewColorMode } from './appearance-preview-support';
 
 (() => {
   const panelNode = document.querySelector<HTMLElement>('[data-appearance-preview]'), formNode = document.querySelector<HTMLFormElement>('#theme-settings-form');
@@ -62,7 +62,7 @@ import { fetchPreview, syncPreviewColorMode } from './appearance-preview-support
       if (current !== generation || request.signal.aborted) return;
       if (!result.ok) {
         const label = result.field && form.querySelector(`[data-setting-field="${CSS.escape(result.field)}"] label`)?.textContent;
-        fail(result.error === 'preview_article_missing' ? '还没有公开文章，发布后即可预览阅读页。' : result.status === 422 ? `请先完善${label ? `“${label.replace('*', '')}”` : '标记的设置'}；当前画面未更新。` : '预览未更新，请重试或重新登录。');
+        fail(previewErrorMessage(result, label));
         return;
       }
       const doc = new DOMParser().parseFromString(result.html, 'text/html'); syncColorMode(doc);

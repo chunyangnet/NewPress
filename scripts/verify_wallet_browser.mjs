@@ -13,9 +13,7 @@ const entries=['currency-shared','wallet','progression-shared','progression','pr
 if(variant==='typescript'){
   const code=async name=>(await compileFrontendEntry(name,{minify:false})).code;
   for(const entry of entries)assets.set(`chunnel-${entry}.js`,await code(entry));
-  const names=['newpress-client','site-time','motion','chunnel','chunnel-emoji-editor','chunnel-emoji','interactions','engagement','experience','currency-shared','home-widgets'];
-  const parts=await Promise.all(names.map(name=>name.startsWith('chunnel')?readFile(resolve('themes/chunnel/assets/js',name+'.js'),'utf8'):code(name)));
-  assets.set('chunnel-home-features.js','if(!window.ChunnelHomeFeaturesReady){window.ChunnelHome?.stop();\n'+parts.join('\n')+'\nwindow.ChunnelHomeFeaturesReady=true;}');
+  assets.set('chunnel-home-features.js',await code('home-features'));
 }
 for(const name of selected){
   const browser=await engines[name].launch(),context=await browser.newContext({viewport:{width:1280,height:900},reducedMotion:'reduce'}),page=await context.newPage();

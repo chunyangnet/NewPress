@@ -79,7 +79,7 @@ func (e *TaskExecutor) Execute(ctx context.Context, j pluginjobs.Job) error {
 	if err := e.Authorize(ctx, j); err != nil {
 		return err
 	}
-	epoch, err := e.Manager.CurrentTaskEpoch(j.Plugin)
+	epoch, err := e.Manager.CurrentTaskEpochContext(ctx, j.Plugin)
 	if err != nil {
 		return e.taskEpochFailure(ctx, j, err)
 	}
@@ -96,7 +96,7 @@ func (e *TaskExecutor) Execute(ctx context.Context, j pluginjobs.Job) error {
 	if err != nil {
 		return err
 	}
-	current, err := e.Manager.CurrentTaskEpoch(j.Plugin)
+	current, err := e.Manager.CurrentTaskEpochContext(ctx, j.Plugin)
 	if err != nil {
 		return e.taskEpochFailure(ctx, j, err)
 	}

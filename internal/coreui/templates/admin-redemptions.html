@@ -1,0 +1,23 @@
+{{define "content"}}
+<section class="admin-page rdm-admin" data-redemption-admin data-csrf="{{.Admin.CSRFToken}}" data-read-only="{{.Admin.ReadOnly}}">
+  <header class="admin-page-heading"><div><h1>兑换码</h1><p>为读者发放站内资产，查看每张券的使用情况。</p></div><a class="admin-button admin-button-secondary" href="/redeem/">打开兑换入口 {{template "icon" "chevron-right"}}</a></header>
+  {{if .Admin.ReadOnly}}<p>请登录管理员账户后管理兑换码。</p>{{else}}
+  <div class="rdm-grid">
+    <section class="rdm-card"><h2>生成兑换码</h2>
+      <form data-issue method="post" autocomplete="off"><fieldset disabled>
+        <label>发放名称<input name="title" maxlength="60" required placeholder="例如：冬日读者礼"></label>
+        <label>兑换资产<select name="asset" required><option value="">正在读取资产…</option></select></label>
+        <label><span data-amount-label>到账数量</span><input name="amount" type="text" inputmode="decimal" maxlength="27" value="1" required><small data-amount-help></small></label>
+        <div class="rdm-fields"><label>生成张数<input name="count" type="number" min="1" max="100" value="1" required></label><label>每码可领人数<input name="limit" type="number" min="1" max="1000" value="1" required></label></div>
+        <label>有效天数<input name="valid_days" type="number" min="0" max="3650" value="30" required><small>填 0 表示长期有效。每人每码限领一次。</small></label>
+        <button type="submit" class="admin-button admin-button-primary" data-create>生成兑换码</button>
+      </fieldset></form><p class="rdm-status" data-issue-status role="status"></p>
+      <div class="rdm-issued" data-issued hidden><h3>保存本批兑换码</h3><p>完整码只在本次生成后显示，请妥善保存。</p><label>完整兑换码<textarea rows="4" data-raw-codes readonly spellcheck="false"></textarea></label><div class="rdm-issued-actions"><button type="button" class="admin-button admin-button-secondary" data-copy>复制整批</button><button type="button" class="admin-button admin-button-secondary" data-download>下载 TXT</button><button type="button" class="admin-button admin-button-quiet" data-dismiss>收起并清除</button></div></div>
+    </section>
+    <div class="rdm-register"><section class="rdm-card"><header><h2>发放记录</h2><button class="admin-button admin-button-secondary" type="button" data-reload>刷新</button></header>
+      <form class="rdm-search" data-filter role="search"><label>查找兑换码<input name="q" type="search" maxlength="60" placeholder="发放名称或兑换码末四位"></label><label class="rdm-status-filter">使用状态<select name="status"><option value="">全部状态</option><option value="available">可领取</option><option value="exhausted">已领完</option><option value="expired">已过期</option><option value="disabled">已停用</option></select></label><button class="admin-button admin-button-secondary">查询</button></form>
+      <p class="rdm-status" data-list-status role="status"></p><div data-code-list></div><nav class="rdm-pages" aria-label="兑换码分页" hidden><button class="admin-button admin-button-secondary" type="button" data-prev>上一页</button><span data-page></span><button class="admin-button admin-button-secondary" type="button" data-next>下一页</button></nav>
+    </section><section class="rdm-card"><h2>最近兑换</h2><p>最近 50 笔领取记录，按提交时间排序。</p><div data-claim-list></div></section></div>
+  </div><noscript><p>请启用 JavaScript 后管理兑换码。</p></noscript>{{end}}
+</section>
+{{end}}

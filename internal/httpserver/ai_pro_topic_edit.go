@@ -13,7 +13,7 @@ import (
 
 func (s *Server) proTopicPost(w http.ResponseWriter, r *http.Request, p auth.Principal) (content.Post, bool) {
 	id, err := positivePathID(r.PathValue("id"))
-	if err != nil || !s.aiActive() {
+	if err != nil || !s.aiActiveContext(r.Context()) {
 		s.renderError(w, 404, "话题管理不可用")
 		return content.Post{}, false
 	}
@@ -36,7 +36,7 @@ func (s *Server) proTopicEditor(w http.ResponseWriter, r *http.Request) {
 	data := s.baseViewFor(w, "管理相关话题", "", r.URL.Path)
 	data.IsAdmin = true
 	data.BodyClass = "is-admin"
-	data.Admin = s.adminView("content", p, ro)
+	data.Admin = s.adminViewContext(r.Context(), "content", p, ro)
 	data.Post = post
 	data.RelatedTopics = relatedTopics(post)
 	s.render(w, 200, "admin-ai-related", data)

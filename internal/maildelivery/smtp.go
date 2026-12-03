@@ -9,7 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"fmt"
+	"io"
 	"mime"
 	"net"
 	"net/mail"
@@ -153,17 +153,7 @@ func (s *SMTP) SendMessage(ctx context.Context, input Message) error {
 	if err != nil {
 		return errors.New("mail relay data failed")
 	}
-	message := "From: " + s.config.From + "\r\nTo: " + to + "\r\nSubject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\nDate: " + time.Now().UTC().Format(time.RFC1123Z) + "\r\nMessage-ID: <" + input.ID + "@" + s.config.From[strings.LastIndex(s.config.From, "@")+1:] + ">\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
-	encoded := base64.StdEncoding.EncodeToString([]byte(body))
-	for len(encoded) > 0 {
-		n := 76
-		if len(encoded) < n {
-			n = len(encoded)
-		}
-		message += encoded[:n] + "\r\n"
-		encoded = encoded[n:]
-	}
-	if _, err = fmt.Fprint(writer, message); err != nil {
+	if _, err = io.WriteString(writer, formatMessage(input, s.config.From, time.Now())); err != nil {
 		return errors.New("mail relay write failed")
 	}
 	if err = writer.Close(); err != nil {
@@ -177,4 +167,21 @@ func (s *SMTP) SendMessage(ctx context.Context, input Message) error {
 	// accepted message unsent; do not invite an immediate duplicate retry.
 	_ = client.Quit()
 	return nil
+}
+
+func formatMessage(input Message, from string, date time.Time) string {
+	header := "From: " + from + "\r\nTo: " + input.To + "\r\nSubject: " + mime.QEncoding.Encode("utf-8", input.Subject) + "\r\nDate: " + date.UTC().Format(time.RFC1123Z) + "\r\nMessage-ID: <" + input.ID + "@" + from[strings.LastIndex(from, "@")+1:] + ">\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+	encoded := base64.StdEncoding.EncodeToString([]byte(input.Body))
+	var message strings.Builder
+	const lineWidth = 76
+	lines := (len(encoded) + lineWidth - 1) / lineWidth
+	message.Grow(len(header) + len(encoded) + 2*lines)
+	message.WriteString(header)
+	for len(encoded) > 0 {
+		n := min(len(encoded), lineWidth)
+		message.WriteString(encoded[:n])
+		message.WriteString("\r\n")
+		encoded = encoded[n:]
+	}
+	return message.String()
 }

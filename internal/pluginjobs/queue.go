@@ -231,49 +231,62 @@ func (q *Queue) Claim(ctx context.Context, now time.Time) (Job, bool, error) {
 	if now.IsZero() {
 		return Job{}, false, ErrInvalid
 	}
-	var token [32]byte
-	if _, err := rand.Read(token[:]); err != nil {
-		return Job{}, false, err
-	}
 	var out Job
-	found := false
-	err := q.Backend.Update(ctx, func(s *State) error {
-		blocked, err := QuarantineWorkPolicy(s.Quarantines)
+	var selectedID string
+	var exhausted bool
+	var blocked map[string]bool
+	selectDue := func(s State) (bool, error) {
+		var err error
+		blocked, err = QuarantineWorkPolicy(s.Quarantines)
 		if err != nil {
-			return err
+			return false, err
 		}
 		var selected Job
 		for id, job := range s.Jobs {
-			if blocked[id] || !claimDue(job, now) || job.Attempts >= MaxAttempts {
+			if blocked[id] || !claimDue(job, now) {
+				continue
+			}
+			if job.Attempts >= MaxAttempts {
+				exhausted = true
 				continue
 			}
 			if selected.ID == "" || claimPrecedes(job, selected) {
 				selected = job
 			}
 		}
-		// Preserve the previous ordered walk: expire exhausted tasks preceding
-		// the chosen task, or every due exhausted task when none can be claimed.
-		for id, j := range s.Jobs {
-			if !blocked[id] && claimDue(j, now) && j.Attempts >= MaxAttempts && (selected.ID == "" || claimPrecedes(j, selected)) {
-				j.Status = "failed"
-				j.ErrorCode = "lease_expired"
-				j.LeaseToken = ""
-				j.LeaseUntil = time.Time{}
-				j.Version++
-				j.UpdatedAt = now.UTC()
-				s.Jobs[id] = j
+		selectedID = selected.ID
+		return selectedID != "" || exhausted, nil
+	}
+	err := q.updateIf(ctx, selectDue, func(s *State) error {
+		selected := s.Jobs[selectedID]
+		// Preserve the ordered walk: expire exhausted tasks preceding the
+		// chosen task, or every due exhausted task when none can be claimed.
+		if exhausted {
+			for id, j := range s.Jobs {
+				if !blocked[id] && claimDue(j, now) && j.Attempts >= MaxAttempts && (selectedID == "" || claimPrecedes(j, selected)) {
+					j.Status = "failed"
+					j.ErrorCode = "lease_expired"
+					j.LeaseToken = ""
+					j.LeaseUntil = time.Time{}
+					j.Version++
+					j.UpdatedAt = now.UTC()
+					s.Jobs[id] = j
+				}
 			}
 		}
-		if selected.ID != "" {
+		if selectedID != "" {
+			var token [32]byte
+			if _, err := rand.Read(token[:]); err != nil {
+				return err
+			}
 			selected.Status = "running"
 			selected.Attempts++
 			selected.Version++
 			selected.UpdatedAt = now.UTC()
 			selected.LeaseUntil = now.Add(LeaseDuration).UTC()
 			selected.LeaseToken = hex.EncodeToString(token[:])
-			s.Jobs[selected.ID] = selected
+			s.Jobs[selectedID] = selected
 			out = selected
-			found = true
 		}
 		return nil
 	})
@@ -281,7 +294,7 @@ func (q *Queue) Claim(ctx context.Context, now time.Time) (Job, bool, error) {
 		return Job{}, false, err
 	}
 	out.Payload = append(json.RawMessage(nil), out.Payload...)
-	return out, found, nil
+	return out, out.ID != "", nil
 }
 func (q *Queue) Finish(ctx context.Context, claim Job, code string, now time.Time) error {
 	if code != "" && code != "execution_failed" && code != "authorization_changed" {

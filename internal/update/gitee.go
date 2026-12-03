@@ -25,8 +25,17 @@ type giteeClient struct {
 
 var commitPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
+const (
+	giteeRequestTimeout         = 15 * time.Minute
+	giteeResponseHeaderTimeout  = 45 * time.Second
+	giteeMaxResponseHeaderBytes = 64 << 10
+)
+
 func newGitee() *giteeClient {
-	return &giteeClient{base: "https://gitee.com/api/v5", client: &http.Client{Timeout: 15 * time.Minute, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}, public: safehttp.ClientWithHeaderTimeout(15*time.Minute, 45*time.Second), repositories: officialRepositories()}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = giteeResponseHeaderTimeout
+	transport.MaxResponseHeaderBytes = giteeMaxResponseHeaderBytes
+	return &giteeClient{base: "https://gitee.com/api/v5", client: &http.Client{Transport: transport, Timeout: giteeRequestTimeout, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}, public: safehttp.ClientWithHeaderTimeout(giteeRequestTimeout, giteeResponseHeaderTimeout), repositories: officialRepositories()}
 }
 
 func (c *giteeClient) get(ctx context.Context, s Source, route, ref string) (*http.Response, error) {

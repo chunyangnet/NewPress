@@ -380,12 +380,13 @@ func contentText(raw json.RawMessage) (string, error) {
 	if json.Unmarshal(raw, &parts) != nil {
 		return "", errors.New("unexpected content format")
 	}
+	var text strings.Builder
 	for _, part := range parts {
 		if part.Type == "text" {
-			value += part.Text
+			text.WriteString(part.Text)
 		}
 	}
-	return value, nil
+	return text.String(), nil
 }
 
 func (c *Client) Stream(ctx context.Context, connection Connection, messages []Message, maxTokens int, delta func(string) error) (streamResult Result, resultErr error) {

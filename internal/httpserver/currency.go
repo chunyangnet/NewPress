@@ -127,6 +127,10 @@ func (s *Server) decodeCurrencyJSON(w http.ResponseWriter, r *http.Request, targ
 		s.writeAPIError(w, r, 400, "request.invalid_json", "字段名称、空值或文本编码无效", nil)
 		return nil, false
 	}
+	if err := virtualcurrency.CheckWriteAuthorization(r.Context()); err != nil {
+		s.currencyError(w, r, err)
+		return nil, false
+	}
 	return body, true
 }
 func canonicalCurrencyJSON(v any) bool {
@@ -158,6 +162,9 @@ func (s *Server) currencyPrincipal(w http.ResponseWriter, r *http.Request, write
 		s.writeAPIError(w, r, 403, "auth.csrf_invalid", "请刷新登录状态后重试", nil)
 		return principal, false
 	}
+	if write {
+		s.bindCurrencyWriteAuthorization(r, principal, r.Header.Get("X-CSRF-Token"), false)
+	}
 	return principal, true
 }
 
@@ -184,6 +191,7 @@ func (s *Server) currencyAdminWrite(w http.ResponseWriter, r *http.Request) (aut
 		s.writeAPIError(w, r, 403, "auth.cross_site_request_rejected", "请从本站页面提交货币操作", nil)
 		return principal, false
 	}
+	s.bindCurrencyWriteAuthorization(r, principal, r.Header.Get("X-CSRF-Token"), true)
 	return principal, true
 }
 func (s *Server) currencyRate(w http.ResponseWriter, r *http.Request, key string, limit int) bool {
@@ -434,6 +442,10 @@ func (s *Server) socialWalletTransfer(w http.ResponseWriter, r *http.Request) {
 			s.currencyError(w, r, virtualcurrency.ErrIdempotencyConflict)
 			return
 		}
+		if err = virtualcurrency.CheckWriteAuthorization(r.Context()); err != nil {
+			s.currencyError(w, r, err)
+			return
+		}
 		writeJSON(w, 200, map[string]any{"currency_key": currencyKey(r), "entry": currencyEntryView(prior[0], cfg.Precision), "recipient_id": input.RecipientID, "replayed": true})
 		return
 	}
@@ -508,6 +520,10 @@ func (s *Server) socialWalletSync(w http.ResponseWriter, r *http.Request) {
 
 func currencyErrorInfo(err error) (int, string, string) {
 	switch {
+	case errors.Is(err, auth.ErrSessionNotFound):
+		return 401, "auth.authentication_required", "登录状态已失效，请重新登录后重试"
+	case errors.Is(err, auth.ErrSessionForbidden):
+		return 403, "auth.write_forbidden", "当前账号已无权执行此操作，请刷新登录状态"
 	case errors.Is(err, virtualcurrency.ErrCurrencyNotFound):
 		return 404, "currency.not_found", "这个货币不存在，请重新选择"
 	case errors.Is(err, virtualcurrency.ErrCurrencyExists):
@@ -541,6 +557,9 @@ func currencyErrorInfo(err error) (int, string, string) {
 	}
 }
 func (s *Server) currencyError(w http.ResponseWriter, r *http.Request, err error) {
+	if s.currencyAuthorityError(w, r, err) {
+		return
+	}
 	status, code, message := currencyErrorInfo(err)
 	s.writeAPIError(w, r, status, code, message, nil)
 }

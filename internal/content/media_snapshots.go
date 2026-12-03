@@ -64,7 +64,9 @@ func MediaSnapshotOf(current, snapshot Post, source string, revisionID int64, ow
 // call back into the repository. Result size is bounded by the caller, without
 // truncating the scan to the editor's revision-list limit.
 func (repository *MemoryRepository) WalkMediaSnapshots(ctx context.Context, visit func(MediaSnapshot) error) error {
-	repository.mu.RLock()
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return err
+	}
 	defer repository.mu.RUnlock()
 	posts := append([]Post(nil), repository.posts...)
 	sort.Slice(posts, func(i, j int) bool { return posts[i].ID < posts[j].ID })
@@ -129,7 +131,9 @@ func (repository *MemoryRepository) WalkMediaSnapshots(ctx context.Context, visi
 }
 
 func (repository *FileRepository) WalkMediaSnapshots(ctx context.Context, visit func(MediaSnapshot) error) error {
-	repository.mu.RLock()
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return err
+	}
 	defer repository.mu.RUnlock()
 	return repository.state.WalkMediaSnapshots(ctx, visit)
 }

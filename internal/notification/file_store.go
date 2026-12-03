@@ -277,10 +277,10 @@ func (s *FileStore) Project(ctx context.Context, receipt string, deliveries []De
 	if err := ValidateProjection(receipt, deliveries, now); err != nil {
 		return err
 	}
-	return s.change(ctx, func(d *document) error {
-		if _, ok := d.Receipts[receipt]; ok {
-			return nil
-		}
+	return s.changeIf(ctx, func(d document) bool {
+		_, exists := d.Receipts[receipt]
+		return !exists
+	}, func(d *document) error {
 		d.Receipts[receipt] = now
 		seen := map[string]bool{}
 		for _, delivery := range deliveries {
@@ -374,15 +374,15 @@ func (s *FileStore) Subscribers(ctx context.Context, after int64, limit int) ([]
 	return subscriberPage(s.state.Preferences, after, limit), ctx.Err()
 }
 func (s *FileStore) QueueWeekly(ctx context.Context, user int64, end, now time.Time) error {
-	return s.change(ctx, func(d *document) error {
+	key := WeeklyKey(user, end)
+	return s.changeIf(ctx, func(d document) bool {
 		p := d.preferences(user)
 		if !p.Weekly || !p.WeeklySince.Before(end) {
-			return nil
+			return false
 		}
-		key := WeeklyKey(user, end)
-		if _, ok := d.Jobs[key]; ok {
-			return nil
-		}
+		_, exists := d.Jobs[key]
+		return !exists
+	}, func(d *document) error {
 		d.Jobs[key] = NewJob(key, Delivery{UserID: user, Kind: Weekly, Event: activity.Event{At: end.AddDate(0, 0, -7), Due: end}}, now)
 		return nil
 	})

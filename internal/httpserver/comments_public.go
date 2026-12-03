@@ -150,7 +150,7 @@ func (s *Server) renderPublicPost(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	data := s.baseViewFor(writer, post.Title, post.Excerpt, s.contentPath(post))
-	data.Post = s.withTopicLinks(post)
+	data.Post = s.withTopicLinks(request.Context(), post)
 	data.PluginFragments = s.pluginRender(request.Context(), post)
 	data.ReadingSeries = s.readingSeries(request.Context(), post.ID)
 	data.Comments = commentsView

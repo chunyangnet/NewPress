@@ -2,6 +2,7 @@ package shop
 
 import (
 	"context"
+	"sort"
 	"time"
 )
 
@@ -27,7 +28,20 @@ type RaffleRoundStats struct {
 	ByPrize map[string]int `json:"by_prize,omitempty"`
 }
 
+// PublicGroup contains only information used to join a published offer.
+type PublicGroup struct {
+	ID        string    `json:"id"`
+	Product   string    `json:"product"`
+	Variant   string    `json:"variant"`
+	Size      int       `json:"size"`
+	Paid      int       `json:"paid"`
+	Status    string    `json:"status"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 type StorefrontOverview struct {
+	Groups       []PublicGroup
+	Coupons      []CouponOption
 	Catalog      Catalog
 	ProductStats map[string]ProductStats
 	RaffleQuotas map[string]RaffleQuota
@@ -43,6 +57,7 @@ func (s *Service) StorefrontOverview(ctx context.Context) (StorefrontOverview, e
 	}
 	catalog := PublicCatalog(st.Catalog)
 	visible := make([]Product, 0, len(catalog.Products))
+	groupProducts := map[string]bool{}
 	rounds := make(map[string]*RaffleRoundStats)
 	roundIDs := make(map[string]string)
 	for _, p := range catalog.Products {
@@ -50,6 +65,9 @@ func (s *Service) StorefrontOverview(ctx context.Context) (StorefrontOverview, e
 			continue
 		}
 		visible = append(visible, p)
+		if p.Mode == "group" {
+			groupProducts[p.Key] = true
+		}
 		if p.Kind == "raffle" && p.Raffle.Mode == "scheduled" {
 			counts := &RaffleRoundStats{ByPrize: make(map[string]int)}
 			rounds[p.Key] = counts
@@ -81,6 +99,20 @@ func (s *Service) StorefrontOverview(ctx context.Context) (StorefrontOverview, e
 		}
 	}
 	now := s.now()
+	groups := []PublicGroup{}
+	if len(groupProducts) != 0 {
+		for _, g := range st.Groups {
+			if g.Status == "open" && groupProducts[g.Product] && now.Before(g.ExpiresAt) {
+				groups = append(groups, PublicGroup{ID: g.ID, Product: g.Product, Variant: g.Variant, Size: g.Size, Paid: g.Paid, Status: g.Status, ExpiresAt: g.ExpiresAt})
+			}
+		}
+		sort.Slice(groups, func(i, j int) bool {
+			if groups[i].ExpiresAt.Equal(groups[j].ExpiresAt) {
+				return groups[i].ID < groups[j].ID
+			}
+			return groups[i].ExpiresAt.Before(groups[j].ExpiresAt)
+		})
+	}
 	// Campaign metadata in the storefront is limited to published products.
 	visibleCampaigns := make(map[string]bool)
 	for _, p := range visible {
@@ -94,5 +126,5 @@ func (s *Service) StorefrontOverview(ctx context.Context) (StorefrontOverview, e
 			catalog.RaffleCampaigns = append(catalog.RaffleCampaigns, campaign)
 		}
 	}
-	return StorefrontOverview{Catalog: catalog, ProductStats: summarizeReviews(st), RaffleRounds: rounds, RaffleQuotas: raffleQuotas(st, 0, "", now), ServerTime: now}, nil
+	return StorefrontOverview{Groups: groups, Coupons: listCoupons(st, 0, false, now), Catalog: catalog, ProductStats: summarizeReviews(st), RaffleRounds: rounds, RaffleQuotas: raffleQuotas(st, 0, "", now), ServerTime: now}, nil
 }

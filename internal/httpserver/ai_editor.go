@@ -24,6 +24,15 @@ func (s *Server) SetAISettings(settings *aieditor.SettingsStore) {
 	}
 }
 
+// Request projections abort when their settings snapshot can no longer be read.
+func (s *Server) aiSettingsSnapshotContext(ctx context.Context) aieditor.Settings {
+	settings, err := s.aiSettings.SnapshotContext(ctx)
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	return settings
+}
+
 func (s *Server) adminAIConnections(w http.ResponseWriter, r *http.Request) {
 	if _, _, ok := s.requireAdminJSONReadCapability(w, r, auth.CapabilityContentWrite, auth.CapabilityContentWriteOwn); !ok {
 		return
@@ -35,7 +44,11 @@ func (s *Server) adminAIConnections(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.strictAPIQuery(w, r, nil); !ok {
 		return
 	}
-	connections := s.aiSettings.Snapshot()
+	connections, err := s.aiSettings.SnapshotContext(r.Context())
+	if err != nil {
+		access.fail(w, err)
+		return
+	}
 	connections.Telemetry = nil
 	for i := range connections.Providers {
 		connections.Providers[i].Pricing = nil
@@ -55,7 +68,12 @@ func (s *Server) adminAISettings(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.strictAPIQuery(w, r, nil); !ok {
 		return
 	}
-	access.json(w, s.aiSettings.Snapshot())
+	settings, err := s.aiSettings.SnapshotContext(r.Context())
+	if err != nil {
+		access.fail(w, err)
+		return
+	}
+	access.json(w, settings)
 }
 
 func (s *Server) adminAISettingsSave(w http.ResponseWriter, r *http.Request) {
@@ -76,7 +94,7 @@ func (s *Server) adminAISettingsSave(w http.ResponseWriter, r *http.Request) {
 	if !access.recheck(w) {
 		return
 	}
-	saved, err := s.aiSettings.SaveChecked(input, access.access)
+	saved, err := s.aiSettings.SaveCheckedContext(r.Context(), input, access.access)
 	if !access.recheck(w) {
 		return
 	}
@@ -119,6 +137,9 @@ func (s *Server) aiEditorCategories(ctx context.Context) ([]aieditor.Category, e
 }
 
 func (s *Server) aiEditorError(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Context().Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
 	var provider *aieditor.Error
 	if errors.As(err, &provider) {
 		s.writeAPIError(w, r, provider.Status, "ai."+provider.Code, provider.Message, nil)
@@ -188,7 +209,7 @@ func (s *Server) adminAIModels(w http.ResponseWriter, r *http.Request) {
 	if input.AllowInsecure {
 		connection, err = aieditor.ApproveProbeConnection(input.Connection)
 	} else {
-		connection, err = s.aiSettings.Resolve(input.Connection, false)
+		connection, err = s.aiSettings.ResolveContext(r.Context(), input.Connection, false)
 	}
 	if !access.recheck(w) {
 		return
@@ -299,7 +320,7 @@ func (s *Server) adminAIGenerate(w http.ResponseWriter, r *http.Request) {
 		s.writeAPIError(w, r, http.StatusBadRequest, "ai.template_invalid", "内置模板不接受团队版本号", nil)
 		return
 	}
-	connection, err := s.aiSettings.Resolve(input.Connection, true)
+	connection, err := s.aiSettings.ResolveContext(r.Context(), input.Connection, true)
 	if err != nil {
 		s.aiEditorError(w, r, err)
 		return

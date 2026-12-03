@@ -1,10 +1,14 @@
-import type { FeedbackAPI, FeedbackHandle, FeedbackOptions } from './feedback-types';
+import type { FeedbackAPI, FeedbackControl, FeedbackHandle, FeedbackOptions } from './feedback-types';
 import { feedbackErrors as errorSelector } from './feedback-selectors';
 
 // One presentation for explicit notices and existing server/client form errors.
 // Observe feedback elements, never requests: controllers still decide which
 // failures belong to the current action and which cancellations stay silent.
 (() => {
+  // A timed-out loader can remove a script after its download was scheduled.
+  // Do not let that detached runtime initialize without its paired stylesheet.
+  const entry = document.currentScript;
+  if (entry?.hasAttribute('data-feedback-runtime') && !entry.isConnected) return;
   if (window.NewPressFeedback?.ready) return;
   const ignored = '[data-feedback-stack], .toast-stack, .admin-toast-stack, [data-feedback-silent], template';
   const metadata = {
@@ -18,9 +22,8 @@ import { feedbackErrors as errorSelector } from './feedback-selectors';
   const notices = new Map<string, Notice>();
   const sources = new Map<HTMLElement, { message: string; handle: FeedbackHandle }>();
   const pending = new Map<HTMLElement, boolean>();
-  type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
-  const invalidForms = new Map<HTMLFormElement | Control, Control>();
-  const validations = new Map<Control, FeedbackHandle>();
+  const invalidForms = new Map<HTMLFormElement | FeedbackControl, FeedbackControl>();
+  const validations = new Map<FeedbackControl, FeedbackHandle>();
   let stack: HTMLElement | undefined, timer: ReturnType<typeof setTimeout> | undefined;
 
   function topDialog(): HTMLDialogElement | undefined {
@@ -29,14 +32,24 @@ import { feedbackErrors as errorSelector } from './feedback-selectors';
   }
   function positionStack() {
     if (!stack) return;
-    const parent = topDialog() || document.body;
-    // A body-level toast is inert behind showModal(), regardless of z-index.
-    // Keep controls inside the modal; popover puts them above its clipping box.
-    const inline = parent !== document.body && typeof stack.showPopover !== 'function';
+    const dialog = topDialog();
+    const panel = dialog?.querySelector<HTMLElement>(':scope > section') || dialog;
+    const parent = panel?.querySelector<HTMLElement>(':scope > .np-dialog-body, :scope > .shop-dialog-body') || panel || document.body;
+    // Modal summaries occupy space in the content scroller. A viewport popover
+    // can cover a modal's close or retry action, especially on narrow screens.
+    const inline = !!dialog;
+    const header = !inline && document.body.matches('.admin-workbench:not(.is-writing-workspace)') ? document.querySelector('.admin-topbar') : null;
+    if (header) stack.style.setProperty('--np-feedback-clearance', Math.max(0, Math.ceil(header.getBoundingClientRect().bottom)) + 'px');
+    else stack.style.removeProperty('--np-feedback-clearance');
+    const popover = typeof stack.showPopover === 'function';
+    if (popover && stack.matches(':popover-open') && (inline || !notices.size || stack.parentElement !== parent)) stack.hidePopover?.();
+    if (inline || !popover) stack.removeAttribute('popover'); else if (!stack.hasAttribute('popover')) stack.setAttribute('popover', 'manual');
     stack.classList.toggle('np-feedback-inline', inline);
-    if (stack.parentElement !== parent) { stack.hidePopover?.(); if (inline) parent.prepend(stack); else parent.append(stack); }
-    if (notices.size && typeof stack.showPopover === 'function' && !stack.matches(':popover-open')) stack.showPopover();
-    if (!notices.size) stack.hidePopover?.();
+    if (stack.parentElement !== parent) {
+      const header = inline ? parent.querySelector(':scope > header') : null;
+      if (header) header.after(stack); else if (inline) parent.prepend(stack); else parent.append(stack);
+    }
+    if (!inline && notices.size && popover && !stack.matches(':popover-open')) stack.showPopover();
   }
   function getStack() {
     if (!stack) {
@@ -125,7 +138,12 @@ import { feedbackErrors as errorSelector } from './feedback-selectors';
     if (source instanceof HTMLInputElement || source instanceof HTMLTextAreaElement || source instanceof HTMLSelectElement) validations.set(source, notice);
     return notice;
   };
-  window.NewPressFeedback = Object.freeze({ show, ready: true });
+  function validate(control: FeedbackControl) {
+    const form = control.form || control;
+    if (!invalidForms.has(form)) invalidForms.set(form, control);
+    schedule();
+  }
+  window.NewPressFeedback = Object.freeze({ show, validate, ready: true });
 
   function message(source: HTMLElement): string {
     // Action labels (retry, close, locate) are not part of the error copy.
@@ -199,6 +217,7 @@ import { feedbackErrors as errorSelector } from './feedback-selectors';
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true }); else start();
   document.addEventListener('visibilitychange', () => notices.forEach(notice => notice.pause('document', document.hidden)));
+  window.addEventListener('resize', () => { if (notices.size) positionStack(); }, {passive:true});
   let validationRequested = false, validationTimer: ReturnType<typeof setTimeout> | undefined;
   const requestValidation = () => {
     validationRequested = true; clearTimeout(validationTimer);
@@ -218,9 +237,7 @@ import { feedbackErrors as errorSelector } from './feedback-selectors';
     if (!validationRequested) return;
     const control = event.target;
     if (!(control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement)) return;
-    const form = control.form || control;
-    if (!invalidForms.has(form)) invalidForms.set(form, control);
-    schedule();
+    validate(control);
   }, true);
   document.addEventListener('input', () => { if (validations.size) schedule(); });
   document.addEventListener('change', () => { if (validations.size) schedule(); });

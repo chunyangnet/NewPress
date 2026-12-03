@@ -184,8 +184,11 @@ func (s *Server) adminUsersSubmit(writer http.ResponseWriter, request *http.Requ
 
 	var mutationErr error
 	if input.Account != nil && (action == "update" || action == "create") {
-		release, err := s.mediaUsage.HoldAvatar(input.Account.AvatarMediaID)
+		release, err := s.mediaUsage.HoldAvatarContext(request.Context(), input.Account.AvatarMediaID)
 		if err != nil {
+			if request.Context().Err() != nil {
+				panic(http.ErrAbortHandler)
+			}
 			s.renderAdminUsers(writer, request, http.StatusUnprocessableEntity, principal, false, "", "", "", 1, userForm,
 				map[string]string{"avatar_media_id": "请重新选择媒体库中的可用图片，或移除头像后重试"}, adminNotice{Message: "头像当前不可用", Tone: "error"})
 			return

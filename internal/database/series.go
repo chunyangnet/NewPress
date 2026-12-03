@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -72,6 +73,9 @@ func (r *PostRepository) GetSeries(ctx context.Context, id int64) (content.Serie
 }
 
 func (r *PostRepository) SaveSeries(ctx context.Context, id int64, m content.Mutation, input content.SeriesInput) (content.Series, error) {
+	if err := content.CheckSeriesRedirectWrite(ctx); err != nil {
+		return content.Series{}, err
+	}
 	input, fields := content.NormalizeSeriesInput(input)
 	if len(fields) > 0 {
 		return content.Series{}, &content.ValidationError{Fields: fields}
@@ -107,6 +111,9 @@ func (r *PostRepository) SaveSeries(ctx context.Context, id int64, m content.Mut
 		if current.Version != m.ExpectedVersion {
 			return content.Series{}, content.ErrVersionConflict
 		}
+		if current.Version >= math.MaxInt64-1 {
+			return content.Series{}, content.ErrVersionConflict
+		}
 	}
 	// Lock in ID order so concurrent chapter edits cannot form lock cycles.
 	rows, err := tx.Query(ctx, `SELECT id,type FROM np_posts WHERE id=ANY($1::bigint[]) ORDER BY id FOR SHARE`, input.PostIDs)
@@ -132,6 +139,9 @@ func (r *PostRepository) SaveSeries(ctx context.Context, id int64, m content.Mut
 	}
 	if valid != len(input.PostIDs) {
 		return content.Series{}, &content.ValidationError{Fields: map[string]string{"post_ids": "收录的文章已不存在或不再是文章类型，请重新选择"}}
+	}
+	if err = content.CheckSeriesRedirectWrite(ctx); err != nil {
+		return content.Series{}, err
 	}
 	if id > 0 && content.EqualSeriesInput(current.SeriesInput, input) {
 		return current, tx.Commit(ctx)
@@ -159,10 +169,16 @@ func (r *PostRepository) SaveSeries(ctx context.Context, id int64, m content.Mut
 	if err != nil {
 		return item, err
 	}
+	if err = content.CheckSeriesRedirectWrite(ctx); err != nil {
+		return content.Series{}, err
+	}
 	return item, tx.Commit(ctx)
 }
 
 func (r *PostRepository) DeleteSeries(ctx context.Context, id int64, m content.Mutation) error {
+	if err := content.CheckSeriesRedirectWrite(ctx); err != nil {
+		return err
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -175,7 +191,13 @@ func (r *PostRepository) DeleteSeries(ctx context.Context, id int64, m content.M
 	if item.Version != m.ExpectedVersion {
 		return content.ErrVersionConflict
 	}
+	if err = content.CheckSeriesRedirectWrite(ctx); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(ctx, `DELETE FROM np_series WHERE id=$1`, id); err != nil {
+		return err
+	}
+	if err = content.CheckSeriesRedirectWrite(ctx); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

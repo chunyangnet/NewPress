@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
 
 	"newpress.local/newpress/internal/audit"
 )
+
+// The file format stores the next unused ID as a positive int64.
+var errCommentIDExhausted = errors.New("comment ID space exhausted")
 
 func (store *FileStore) Create(ctx context.Context, input CreateInput) (Comment, error) {
 	if err := ctx.Err(); err != nil {
@@ -22,13 +26,15 @@ func (store *FileStore) Create(ctx context.Context, input CreateInput) (Comment,
 	if len(fields) > 0 {
 		return Comment{}, &ValidationError{Fields: fields}
 	}
-	store.mu.Lock()
+	if err := store.mu.LockContext(ctx); err != nil {
+		return Comment{}, err
+	}
 	defer store.mu.Unlock()
 	return store.createLocked(ctx, normalized, nil)
 }
 
 func (store *FileStore) createLocked(ctx context.Context, normalized CreateInput, submission *Submission) (Comment, error) {
-	if err := ctx.Err(); err != nil {
+	if err := CheckWriteAuthorization(ctx); err != nil {
 		return Comment{}, err
 	}
 	if store.auditFault != nil {
@@ -36,6 +42,9 @@ func (store *FileStore) createLocked(ctx context.Context, normalized CreateInput
 	}
 	if err := store.validateParentLocked(normalized.PostID, normalized.ParentID); err != nil {
 		return Comment{}, err
+	}
+	if store.nextID == math.MaxInt64 {
+		return Comment{}, errCommentIDExhausted
 	}
 	now := time.Now().UTC()
 	item := Comment{
@@ -82,9 +91,11 @@ func (store *FileStore) Edit(ctx context.Context, id int64, mutation Mutation, i
 	if !actorOK {
 		return Comment{}, &ValidationError{Fields: map[string]string{"actor": "编辑者名称需为 1–160 个字符且不能包含控制字符"}}
 	}
-	store.mu.Lock()
+	if err := store.mu.LockContext(ctx); err != nil {
+		return Comment{}, err
+	}
 	defer store.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := CheckWriteAuthorization(ctx); err != nil {
 		return Comment{}, err
 	}
 	item, ok := store.items[id]
@@ -100,6 +111,9 @@ func (store *FileStore) Edit(ctx context.Context, id int64, mutation Mutation, i
 	}
 	if item.AuthorName == normalized.AuthorName && item.AuthorEmail == normalized.AuthorEmail && item.ContentSource == normalized.ContentSource {
 		return item, nil
+	}
+	if item.Version == math.MaxInt64 {
+		return Comment{}, ErrVersionConflict
 	}
 
 	now := time.Now().UTC()
@@ -144,9 +158,11 @@ func (store *FileStore) RestoreRevision(ctx context.Context, id, sourceVersion i
 	if !actorOK {
 		return Comment{}, &ValidationError{Fields: map[string]string{"actor": "恢复者名称需为 1–160 个字符且不能包含控制字符"}}
 	}
-	store.mu.Lock()
+	if err := store.mu.LockContext(ctx); err != nil {
+		return Comment{}, err
+	}
 	defer store.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := CheckWriteAuthorization(ctx); err != nil {
 		return Comment{}, err
 	}
 	item, ok := store.items[id]
@@ -176,6 +192,9 @@ func (store *FileStore) RestoreRevision(ctx context.Context, id, sourceVersion i
 	}
 	if item.AuthorName == normalized.AuthorName && item.AuthorEmail == normalized.AuthorEmail && item.ContentSource == normalized.ContentSource {
 		return item, nil
+	}
+	if item.Version == math.MaxInt64 {
+		return Comment{}, ErrVersionConflict
 	}
 
 	now := time.Now().UTC()
@@ -220,9 +239,11 @@ func (store *FileStore) Reply(ctx context.Context, input ReplyInput) (Comment, e
 	if len(fields) > 0 {
 		return Comment{}, &ValidationError{Fields: fields}
 	}
-	store.mu.Lock()
+	if err := store.mu.LockContext(ctx); err != nil {
+		return Comment{}, err
+	}
 	defer store.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := CheckWriteAuthorization(ctx); err != nil {
 		return Comment{}, err
 	}
 	parent, ok := store.items[normalized.ParentID]
@@ -236,6 +257,9 @@ func (store *FileStore) Reply(ctx context.Context, input ReplyInput) (Comment, e
 		return Comment{}, err
 	}
 
+	if store.nextID == math.MaxInt64 {
+		return Comment{}, errCommentIDExhausted
+	}
 	now := time.Now().UTC()
 	item := Comment{
 		ID: store.nextID, PostID: parent.PostID, ParentID: parent.ID, UserID: normalized.UserID,
@@ -267,7 +291,9 @@ func (store *FileStore) ListRevisions(ctx context.Context, id int64, limit int) 
 		return nil, ErrNotFound
 	}
 	limit = NormalizeRevisionLimit(limit)
-	store.mu.RLock()
+	if err := store.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer store.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -298,16 +324,18 @@ func (store *FileStore) ChangeStatus(ctx context.Context, id int64, mutation Mut
 	if actor != "" && !actorOK {
 		return Comment{}, &ValidationError{Fields: map[string]string{"actor": "审核者名称不能超过 160 个字符，且必须是无控制字符的有效 UTF-8 文本"}}
 	}
-	store.mu.Lock()
+	if err := store.mu.LockContext(ctx); err != nil {
+		return Comment{}, err
+	}
 	defer store.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := CheckWriteAuthorization(ctx); err != nil {
 		return Comment{}, err
 	}
 	item, ok := store.items[id]
 	if !ok {
 		return Comment{}, ErrNotFound
 	}
-	if mutation.ExpectedVersion <= 0 || item.Version != mutation.ExpectedVersion {
+	if mutation.ExpectedVersion <= 0 || item.Version != mutation.ExpectedVersion || item.Version == math.MaxInt64 {
 		return Comment{}, ErrVersionConflict
 	}
 	now := time.Now().UTC()
@@ -340,9 +368,11 @@ func (store *FileStore) BulkChangeStatus(ctx context.Context, change BulkStatusC
 	if len(fields) > 0 {
 		return nil, &ValidationError{Fields: fields}
 	}
-	store.mu.Lock()
+	if err := store.mu.LockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer store.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := CheckWriteAuthorization(ctx); err != nil {
 		return nil, err
 	}
 
@@ -354,7 +384,7 @@ func (store *FileStore) BulkChangeStatus(ctx context.Context, change BulkStatusC
 		if !ok {
 			return nil, ErrNotFound
 		}
-		if item.Version != mutation.ExpectedVersion {
+		if item.Version != mutation.ExpectedVersion || item.Version == math.MaxInt64 {
 			return nil, ErrVersionConflict
 		}
 		current[index] = item
@@ -394,9 +424,11 @@ func (store *FileStore) Delete(ctx context.Context, id int64, mutation Mutation)
 	if actor, ok := NormalizeActor(mutation.Actor); actor != "" && !ok {
 		return &ValidationError{Fields: map[string]string{"actor": "操作者名称不能超过 160 个字符，且必须是无控制字符的有效 UTF-8 文本"}}
 	}
-	store.mu.Lock()
+	if err := store.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer store.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := CheckWriteAuthorization(ctx); err != nil {
 		return err
 	}
 	item, ok := store.items[id]
@@ -457,18 +489,35 @@ func flattenRevisions(source map[int64][]Revision) []Revision {
 }
 
 func deleteCommentTree(items map[int64]Comment, rootID int64) []int64 {
-	queue := []int64{rootID}
-	deleted := make([]int64, 0, 1)
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
-		for childID, item := range items {
-			if item.ParentID == id {
-				queue = append(queue, childID)
+	// Keep leaf deletion small enough to inline, without allocating an index
+	// for unrelated reply trees.
+	for _, item := range items {
+		if item.ParentID == rootID {
+			return deleteCommentDescendants(items, rootID)
+		}
+	}
+	delete(items, rootID)
+	return []int64{rootID}
+}
+
+func deleteCommentDescendants(items map[int64]Comment, rootID int64) []int64 {
+	// Index the candidate snapshot once instead of rescanning every comment
+	// for every descendant while the store's write lock is held.
+	children := make(map[int64][]int64)
+	for childID, item := range items {
+		if item.ParentID != 0 {
+			children[item.ParentID] = append(children[item.ParentID], childID)
+		}
+	}
+	deleted := []int64{rootID}
+	for index := 0; index < len(deleted); index++ {
+		id := deleted[index]
+		for _, childID := range children[id] {
+			if _, exists := items[childID]; exists {
+				deleted = append(deleted, childID)
 			}
 		}
 		delete(items, id)
-		deleted = append(deleted, id)
 	}
 	return deleted
 }

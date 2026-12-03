@@ -239,7 +239,7 @@ func TestThemeSiteBrowserFixture(t *testing.T) {
 	})
 	mux.HandleFunc("POST /__theme_site/style/{style}", func(w http.ResponseWriter, r *http.Request) {
 		style := r.PathValue("style")
-		if slug != "chunnel" || (style != "classic" && style != "liquid-glass") {
+		if slug != "chunnel" || (style != "classic" && style != "liquid-glass" && style != "renewed") {
 			http.NotFound(w, r)
 			return
 		}

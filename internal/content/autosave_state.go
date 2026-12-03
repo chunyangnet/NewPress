@@ -63,7 +63,9 @@ func (repository *MemoryRepository) GetAutosaveState(ctx context.Context, id int
 	if id <= 0 || !ValidAutosaveOwnerKey(owner) {
 		return AutosaveState{}, ErrAutosaveNotFound
 	}
-	repository.mu.RLock()
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return AutosaveState{}, err
+	}
 	defer repository.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return AutosaveState{}, err
@@ -83,7 +85,9 @@ func (repository *FileRepository) GetAutosaveState(ctx context.Context, id int64
 	if err := ctx.Err(); err != nil {
 		return AutosaveState{}, err
 	}
-	repository.mu.RLock()
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return AutosaveState{}, err
+	}
 	defer repository.mu.RUnlock()
 	return repository.state.GetAutosaveState(ctx, id, owner)
 }

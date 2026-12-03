@@ -185,9 +185,9 @@ func TestAdminResourcesBrowserFixture(t *testing.T) {
 		}
 	}
 	response := httptest.NewRecorder()
-	s.writeEditorSubmissionResult(response, "editor-acceptance", content.SubmissionResult{Receipt: content.SubmissionReceipt{
+	writeJSON(response, http.StatusOK, s.editorSubmissionResponse(t.Context(), "editor-acceptance", content.SubmissionResult{Receipt: content.SubmissionReceipt{
 		PostID: post.ID, Version: post.Version + 1, Action: "save",
-	}})
+	}}))
 	now := time.Now().UTC()
 	autosaveProjection := s.autosaveResponse(content.Autosave{PostID: post.ID, SourceVersion: post.Version,
 		UpdatedAt: now, ExpiresAt: now.Add(time.Hour), Snapshot: post}, "editor-acceptance")

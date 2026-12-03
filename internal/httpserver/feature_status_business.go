@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -21,13 +22,27 @@ func (s *Server) featureStatus(ctx context.Context, feature, object string, a ad
 }
 
 func (s *Server) featureStatusWithPost(ctx context.Context, feature, object string, a adminView, savedPost *content.Post) adminFeatureStatus {
-	snapshot := s.siteSettings.Snapshot()
+	return s.featureStatusWithPage(ctx, feature, object, a, savedPost, nil)
+}
+
+type featurePageSnapshot struct {
+	Kind, Slug, Name string
+	Enabled          bool
+}
+
+func (s *Server) featureStatusWithPage(ctx context.Context, feature, object string, a adminView, savedPost *content.Post, savedPage *featurePageSnapshot) adminFeatureStatus {
+	snapshot, err := s.siteSettings.SnapshotContext(ctx)
 	v := adminFeatureStatus{Feature: feature, Object: object, Revision: snapshot.Revision,
 		CheckedAt: time.Now().UTC().Format(time.RFC3339), UserID: a.Principal.UserID, ReadOnly: a.ReadOnly || a.Preview,
 		Items: []featureStatusItem{}}
+	if err != nil {
+		v.Items = []featureStatusItem{featureFailure(feature, "业务状态", "已保存配置暂时不可读，请稍后重试。")}
+		finishFeatureStatus(&v, a)
+		return v
+	}
 	switch feature {
 	case "ai", "ai-queue":
-		v.Items = []featureStatusItem{s.aiFeatureStatus(feature == "ai-queue", snapshot.Settings.Modules)}
+		v.Items = []featureStatusItem{s.aiFeatureStatus(ctx, feature == "ai-queue", snapshot.Settings.Modules)}
 		if feature == "ai-queue" && !canCreateContent(a.Principal) {
 			v.Items[0].Checks = append(v.Items[0].Checks, featureInfo("actor", "当前账号", "当前账号没有排程写作权限。业务生效状态独立于账号操作权限。"))
 		}
@@ -37,7 +52,7 @@ func (s *Server) featureStatusWithPost(ctx context.Context, feature, object stri
 		item := s.moduleConfiguredStatus("ai", snapshot.Settings.Modules)
 		item.ID, item.Title, item.Scope = "ai-related", "相关话题管理", "当前内容"
 		item.Summary = "可手动维护本篇相关话题；自动生成另按模型与任务规则执行。"
-		check, _ := s.aiPluginFeatureCheck()
+		check, _ := s.aiPluginFeatureCheck(ctx)
 		item.Checks = append(item.Checks, check, featureInfo("mode", "手动维护", "编辑已保存的话题不需要文本模型，也不受写作队列暂停影响。"))
 		v.Items = []featureStatusItem{item}
 	case "comments", "article-comments":
@@ -45,7 +60,7 @@ func (s *Server) featureStatusWithPost(ctx context.Context, feature, object stri
 	case "features":
 		v.Items = []featureStatusItem{s.pageFeatureStatus(ctx, "feedback", "", snapshot.Settings.Modules), s.pageFeatureStatus(ctx, "links", "", snapshot.Settings.Modules)}
 	case "feedback", "links":
-		v.Items = []featureStatusItem{s.pageFeatureStatus(ctx, feature, object, snapshot.Settings.Modules)}
+		v.Items = []featureStatusItem{s.pageFeatureStatusWithSnapshot(ctx, feature, object, snapshot.Settings.Modules, savedPage)}
 	case "progression":
 		v.Items = s.progressionFeatureStatus(ctx)
 	case "currency":
@@ -55,7 +70,7 @@ func (s *Server) featureStatusWithPost(ctx context.Context, feature, object stri
 	case "checkin":
 		v.Items = []featureStatusItem{s.homeCheckInFeatureStatus(ctx)}
 	case "ai-usage":
-		v.Items = s.aiUsageFeatureStatus(snapshot.Settings.Modules)
+		v.Items = s.aiUsageFeatureStatus(ctx, snapshot.Settings.Modules)
 	case "layout", "navigation":
 		v.Items = s.presentationFeatureStatus(ctx, feature)
 	default:
@@ -84,7 +99,7 @@ func (s *Server) moduleConfiguredStatus(id string, overrides map[string]bool) fe
 	return v
 }
 
-func (s *Server) aiUsageFeatureStatus(overrides map[string]bool) []featureStatusItem {
+func (s *Server) aiUsageFeatureStatus(ctx context.Context, overrides map[string]bool) []featureStatusItem {
 	report := s.moduleConfiguredStatus("analytics", overrides)
 	report.ID, report.Title = "ai-usage", "AI 用量报表"
 	report.Summary = "可查看已记录的 AI 用量；网站访问采集与 AI 请求采集分别管理。"
@@ -92,7 +107,10 @@ func (s *Server) aiUsageFeatureStatus(overrides map[string]bool) []featureStatus
 	if s.aiSettings == nil {
 		return []featureStatusItem{report, featureFailure("ai-collection", "AI 请求采集", "AI 接口设置尚未装配。")}
 	}
-	cfg := s.aiSettings.Operations()
+	cfg, err := s.aiSettings.OperationsContext(ctx)
+	if err != nil {
+		return []featureStatusItem{report, featureFailure("ai-collection", "AI 请求采集", "AI 接口设置暂时不可读，请重新检测。")}
+	}
 	collection := featureStatusItem{ID: "ai-collection", Title: "AI 请求采集", Scope: "后续 AI 请求", Summary: "后续请求会记录用量，费用需按各模型配置的价格估算。", Checks: []featureStatusCheck{
 		featureCheck("collection", "采集 AI 用量", cfg.Enabled, "paused", "AI 用量采集已关闭，已有记录仍可查看。", featureFocus("配置 AI 用量采集", "/admin/settings/#site-settings-ai", "[data-ai-config-ops-enabled]", auth.CapabilitySettingsManage)),
 		featureCheck("store", "用量存储", s.aiTelemetry != nil, "error", "AI 用量存储尚未装配，请检查服务启动日志。", featureLink("查看系统状态", "/admin/system/", auth.CapabilitySystemRead)),
@@ -127,31 +145,34 @@ func (s *Server) moduleRuntimeChecks(id string) []featureStatusCheck {
 }
 
 // The queue and status projection resolve exactly the same set of text models.
-func (s *Server) writingModels(settings aieditor.Settings) []writingModelOption {
+func (s *Server) writingModels(ctx context.Context, settings aieditor.Settings) ([]writingModelOption, error) {
 	models := []writingModelOption{}
 	if s.aiSettings == nil {
-		return models
+		return models, ctx.Err()
 	}
 	for _, provider := range settings.Providers {
-		if _, err := s.aiSettings.Resolve(aieditor.Connection{ProviderID: provider.ID}, true); err != nil {
+		if _, err := s.aiSettings.ResolveContext(ctx, aieditor.Connection{ProviderID: provider.ID}, true); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			continue
 		}
 		for _, model := range provider.Models {
 			models = append(models, writingModelOption{provider.ID + ":" + model, provider.Name + " · " + model, provider.ID == settings.DefaultProvider && model == provider.DefaultModel})
 		}
 	}
-	return models
+	return models, ctx.Err()
 }
 
-func (s *Server) aiFeatureStatus(queue bool, overrides map[string]bool) featureStatusItem {
+func (s *Server) aiFeatureStatus(ctx context.Context, queue bool, overrides map[string]bool) featureStatusItem {
 	v := s.moduleFeatureStatus("ai", overrides)
 	v.Title, v.Summary = "AI 文本能力", "文本模型配置已满足；连接与任务执行结果以实际记录为准。"
 	if queue {
 		v.ID, v.Title = "ai-queue", "AI 写作队列"
-		check, enabled := s.aiPluginFeatureCheck()
+		check, enabled := s.aiPluginFeatureCheck(ctx)
 		v.Checks = append(v.Checks, check)
 		if enabled && s.aiJobs != nil {
-			state, err := s.aiJobs.Snapshot()
+			state, err := s.aiJobs.SnapshotContext(ctx)
 			if err != nil {
 				v.Checks = append(v.Checks, featureStatusCheck{ID: "queue", Label: "队列记录", State: "error", Reason: "队列记录暂时不可读，请检查插件数据目录。"})
 			} else {
@@ -164,7 +185,17 @@ func (s *Server) aiFeatureStatus(queue bool, overrides map[string]bool) featureS
 	}
 	models := 0
 	if s.aiSettings != nil {
-		models = len(s.writingModels(s.aiSettings.Snapshot()))
+		settings, err := s.aiSettings.SnapshotContext(ctx)
+		if err != nil {
+			v.Checks = append(v.Checks, featureStatusCheck{ID: "models", Label: "文本模型配置", State: "error", Reason: "AI 接口设置暂时不可读，请重新检测。"})
+			return v
+		}
+		available, err := s.writingModels(ctx, settings)
+		if err != nil {
+			v.Checks = append(v.Checks, featureStatusCheck{ID: "models", Label: "文本模型配置", State: "error", Reason: "AI 接口设置暂时不可读，请重新检测。"})
+			return v
+		}
+		models = len(available)
 	}
 	v.Checks = append(v.Checks, featureCheck("models", "文本模型配置", models > 0, "needs_config", "尚无可用的文本模型，请补全接口、密钥和模型配置。", featureLink("配置文本模型", "/admin/settings/#site-settings-ai", auth.CapabilitySettingsManage)))
 	if queue {
@@ -173,10 +204,10 @@ func (s *Server) aiFeatureStatus(queue bool, overrides map[string]bool) featureS
 	return v
 }
 
-func (s *Server) aiPluginFeatureCheck() (featureStatusCheck, bool) {
+func (s *Server) aiPluginFeatureCheck(ctx context.Context) (featureStatusCheck, bool) {
 	installed, enabled, readable := false, false, s.plugins != nil
 	if s.plugins != nil {
-		items, err := s.plugins.List()
+		items, err := s.plugins.ListContext(ctx)
 		readable = err == nil
 		for _, item := range items {
 			if item.Slug == plugin.AIProMax && item.Official && item.Error == "" {
@@ -269,19 +300,29 @@ func (s *Server) commentsFeatureStatusWithPost(ctx context.Context, feature, obj
 }
 
 func (s *Server) pageFeatureStatus(ctx context.Context, kind, slug string, overrides map[string]bool) featureStatusItem {
+	return s.pageFeatureStatusWithSnapshot(ctx, kind, slug, overrides, nil)
+}
+
+func (s *Server) pageFeatureStatusWithSnapshot(ctx context.Context, kind, slug string, overrides map[string]bool, saved *featurePageSnapshot) featureStatusItem {
 	v := s.moduleFeatureStatus(kind, overrides)
-	v.Checks = append(v.Checks, featureCheck("template", "页面模板", s.pageAvailable(kind), "needs_config", "当前主题与核心均未提供此页面模板。请选择支持该页面的主题。", featureLink("管理主题", "/admin/themes/", auth.CapabilityAppearanceManage)))
+	available, err := s.pageAvailableContext(ctx, kind)
+	if err != nil {
+		v.Checks = append(v.Checks, featureStatusCheck{ID: "template", Label: "页面模板", State: "error", Reason: "页面模板暂时不可读，请重新检测。"})
+		return v
+	}
+	v.Checks = append(v.Checks, featureCheck("template", "页面模板", available, "needs_config", "当前主题与核心均未提供此页面模板。请选择支持该页面的主题。", featureLink("管理主题", "/admin/themes/", auth.CapabilityAppearanceManage)))
 	v.Summary = "模块和页面模板可用，每个页面独立控制开放状态。"
 	if slug == "" {
 		return v
 	}
 	v.Scope = "当前页面"
 	name, enabled, readable := "", false, false
-	if kind == "feedback" && s.feedback != nil {
+	if saved != nil && saved.Kind == kind && saved.Slug == slug {
+		name, enabled, readable = saved.Name, saved.Enabled, true
+	} else if kind == "feedback" && s.feedback != nil {
 		b, err := s.feedback.Get(ctx, slug)
 		name, enabled, readable = b.Settings.Name, b.Settings.Enabled, err == nil
-	}
-	if kind == "links" && s.linkPages != nil {
+	} else if kind == "links" && s.linkPages != nil {
 		b, err := s.linkPages.Get(ctx, slug)
 		name, enabled, readable = b.Settings.Name, b.Settings.Enabled, err == nil
 	}
@@ -299,8 +340,8 @@ func (s *Server) pageFeatureStatus(ctx context.Context, kind, slug string, overr
 	return v
 }
 
-func (s *Server) pageUnavailableReason(kind string) string {
-	if !s.moduleEnabled(kind) {
+func (s *Server) pageUnavailableReason(ctx context.Context, kind string) string {
+	if !s.moduleEnabledContext(ctx, kind) {
 		return "模块已暂停"
 	}
 	for _, check := range s.moduleRuntimeChecks(kind) {
@@ -308,7 +349,11 @@ func (s *Server) pageUnavailableReason(kind string) string {
 			return check.Reason
 		}
 	}
-	if !s.pageAvailable(kind) {
+	available, err := s.pageAvailableContext(ctx, kind)
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	if !available {
 		return "页面模板缺失"
 	}
 	return ""
@@ -318,10 +363,13 @@ func (s *Server) presentationFeatureStatus(ctx context.Context, feature string) 
 	v := featureStatusItem{ID: feature, Title: "入口与业务状态", Scope: "展示入口", Summary: "导航与布局决定入口展示，业务启停在对应业务中管理。"}
 	v.Checks = []featureStatusCheck{featureInfo("scope", "影响范围", "隐藏导航或布局入口不会关闭业务，也不会删除内容。")}
 	if feature == "layout" {
-		snapshot := s.themes.SettingsSnapshot()
+		snapshot, err := s.themes.PageSnapshotContext(ctx)
+		if err != nil {
+			return []featureStatusItem{featureFailure(feature, "首页布局", "主题配置暂时不可读，请重新检测。")}
+		}
 		v.Title = "首页布局"
-		v.Checks = append(v.Checks, featureCheck("layout", "主题布局能力", s.themes.Active().Supports(theme.HomeLayoutV1), "needs_config", "当前主题未提供首页布局画布，请在主题设置中管理入口。", featureLink("主题设置", "/admin/appearance/", auth.CapabilityAppearanceManage)))
-		if value, ok := snapshot.Values["sidebar_enabled"].(bool); ok {
+		v.Checks = append(v.Checks, featureCheck("layout", "主题布局能力", snapshot.Manifest.Supports(theme.HomeLayoutV1), "needs_config", "当前主题未提供首页布局画布，请在主题设置中管理入口。", featureLink("主题设置", "/admin/appearance/", auth.CapabilityAppearanceManage)))
+		if value, ok := snapshot.Settings.Values["sidebar_enabled"].(bool); ok {
 			label := "侧栏已开启。"
 			if !value {
 				label = "侧栏已关闭，侧栏内模块不会显示；开启侧栏后保存布局生效。"
@@ -332,7 +380,7 @@ func (s *Server) presentationFeatureStatus(ctx context.Context, feature string) 
 			}
 			v.Checks = append(v.Checks, check)
 		}
-		return []featureStatusItem{v, s.homeCheckInFeatureStatus(ctx)}
+		return []featureStatusItem{v, s.homeCheckInFeatureStatusWithValues(ctx, snapshot.Settings.Values)}
 	}
 	return []featureStatusItem{v}
 }

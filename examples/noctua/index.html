@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1313" />
+    <title>NOCTUA 夜航典藏 · 夜翅秘典</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%23142422'/%3E%3Cpath d='M20 19 4 9q0 14 13 14Q8 24 9 32l11-8 11 8q1-8-8-9Q36 23 36 9Z' fill='%23dcc493'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="assets/foil-texture.js"></script>
+    <script defer src="specimens.js"></script>
+    <script defer src="foil.js"></script>
+    <script defer src="game.js"></script>
+  </head>
+  <body>
+    <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+      <defs>
+        <symbol id="i-moth" viewBox="0 0 64 56">
+          <g
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+          >
+            <path
+              d="M31 26C24 18 12 12 2 6c1 9 4 20 12 23 4 2 11 2 16 0m3-3C40 18 52 12 62 6c-1 9-4 20-12 23-4 2-11 2-16 0"
+            />
+            <path
+              d="m4 9 23 16-14-3m47-13L37 25l14-3M30 30c-9-2-19 4-19 16 7-1 15-5 20-12m3-4c9-2 19 4 19 16-7-1-15-5-20-12M13 43l13-10m25 10L38 33M31 23c-1-5-4-8-7-10m9 10c1-5 4-8 7-10"
+            />
+            <path d="M32 21c-3 1-2 15 0 18 2-3 3-17 0-18Z" fill="currentColor" />
+          </g>
+          <path
+            d="m32 1 1.2 4.2L37 6.5l-3.8 1.2L32 12l-1.2-4.3L27 6.5l3.8-1.3ZM32 44l.9 3.1 3.1 1-3.1.9L32 53l-.9-4-3.1-.9 3.1-1Z"
+            fill="currentColor"
+          />
+        </symbol>
+        <symbol id="i-pack" viewBox="0 0 24 24">
+          <path d="M5 3h14v18H5zM5 6h14M5 18h14m-7-9 2.5 3-2.5 3-2.5-3Z" />
+        </symbol>
+        <symbol id="i-book" viewBox="0 0 24 24">
+          <path
+            d="M3 4.5c3.7-.7 6.6-.1 9 1.5 2.4-1.6 5.3-2.2 9-1.5V19c-3.4-.7-6.3-.2-9 1.5-2.7-1.7-5.6-2.2-9-1.5Zm9 1.5v14"
+          />
+        </symbol>
+        <symbol id="i-sound" viewBox="0 0 24 24">
+          <path d="M3 9h4l5-4v14l-5-4H3zM15 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12" />
+        </symbol>
+        <symbol id="i-muted" viewBox="0 0 24 24">
+          <path d="M3 9h4l5-4v14l-5-4H3zM16 9l5 6m0-6-5 6" />
+        </symbol>
+        <symbol id="i-help" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9.5 9a2.6 2.6 0 0 1 5 .7c0 2-2.5 2.2-2.5 4m0 2.5v.1" />
+        </symbol>
+        <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6" /></symbol>
+        <symbol id="i-diag" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12" /></symbol>
+        <symbol id="i-hand" viewBox="0 0 24 24">
+          <path
+            d="M9 13V7a1.5 1.5 0 0 1 3 0v5-2a1.5 1.5 0 0 1 3 0v2a1.5 1.5 0 0 1 3 0v1a1.5 1.5 0 0 1 3 0v2c0 4-2 6-6 6h-1c-2 0-3-1-4-2l-3.5-4c-1.3-1.6.3-3.3 1.7-2.1L10 15M3 5h3m10-2 2 2-2 2m-2-2h4"
+          />
+        </symbol>
+        <symbol id="i-spark" viewBox="0 0 24 24">
+          <path d="m12 3 2.3 6.7L21 12l-6.7 2.3L12 21l-2.3-6.7L3 12l6.7-2.3Z" />
+        </symbol>
+        <symbol id="i-cards" viewBox="0 0 24 24">
+          <rect x="8" y="5" width="12" height="16" rx="1.5" />
+          <path d="m5 18-2-14 12-2M14 10l2 3-2 3-2-3Z" />
+        </symbol>
+        <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6" /></symbol>
+        <symbol id="i-lock" viewBox="0 0 24 24">
+          <path d="M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3" />
+        </symbol>
+      </defs>
+    </svg>
+    <header class="masthead">
+      <div class="mast-inner">
+        <button class="brand" id="brand" aria-label="夜航典藏，返回拆包台">
+          <svg class="brand-mark" aria-hidden="true"><use href="#i-moth" /></svg><span>NOCTUA</span
+          ><i></i><b>夜航典藏</b>
+        </button>
+        <nav class="main-nav" aria-label="主导航">
+          <button type="button" id="nav-bench" aria-pressed="true">
+            <svg class="icon"><use href="#i-pack" /></svg>拆包台</button
+          ><button type="button" id="nav-archive" aria-pressed="false">
+            <svg class="icon"><use href="#i-book" /></svg>藏品册
+          </button>
+        </nav>
+        <div class="utilities">
+          <button
+            class="sound"
+            id="sound"
+            type="button"
+            aria-pressed="true"
+            aria-label="音效"
+            title="切换音效"
+          >
+            <svg class="icon"><use href="#i-sound" /></svg><span>音效开</span></button
+          ><span class="util-rule"></span
+          ><button class="icon-button" id="help" aria-label="玩法说明" title="玩法说明">
+            <svg class="icon"><use href="#i-help" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="shell">
+      <div id="bench-view">
+        <section class="workbench" id="workbench" aria-labelledby="hero-title" data-phase="sealed">
+          <span class="corner corner-tl" aria-hidden="true"></span
+          ><span class="corner corner-br" aria-hidden="true"></span>
+          <div class="hero-copy">
+            <div class="kicker">
+              <span class="kicker-line"></span><span id="hero-kicker">系列 01</span
+              ><span class="kicker-dot"></span
+              ><span class="mono" id="hero-edition" lang="en">VOL. I · LEPIDOPTERA</span>
+            </div>
+            <div class="title-group">
+              <h1 id="hero-title">夜翅秘典</h1>
+              <p id="hero-english" class="hero-english" lang="en">The Nocturne Atlas</p>
+            </div>
+            <p class="description" id="hero-description">
+              沿着烫金封口，向右撕开卡包。<br />逐张翻开，让鳞翅标本落入你的藏品册。
+            </p>
+            <div class="hero-stats" id="set-stats">
+              <div><strong>05</strong><span>每包卡数</span></div>
+              <i></i>
+              <div><strong>12</strong><span>系列藏品</span></div>
+            </div>
+            <div class="reveal-dots" id="reveal-dots" hidden></div>
+            <button class="primary" id="action" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-pack" /></svg><span>撕开卡包</span
+              ><svg class="icon arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
+            </button>
+          </div>
+          <div class="stage-column">
+            <div class="stage-status"><i></i><span id="stage-status">待拆封</span></div>
+            <div id="stage" class="stage">
+              <div class="dial" aria-hidden="true"></div>
+              <div class="ground-shadow" aria-hidden="true"></div>
+              <div class="deck-position" id="deck-position" hidden>
+                <button id="deck" class="deck" type="button" aria-label="翻开卡片">
+                  <span class="deck-pile" aria-hidden="true"></span
+                  ><span class="deck-turner" id="deck-turner" aria-hidden="true"></span>
+                </button>
+              </div>
+              <div class="pack-fallback" id="pack-fallback" aria-hidden="true">
+                <div class="wrapper-body"></div>
+                <div class="wrapper-strip"></div>
+              </div>
+              <canvas id="foil" aria-hidden="true"></canvas>
+              <button
+                type="button"
+                id="seal-zone"
+                title="向右拖动撕开封口，或点击拆包"
+                aria-label="撕开卡包封口"
+                tabindex="-1"
+              ></button>
+              <div id="particles" class="particles" aria-hidden="true"></div>
+              <div id="fan" class="fan" hidden></div>
+            </div>
+            <p id="stage-hint" class="stage-hint">
+              <svg class="icon" aria-hidden="true"><use href="#i-hand" /></svg
+              ><span>沿卡包封口向右拖动</span>
+            </p>
+          </div>
+        </section>
+        <section class="featured" aria-labelledby="featured-title">
+          <div class="section-heading">
+            <div class="heading-pair">
+              <span class="section-diamond" aria-hidden="true"></span>
+              <h2 id="featured-title">珍藏预览</h2>
+              <i lang="en">Featured specimens</i>
+            </div>
+            <button class="text-button" id="see-all">
+              完整图鉴 <svg class="icon"><use href="#i-arrow" /></svg>
+            </button>
+          </div>
+          <div class="featured-grid" id="featured-grid"></div>
+        </section>
+      </div>
+      <section id="archive-view" class="archive" hidden aria-labelledby="archive-title">
+        <div class="archive-head">
+          <div>
+            <div class="kicker">
+              <span class="kicker-line"></span>系列 01 <span class="kicker-dot"></span
+              ><span class="mono">THE NOCTURNE ATLAS</span>
+            </div>
+            <h1 id="archive-title">藏品册</h1>
+            <p class="hero-english" lang="en">The Specimen Archive</p>
+          </div>
+          <div class="collection-count">
+            <div><b id="owned-count">00</b><span> / 12</span></div>
+            <small>已收集种类</small>
+          </div>
+        </div>
+        <div class="archive-tools">
+          <div class="filters" aria-label="藏品筛选">
+            <button aria-pressed="true" data-filter="all">全部</button
+            ><button aria-pressed="false" data-filter="owned">已收集</button
+            ><button aria-pressed="false" data-filter="missing">待收集</button>
+          </div>
+          <span id="pack-count"></span>
+        </div>
+        <div class="archive-grid" id="archive-grid"></div>
+        <div class="empty" id="empty" hidden>
+          <svg class="icon"><use href="#i-book" /></svg>
+          <p></p>
+          <button class="text-button">
+            回到拆包台 <svg class="icon"><use href="#i-arrow" /></svg>
+          </button>
+        </div>
+      </section>
+      <footer class="footer">
+        <span><i></i><span id="save-label">收藏进度保存在此浏览器</span></span
+        ><a href="credits.html" target="_blank" rel="noopener"
+          >标本影像署名 <svg class="icon"><use href="#i-diag" /></svg
+        ></a>
+      </footer>
+    </main>
+    <dialog id="modal" aria-labelledby="modal-title">
+      <div class="modal-body">
+        <button type="button" class="modal-close icon-button" aria-label="关闭">
+          <svg class="icon"><use href="#i-close" /></svg>
+        </button>
+        <div id="modal-content"></div>
+      </div>
+    </dialog>
+    <div class="sr-only" id="announcer" role="status" aria-live="polite" aria-atomic="true"></div>
+  </body>
+</html>

@@ -78,7 +78,12 @@ type NoticePage struct {
 	Through int64
 }
 
+// Counts for navigation badges. Message and notification read states differ:
+// clearing a notice does not mark its conversation as read.
+type UnreadCounts struct{ Messages, Notices int }
+
 type Store interface {
+	Unread(context.Context, int64) (UnreadCounts, error)
 	Conversations(context.Context, int64, int64) (Inbox, error)
 	Messages(context.Context, int64, int64, MessageQuery) (MessagePage, error)
 	Send(context.Context, Input) (Message, error)

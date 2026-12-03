@@ -69,7 +69,7 @@ func (s *CurrencyRepository) spend(ctx context.Context, in virtualcurrency.Spend
 		if len(prior) != 1 || !virtualcurrency.ValidateSpendReceipt(prior[0], in) {
 			return virtualcurrency.Entry{}, false, virtualcurrency.ErrStoreUnavailable
 		}
-		return prior[0], true, tx.Commit(ctx)
+		return prior[0], true, commitCurrencyWrite(ctx, s.pool, tx)
 	}
 	cfg, err := scanCurrencySettings(tx.QueryRow(ctx, `SELECT `+currencySettingsColumns+` FROM np_currency_settings WHERE id=1 AND currency_key=$1 FOR SHARE`, s.currencyKey()))
 	if err != nil {
@@ -103,5 +103,5 @@ func (s *CurrencyRepository) spend(ctx context.Context, in virtualcurrency.Spend
 	if err != nil {
 		return virtualcurrency.Entry{}, false, err
 	}
-	return e, false, tx.Commit(ctx)
+	return e, false, commitCurrencyWrite(ctx, s.pool, tx)
 }

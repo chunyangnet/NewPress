@@ -91,7 +91,8 @@ func (s *Server) adminContentsAPI(writer http.ResponseWriter, request *http.Requ
 		s.writeAPIError(writer, request, http.StatusBadRequest, "request.invalid_query", "page 必须是有效的正整数", map[string]any{"field": "page"})
 		return
 	}
-	defaultPageSize := s.siteSettings.Snapshot().Settings.Reading.AdminPageSize
+	settings := s.siteSnapshot(request.Context()).Settings
+	defaultPageSize := settings.Reading.AdminPageSize
 	perPage, err := positiveQueryInt(queryValues.Get("per_page"), defaultPageSize, adminContentAPIMaxPageSize)
 	if err != nil {
 		s.writeAPIError(writer, request, http.StatusBadRequest, "request.invalid_query", "per_page 必须介于 1 和 100 之间", map[string]any{"field": "per_page"})
@@ -113,9 +114,10 @@ func (s *Server) adminContentsAPI(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	now := time.Now()
+	paths := permalinkBuilderFor(settings)
 	items := make([]adminContentSummaryAPIResponse, 0, len(result.Items))
 	for _, post := range result.Items {
-		items = append(items, adminContentSummaryResponse(post, now, s.contentPath))
+		items = append(items, adminContentSummaryResponse(post, now, paths))
 	}
 	pages := 0
 	if result.Total > 0 {

@@ -3,9 +3,7 @@ package content
 import (
 	"context"
 	"slices"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"newpress.local/newpress/internal/activity"
@@ -13,7 +11,7 @@ import (
 )
 
 type MemoryRepository struct {
-	mu                  sync.RWMutex
+	mu                  storeRWMutex
 	posts               []Post
 	terms               []Term
 	revisions           map[int64][]Revision
@@ -86,60 +84,42 @@ func (repository *MemoryRepository) ListPublished(ctx context.Context, limit int
 	return page.Items, err
 }
 
-func (repository *MemoryRepository) ListPublishedPage(_ context.Context, limit, offset int) (PublishedPage, error) {
-	repository.mu.RLock()
-	defer repository.mu.RUnlock()
+func (repository *MemoryRepository) ListPublishedPage(ctx context.Context, limit, offset int) (PublishedPage, error) {
+	// This older entry point defaults oversized limits to 20, while a search
+	// clamps them to 100. Preserve that contract before sharing its window.
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	if offset < 0 {
-		offset = 0
+	return repository.SearchPublished(ctx, PublishedQuery{Limit: limit, Offset: offset})
+}
+
+func (repository *MemoryRepository) GetPublishedBySlug(ctx context.Context, slug string) (Post, error) {
+	return repository.getPublishedBySlug(ctx, TypePost, slug)
+}
+
+func (repository *MemoryRepository) GetPublishedPageBySlug(ctx context.Context, slug string) (Post, error) {
+	return repository.getPublishedBySlug(ctx, TypePage, slug)
+}
+
+func (repository *MemoryRepository) GetPublishedFlashBySlug(ctx context.Context, slug string) (Post, error) {
+	return repository.getPublishedBySlug(ctx, TypeFlash, slug)
+}
+
+func (repository *MemoryRepository) getPublishedBySlug(ctx context.Context, postType, slug string) (Post, error) {
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return Post{}, err
 	}
-	now := repository.now()
-	posts := make([]Post, 0, len(repository.posts))
-	for _, post := range repository.posts {
-		if post.Type == TypePost && PublicAt(post, now) {
-			posts = append(posts, post)
-		}
-	}
-	sort.SliceStable(posts, func(left, right int) bool {
-		if posts[left].IsPinned() != posts[right].IsPinned() {
-			return posts[left].IsPinned()
-		}
-		if posts[left].PublishedAt.Equal(posts[right].PublishedAt) {
-			return posts[left].ID > posts[right].ID
-		}
-		return posts[left].PublishedAt.After(posts[right].PublishedAt)
-	})
-	total := len(posts)
-	start := min(offset, total)
-	end := min(start+limit, total)
-	items := make([]Post, end-start)
-	for index, post := range posts[start:end] {
-		items[index] = clonePost(post)
-	}
-	return PublishedPage{Items: items, Total: total}, nil
-}
-
-func (repository *MemoryRepository) GetPublishedBySlug(_ context.Context, slug string) (Post, error) {
-	return repository.getPublishedBySlug(TypePost, slug)
-}
-
-func (repository *MemoryRepository) GetPublishedPageBySlug(_ context.Context, slug string) (Post, error) {
-	return repository.getPublishedBySlug(TypePage, slug)
-}
-
-func (repository *MemoryRepository) GetPublishedFlashBySlug(_ context.Context, slug string) (Post, error) {
-	return repository.getPublishedBySlug(TypeFlash, slug)
-}
-
-func (repository *MemoryRepository) getPublishedBySlug(postType, slug string) (Post, error) {
-	repository.mu.RLock()
 	defer repository.mu.RUnlock()
 	now := repository.now()
-	for _, post := range repository.posts {
-		if post.Type == postType && post.Slug == slug && PublicAt(post, now) {
-			return clonePost(post), nil
+	for i := range repository.posts {
+		if i%256 == 0 {
+			if err := ctx.Err(); err != nil {
+				return Post{}, err
+			}
+		}
+		post := &repository.posts[i]
+		if post.Type == postType && post.Slug == slug && PublicAt(*post, now) {
+			return clonePost(*post), nil
 		}
 	}
 	return Post{}, ErrNotFound
@@ -153,15 +133,25 @@ func (repository *MemoryRepository) ListAdmin(ctx context.Context, query AdminQu
 	if err != nil {
 		return AdminList{}, err
 	}
-	repository.mu.RLock()
-	defer repository.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
+	if err := repository.mu.RLockContext(ctx); err != nil {
 		return AdminList{}, err
 	}
+	defer repository.mu.RUnlock()
 	search := strings.ToLower(query.Search)
-	// Keep indices while filtering and sorting. Only the requested page needs
-	// independent metadata and terms, not every matching article in the store.
-	allMatches := make([]int, 0, len(repository.posts))
+	before := func(left, right int) bool {
+		a, b := &repository.posts[left], &repository.posts[right]
+		if query.PublicationAscending {
+			if a.PublishedAt.Equal(b.PublishedAt) {
+				return a.ID < b.ID
+			}
+			return a.PublishedAt.Before(b.PublishedAt)
+		}
+		if a.UpdatedAt.Equal(b.UpdatedAt) {
+			return a.ID > b.ID
+		}
+		return a.UpdatedAt.After(b.UpdatedAt)
+	}
+	page := newIndexPage(len(repository.posts), query.Limit, query.Offset, before)
 	statusCounts := make(map[string]int)
 	typeCounts := make(map[string]int)
 	for index, post := range repository.posts {
@@ -187,64 +177,102 @@ func (repository *MemoryRepository) ListAdmin(ctx context.Context, query AdminQu
 		if query.Status != "" && post.Status != query.Status {
 			continue
 		}
-		allMatches = append(allMatches, index)
+		page.add(index)
 	}
 	if err := ctx.Err(); err != nil {
 		return AdminList{}, err
 	}
-	sort.SliceStable(allMatches, func(left, right int) bool {
-		a, b := &repository.posts[allMatches[left]], &repository.posts[allMatches[right]]
-		if query.PublicationAscending {
-			if a.PublishedAt.Equal(b.PublishedAt) {
-				return a.ID < b.ID
-			}
-			return a.PublishedAt.Before(b.PublishedAt)
-		}
-		if a.UpdatedAt.Equal(b.UpdatedAt) {
-			return a.ID > b.ID
-		}
-		return a.UpdatedAt.After(b.UpdatedAt)
-	})
-	total := len(allMatches)
-	start := min(query.Offset, total)
-	end := start + min(query.Limit, total-start)
 	var items []Post
-	if end > start {
-		items = make([]Post, end-start)
-	}
-	for i, index := range allMatches[start:end] {
-		if err := ctx.Err(); err != nil {
-			return AdminList{}, err
+	if indexes := page.indices(); len(indexes) > 0 {
+		items = make([]Post, len(indexes))
+		for i, index := range indexes {
+			if err := ctx.Err(); err != nil {
+				return AdminList{}, err
+			}
+			items[i] = clonePost(repository.posts[index])
 		}
-		items[i] = clonePost(repository.posts[index])
 	}
 	if err := ctx.Err(); err != nil {
 		return AdminList{}, err
 	}
 	return AdminList{
-		Items: items, Total: total,
+		Items: items, Total: page.total,
 		StatusCounts: statusCounts, TypeCounts: typeCounts,
 	}, nil
 }
 
-func (repository *MemoryRepository) GetByID(_ context.Context, id int64) (Post, error) {
-	repository.mu.RLock()
-	defer repository.mu.RUnlock()
-	for _, post := range repository.posts {
-		if post.ID == id {
-			return clonePost(post), nil
-		}
+func (repository *MemoryRepository) GetByID(ctx context.Context, id int64) (Post, error) {
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return Post{}, err
 	}
-	return Post{}, ErrNotFound
+	defer repository.mu.RUnlock()
+	index, err := repository.postIndexLockedContext(ctx, id)
+	if err != nil {
+		return Post{}, err
+	}
+	if index < 0 {
+		return Post{}, ErrNotFound
+	}
+	return clonePost(repository.posts[index]), nil
 }
 
-func (repository *MemoryRepository) Create(_ context.Context, input PostInput) (Post, error) {
+// GetByIDs returns posts in the caller's order, including repeated IDs.
+func (repository *MemoryRepository) GetByIDs(ctx context.Context, ids []int64) ([]Post, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
+	defer repository.mu.RUnlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return []Post{}, nil
+	}
+	wanted := make(map[int64]bool, len(ids))
+	selected := make(map[int64]Post, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return nil, ErrNotFound
+		}
+		wanted[id] = false
+	}
+	for _, post := range repository.posts {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if _, ok := wanted[post.ID]; ok {
+			wanted[post.ID] = true
+			selected[post.ID] = post
+		}
+	}
+	posts := make([]Post, len(ids))
+	for i, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !wanted[id] {
+			return nil, ErrNotFound
+		}
+		posts[i] = clonePost(selected[id])
+	}
+	return posts, ctx.Err()
+}
+
+func (repository *MemoryRepository) Create(ctx context.Context, input PostInput) (Post, error) {
+	if err := ctx.Err(); err != nil {
+		return Post{}, err
+	}
 	now := repository.now()
 	normalized, fields := NormalizePostInput(input, now)
 	if len(fields) > 0 {
 		return Post{}, &ValidationError{Fields: fields}
 	}
-	repository.mu.Lock()
+	if err := repository.mu.LockContext(ctx); err != nil {
+		return Post{}, err
+	}
 	defer repository.mu.Unlock()
 	if repository.slugExistsLocked(normalized.Type, normalized.Slug, 0) {
 		return Post{}, ErrSlugConflict
@@ -274,7 +302,10 @@ func (repository *MemoryRepository) Create(_ context.Context, input PostInput) (
 	return clonePost(post), nil
 }
 
-func (repository *MemoryRepository) Update(_ context.Context, id int64, mutation Mutation, input PostInput) (Post, error) {
+func (repository *MemoryRepository) Update(ctx context.Context, id int64, mutation Mutation, input PostInput) (Post, error) {
+	if err := ctx.Err(); err != nil {
+		return Post{}, err
+	}
 	if err := ValidateRevisionActor(mutation.Actor); err != nil {
 		return Post{}, err
 	}
@@ -283,7 +314,9 @@ func (repository *MemoryRepository) Update(_ context.Context, id int64, mutation
 	if len(fields) > 0 {
 		return Post{}, &ValidationError{Fields: fields}
 	}
-	repository.mu.Lock()
+	if err := repository.mu.LockContext(ctx); err != nil {
+		return Post{}, err
+	}
 	defer repository.mu.Unlock()
 	index := repository.postIndexLocked(id)
 	if index < 0 {
@@ -342,7 +375,7 @@ func (repository *MemoryRepository) Update(_ context.Context, id int64, mutation
 	return clonePost(current), nil
 }
 
-func (repository *MemoryRepository) ChangeStatus(_ context.Context, id int64, mutation Mutation, status string) (Post, error) {
+func (repository *MemoryRepository) ChangeStatus(ctx context.Context, id int64, mutation Mutation, status string) (Post, error) {
 	if err := ValidateRevisionActor(mutation.Actor); err != nil {
 		return Post{}, err
 	}
@@ -351,7 +384,9 @@ func (repository *MemoryRepository) ChangeStatus(_ context.Context, id int64, mu
 		return Post{}, &ValidationError{Fields: map[string]string{"status": "内容状态不受支持"}}
 	}
 	now := repository.now()
-	repository.mu.Lock()
+	if err := repository.mu.LockContext(ctx); err != nil {
+		return Post{}, err
+	}
 	defer repository.mu.Unlock()
 	index := repository.postIndexLocked(id)
 	if index < 0 {
@@ -378,13 +413,15 @@ func (repository *MemoryRepository) ChangeStatus(_ context.Context, id int64, mu
 	return clonePost(post), nil
 }
 
-func (repository *MemoryRepository) BulkChangeStatus(_ context.Context, change BulkStatusChange) ([]Post, error) {
+func (repository *MemoryRepository) BulkChangeStatus(ctx context.Context, change BulkStatusChange) ([]Post, error) {
 	normalized, fields := NormalizeBulkStatusChange(change)
 	if len(fields) > 0 {
 		return nil, &ValidationError{Fields: fields}
 	}
 	now := repository.now()
-	repository.mu.Lock()
+	if err := repository.mu.LockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer repository.mu.Unlock()
 
 	// Complete the read/validation phase before the first write so a missing
@@ -392,7 +429,10 @@ func (repository *MemoryRepository) BulkChangeStatus(_ context.Context, change B
 	// change the selection.
 	indexes := make([]int, len(normalized.Items))
 	for itemIndex, item := range normalized.Items {
-		index := repository.postIndexLocked(item.ID)
+		index, err := repository.postIndexLockedContext(ctx, item.ID)
+		if err != nil {
+			return nil, err
+		}
 		if index < 0 {
 			return nil, ErrNotFound
 		}
@@ -412,6 +452,9 @@ func (repository *MemoryRepository) BulkChangeStatus(_ context.Context, change B
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	posts := make([]Post, 0, len(indexes))
 	if normalized.Delete {
 		deleted := make(map[int64]bool, len(indexes))
@@ -459,8 +502,10 @@ func (repository *MemoryRepository) BulkChangeStatus(_ context.Context, change B
 	return posts, nil
 }
 
-func (repository *MemoryRepository) ListRevisions(_ context.Context, postID int64, limit int) ([]Revision, error) {
-	repository.mu.RLock()
+func (repository *MemoryRepository) ListRevisions(ctx context.Context, postID int64, limit int) ([]Revision, error) {
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer repository.mu.RUnlock()
 	if repository.postIndexLocked(postID) < 0 {
 		return nil, ErrNotFound
@@ -478,8 +523,10 @@ func (repository *MemoryRepository) ListRevisions(_ context.Context, postID int6
 	return result, nil
 }
 
-func (repository *MemoryRepository) GetRevision(_ context.Context, postID, revisionID int64) (Revision, error) {
-	repository.mu.RLock()
+func (repository *MemoryRepository) GetRevision(ctx context.Context, postID, revisionID int64) (Revision, error) {
+	if err := repository.mu.RLockContext(ctx); err != nil {
+		return Revision{}, err
+	}
 	defer repository.mu.RUnlock()
 	if repository.postIndexLocked(postID) < 0 {
 		return Revision{}, ErrNotFound
@@ -493,12 +540,14 @@ func (repository *MemoryRepository) GetRevision(_ context.Context, postID, revis
 	return Revision{}, ErrNotFound
 }
 
-func (repository *MemoryRepository) RestoreRevision(_ context.Context, postID, revisionID int64, mutation Mutation) (Post, error) {
+func (repository *MemoryRepository) RestoreRevision(ctx context.Context, postID, revisionID int64, mutation Mutation) (Post, error) {
 	if err := ValidateRevisionActor(mutation.Actor); err != nil {
 		return Post{}, err
 	}
 	now := repository.now()
-	repository.mu.Lock()
+	if err := repository.mu.LockContext(ctx); err != nil {
+		return Post{}, err
+	}
 	defer repository.mu.Unlock()
 	index := repository.postIndexLocked(postID)
 	if index < 0 {
@@ -571,7 +620,9 @@ func (repository *MemoryRepository) SaveAutosave(ctx context.Context, autosave A
 	if err != nil {
 		return Autosave{}, err
 	}
-	repository.mu.Lock()
+	if err := repository.mu.LockContext(ctx); err != nil {
+		return Autosave{}, err
+	}
 	defer repository.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return Autosave{}, err
@@ -613,7 +664,9 @@ func (repository *MemoryRepository) GetAutosave(ctx context.Context, postID int6
 	if postID <= 0 || !ValidAutosaveOwnerKey(ownerKey) {
 		return Autosave{}, ErrAutosaveNotFound
 	}
-	repository.mu.Lock()
+	if err := repository.mu.LockContext(ctx); err != nil {
+		return Autosave{}, err
+	}
 	defer repository.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return Autosave{}, err
@@ -646,7 +699,9 @@ func (repository *MemoryRepository) DeleteAutosave(ctx context.Context, postID i
 	if postID <= 0 || !ValidAutosaveOwnerKey(ownerKey) {
 		return nil
 	}
-	repository.mu.Lock()
+	if err := repository.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer repository.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -661,7 +716,7 @@ func (repository *MemoryRepository) DeleteAutosave(ctx context.Context, postID i
 	return nil
 }
 
-func (repository *MemoryRepository) Ready(context.Context) error { return nil }
+func (repository *MemoryRepository) Ready(ctx context.Context) error { return ctx.Err() }
 
 func (repository *MemoryRepository) PostsForSeed() []Post {
 	repository.mu.RLock()
@@ -680,6 +735,20 @@ func (repository *MemoryRepository) postIndexLocked(id int64) int {
 		}
 	}
 	return -1
+}
+
+func (repository *MemoryRepository) postIndexLockedContext(ctx context.Context, id int64) (int, error) {
+	for index := range repository.posts {
+		if index%256 == 0 {
+			if err := ctx.Err(); err != nil {
+				return -1, err
+			}
+		}
+		if repository.posts[index].ID == id {
+			return index, nil
+		}
+	}
+	return -1, ctx.Err()
 }
 
 func (repository *MemoryRepository) slugExistsLocked(postType, slug string, exceptID int64) bool {

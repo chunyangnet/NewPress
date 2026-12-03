@@ -16,18 +16,20 @@ func TestCommentEditAndStaffReplyKeepPostgreSQLTransactionContracts(t *testing.T
 		"repository.pool.Begin(ctx)",
 		"defer tx.Rollback(ctx)",
 		"FOR UPDATE",
+		"checkCommentWrite(ctx, repository.pool, tx)",
 		"current.Version != mutation.ExpectedVersion",
 		"comment.NormalizeEditInput(input, current.UserID)",
 		"INSERT INTO np_comment_revisions",
 		"UPDATE np_comments",
 		"INSERT INTO np_audit_events",
-		"tx.Commit(ctx)",
+		"commitCommentWrite(ctx, repository.pool, tx)",
 	})
 	assertTransactionMarkers(t, isolateCommentRepositoryMethod(t, text, "RestoreRevision", "Reply"), []string{
 		"comment.NormalizeActor(mutation.Actor)",
 		"repository.pool.Begin(ctx)",
 		"defer tx.Rollback(ctx)",
 		"FOR UPDATE",
+		"checkCommentWrite(ctx, repository.pool, tx)",
 		"current.Version != mutation.ExpectedVersion",
 		"FROM np_comment_revisions WHERE comment_id=$1 AND version=$2",
 		"comment.NormalizeEditInput",
@@ -35,18 +37,19 @@ func TestCommentEditAndStaffReplyKeepPostgreSQLTransactionContracts(t *testing.T
 		"UPDATE np_comments",
 		"INSERT INTO np_audit_events",
 		"comment.revision.restore",
-		"tx.Commit(ctx)",
+		"commitCommentWrite(ctx, repository.pool, tx)",
 	})
 	assertTransactionMarkers(t, isolateCommentRepositoryMethod(t, text, "Reply", "ListRevisions"), []string{
 		"comment.NormalizeReplyInput(input)",
 		"repository.pool.Begin(ctx)",
 		"defer tx.Rollback(ctx)",
 		"FOR UPDATE",
+		"checkCommentWrite(ctx, repository.pool, tx)",
 		"parent.Version != normalized.ExpectedParentVersion",
 		"validateStaffCommentReplyParent",
 		"INSERT INTO np_comments",
 		"INSERT INTO np_audit_events",
-		"tx.Commit(ctx)",
+		"commitCommentWrite(ctx, repository.pool, tx)",
 	})
 }
 

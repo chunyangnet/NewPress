@@ -16,8 +16,10 @@
     "check:theme": "go run ./cmd/themecheck"
   },
   "devDependencies": {
+    "@swc/core": "1.16.22",
     "@types/react": "19.3.1",
     "@types/react-dom": "19.3.0",
+    "cssnano": "9.5.0",
     "echarts": "6.1.0",
     "esbuild": "0.28.2",
     "highlight.js": "11.12.0",

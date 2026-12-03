@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"maps"
@@ -25,15 +26,15 @@ var errHomeQuery = errors.New("invalid homepage query")
 type homeModule = layout.Block
 type homeRegionEditor = layout.Region
 
-func (s *Server) homeLayoutEditor(values map[string]any) []homeRegionEditor {
-	if !s.themes.Active().Supports(theme.HomeLayoutV1) {
+func (s *Server) homeLayoutEditor(ctx context.Context, values map[string]any) []homeRegionEditor {
+	if !s.activeThemeContext(ctx).Supports(theme.HomeLayoutV1) {
 		return nil
 	}
 	regions := layout.Resolve(values)
 	for i := range regions {
 		for j := range regions[i].Modules {
 			block := &regions[i].Modules[j]
-			if block.Requires != "" && !s.moduleEnabled(block.Requires) {
+			if block.Requires != "" && !s.moduleEnabledContext(ctx, block.Requires) {
 				block.Unavailable = "对应业务模块已暂停，可在模块中心重新启用。"
 			}
 			if block.Requires == "community" && (!s.config.CommunityEnabled || s.circles == nil) {
@@ -70,32 +71,34 @@ type homeCheckInView struct {
 }
 
 type homePageView struct {
-	GuideLinks                                     []homeLink
-	Updated                                        []content.Post
-	SpotlightDesktop, SpotlightMobile              []content.Post
-	Slides                                         []homeSlide
-	SearchTerms                                    []homeLink
-	HasCustomBlocks                                bool
-	HasSidebarModules                              bool
-	FocusPosts                                     []content.Post
-	EntryCards                                     []homeLink
-	Announcements                                  []homeAnnouncement
-	TopicURL                                       string
-	NoticeURL                                      string
-	Top, Main, Aside                               []homeModule
-	HasDesktopSidebar, HasDesktopMain              bool
-	Categories                                     []homeCategory
-	Tags                                           []content.Term
-	Authors                                        []homeAuthor
-	Circles                                        []circleCard
-	Recent                                         []content.Post
-	Initials                                       map[string]string
-	Channels, Filters, Sorts                       []homeLink
-	Series                                         []content.Series
-	Currency                                       currencySettingsDTO
-	CheckIn                                        homeCheckInView
-	TotalPosts, TotalCategories, TotalSeries       int
-	ListURL, GridURL, ResetURL, DateLabel, Weekday string
+	GuideLinks                                               []homeLink
+	Updated                                                  []content.Post
+	SpotlightDesktop, SpotlightMobile                        []content.Post
+	Slides                                                   []homeSlide
+	SearchTerms                                              []homeLink
+	HasCustomBlocks                                          bool
+	HasBlockStyles, HasCarouselControls, HasMotionBackground bool
+	HasSidebarModules                                        bool
+	HasReadingModules                                        bool
+	FocusPosts                                               []content.Post
+	EntryCards                                               []homeLink
+	Announcements                                            []homeAnnouncement
+	TopicURL                                                 string
+	NoticeURL                                                string
+	Top, Main, Aside                                         []homeModule
+	HasDesktopSidebar, HasDesktopMain                        bool
+	Categories                                               []homeCategory
+	Tags                                                     []content.Term
+	Authors                                                  []homeAuthor
+	Circles                                                  []circleCard
+	Recent                                                   []content.Post
+	Initials                                                 map[string]string
+	Channels, Filters, Sorts                                 []homeLink
+	Series                                                   []content.Series
+	Currency                                                 currencySettingsDTO
+	CheckIn                                                  homeCheckInView
+	TotalPosts, TotalCategories, TotalSeries                 int
+	ListURL, GridURL, ResetURL, DateLabel, Weekday           string
 }
 
 func homeString(values map[string]any, key, fallback string) string {
@@ -163,7 +166,7 @@ func homeQueryLink(values url.Values, key, value string) string {
 
 func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pageView, error) {
 	settings := s.siteSnapshot(request.Context()).Settings
-	hasLayout := s.themes.Active().Supports(theme.HomeLayoutV1)
+	hasLayout := s.activeThemeContext(request.Context()).Supports(theme.HomeLayoutV1)
 	defaultSort := "published"
 	if hasLayout {
 		defaultSort = homeString(themeValues, "home_feed_sort", "published")
@@ -180,7 +183,9 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 	if hasLayout {
 		regions, requested = homeLayoutSnapshot(themeValues)
 	}
-	needRecent := requested["recent"] || requested["authors"] || requested["hero"] || requested["spotlight"] || requested["categories"] || requested["focus_list"] || requested["image_grid"]
+	// In the renewed layout the search banner also renders the featured articles.
+	renewedSearch := requested["search_banner"] && themeValues["visual_style"] == "renewed"
+	needRecent := renewedSearch || requested["recent"] || requested["authors"] || requested["hero"] || requested["spotlight"] || requested["categories"] || requested["focus_list"] || requested["image_grid"]
 	// The unfiltered first page and the recommendation pool have the same
 	// ordering. Read their shared prefix once, keeping pagination at its own size.
 	shareRecent := needRecent && query.Sort == "published" && query.Offset == 0 && query.Search == "" && query.Category == ""
@@ -206,9 +211,9 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 	data.Discovery.PreviousURL += "#latest"
 	data.Discovery.NextURL += "#latest"
 	h := &data.Home
-	h.Slides, h.SearchTerms = s.homeCreativeContent(themeValues)
+	h.Slides, h.SearchTerms = s.homeCreativeContent(request.Context(), themeValues)
 	h.NoticeURL = homeString(themeValues, "home_notice_url", "")
-	if !s.moduleURLAvailable(h.NoticeURL) {
+	if !s.moduleURLAvailableContext(request.Context(), h.NoticeURL) {
 		h.NoticeURL = ""
 	}
 	h.Initials = map[string]string{}
@@ -249,9 +254,9 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 	}
 	h.SpotlightDesktop, h.SpotlightMobile = homeSpotlightForLayout(themeValues, data.Featured, regions)
 	h.FocusPosts = data.Featured[:min(5, len(data.Featured))]
-	h.EntryCards = s.homeEntryCards(themeValues)
+	h.EntryCards = s.homeEntryCards(request.Context(), themeValues)
 	h.TopicURL = homeString(themeValues, "home_topic_url", "")
-	if !s.moduleURLAvailable(h.TopicURL) {
+	if !s.moduleURLAvailableContext(request.Context(), h.TopicURL) {
 		h.TopicURL = ""
 	}
 	if requested["notice_list"] {
@@ -263,7 +268,7 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 				if len(h.Announcements) >= homeLimit(themeValues, "home_notice_list_count", 4, 8) {
 					break
 				}
-				if !s.moduleURLAvailable(announcementURL(item)) {
+				if !s.moduleURLAvailableContext(request.Context(), announcementURL(item)) {
 					continue
 				}
 				h.Announcements = append(h.Announcements, homeAnnouncement{Title: item.Title, URL: announcementURL(item), Date: item.Date, Pinned: item.Pinned})
@@ -271,7 +276,7 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 		}
 	}
 	if requested["reading_guide"] {
-		h.GuideLinks = s.homeGuideLinks(themeValues)
+		h.GuideLinks = s.homeGuideLinks(request.Context(), themeValues)
 	}
 	if requested["updated"] {
 		updated, queryErr := s.repository.SearchPublished(request.Context(), content.PublishedQuery{Sort: "updated", Limit: max(3, homeLimit(themeValues, "home_updated_count", 4, 5))})
@@ -316,7 +321,7 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 	}
 	h.TotalCategories = len(data.Categories)
 
-	if s.moduleEnabled("series") && (requested["series"] || requested["stats"]) {
+	if (requested["series"] || requested["stats"]) && s.moduleEnabledContext(request.Context(), "series") {
 		limit := homeLimit(themeValues, "home_series_count", 4, 8)
 		for offset := 0; offset < content.MaxSeries; offset += 100 {
 			series, err := s.repository.ListSeries(request.Context(), content.SeriesQuery{PublicOnly: true, Limit: 100, Offset: offset})
@@ -367,7 +372,7 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 		}
 		h.Authors = append(h.Authors, author)
 	}
-	if s.moduleEnabled("community") && requested["community"] && s.config.CommunityEnabled && s.circles != nil {
+	if requested["community"] && s.config.CommunityEnabled && s.circles != nil && s.moduleEnabledContext(request.Context(), "community") {
 		items, err := s.circles.List(request.Context())
 		if err != nil {
 			slog.Warn("homepage circles unavailable", "error", err)
@@ -391,10 +396,10 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 		{Title: "专题合集", Description: "沿着主题继续深入", URL: "/series/", Icon: "library"},
 		{Title: "我的收藏", Description: "留住值得再看的内容", URL: "/account/", Icon: "bookmark"},
 	}
-	if s.moduleEnabled("community") && homeEnabled(themeValues, "community_nav") {
+	if homeEnabled(themeValues, "community_nav") && s.moduleEnabledContext(request.Context(), "community") {
 		h.Channels = append(h.Channels, homeLink{Title: "交流圈子", Description: "加入正在发生的讨论", URL: "/community/", Icon: "orbit"})
 	}
-	if !s.moduleEnabled("series") {
+	if !s.moduleEnabledContext(request.Context(), "series") {
 		h.Channels = slices.DeleteFunc(h.Channels, func(link homeLink) bool { return link.URL == "/series/" })
 	}
 	if data.Site.PublicAPIEnabled {
@@ -410,6 +415,9 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 		"community": len(h.Circles) > 0, "welcome": true, "checkin": h.CheckIn.Enabled,
 		"recent": len(h.Recent) > 0, "authors": len(h.Authors) > 0, "tags": len(h.Tags) > 0, "stats": true, "subscribe": data.Site.PublicAPIEnabled,
 	}
+	background := homeString(themeValues, "home_search_background", "")
+	motionBackground := themeValues["home_search_motion"] == true && (background == "gradient" ||
+		(background == "image" || background == "video") && homeString(themeValues, "home_search_"+background, "") != "")
 	for _, region := range regions {
 		if region.Key == "aside" && !homeEnabled(themeValues, "sidebar_enabled") {
 			continue
@@ -422,7 +430,13 @@ func (s *Server) homePage(request *http.Request, themeValues map[string]any) (pa
 				continue
 			}
 			h.HasCustomBlocks = h.HasCustomBlocks || item.Key == "carousel" || item.Key == "search_banner" || item.Custom != nil
+			// The renewed search banner is a native form beside editorial cards.
+			classicSearch := item.Key == "search_banner" && !renewedSearch
+			h.HasBlockStyles = h.HasBlockStyles || item.Key == "carousel" || classicSearch || item.Custom != nil
+			h.HasCarouselControls = h.HasCarouselControls || item.Key == "carousel" && len(h.Slides) > 1
+			h.HasMotionBackground = h.HasMotionBackground || classicSearch && motionBackground
 			h.HasSidebarModules = h.HasSidebarModules || slices.Contains([]string{"focus_list", "topic_banner", "entry_cards", "image_grid", "notice_list"}, item.Key)
+			h.HasReadingModules = h.HasReadingModules || item.Key == "reading_guide" || item.Key == "updated"
 			switch region.Key {
 			case "top":
 				h.Top = append(h.Top, item)
