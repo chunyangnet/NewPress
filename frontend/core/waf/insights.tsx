@@ -12,7 +12,7 @@ type Inspect=(filter:EventFilter,label:string)=>void;
 type InsightProps={state:Status;events:WAFEvent[];buckets:Bucket[];onInspect:Inspect;onConfigure:()=>void;motion?:boolean;onMotion?:()=>void};
 const widgets=[['heat','时段热力图'],['flow','处理流向'],['radar','规则雷达'],['severity','风险等级'],['methods','请求方法'],['targets','热点路径'],['coverage','策略覆盖'],['pulse','分钟事件']] as const;
 
-export function MapOverview({state,events,onInspect,onConfigure}:InsightProps){return <ThreatMap events={events} configured={state.settings.geo_networks.length} onConfigure={onConfigure} onCountry={country=>onInspect({country},`${country==='unknown'?'未定位来源':countryName(country)}事件`)}/>;}
+export function MapOverview({state,events,onInspect,onConfigure}:InsightProps){return <ThreatMap events={events} configured={state.settings.geo_networks.length} automatic={state.enabled&&state.settings.geo_lookup.enabled} geography={state.geography} onConfigure={onConfigure} onCountry={country=>onInspect({country},`${country==='unknown'?'未定位来源':countryName(country)}事件`)}/>;}
 
 export function Insights({state,events,buckets,onInspect,motion=true,onMotion}:InsightProps){
  const [shown,setShown]=useState<string[]>(widgets.map(w=>w[0]));

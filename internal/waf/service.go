@@ -37,22 +37,25 @@ type Bucket struct {
 }
 
 type history struct {
-	Since   time.Time `json:"since"`
-	NextID  uint64    `json:"next_id"`
-	Events  []Event   `json:"events"`
-	Buckets []Bucket  `json:"buckets"`
+	Since     time.Time `json:"since"`
+	NextID    uint64    `json:"next_id"`
+	Events    []Event   `json:"events"`
+	Buckets   []Bucket  `json:"buckets"`
+	Geography *geoDisk  `json:"geography,omitempty"`
 }
 
 type Status struct {
-	Enabled   bool      `json:"enabled"`
-	Settings  Settings  `json:"settings"`
-	Rules     []Rule    `json:"rules"`
-	Since     time.Time `json:"since"`
-	Now       time.Time `json:"now"`
-	Events    []Event   `json:"events"`
-	Buckets   []Bucket  `json:"buckets"`
-	LastError string    `json:"last_error"`
-	MaxEvents int       `json:"max_events"`
+	Enabled      bool                 `json:"enabled"`
+	Settings     Settings             `json:"settings"`
+	Rules        []Rule               `json:"rules"`
+	Since        time.Time            `json:"since"`
+	Now          time.Time            `json:"now"`
+	Events       []Event              `json:"events"`
+	Buckets      []Bucket             `json:"buckets"`
+	LastError    string               `json:"last_error"`
+	MaxEvents    int                  `json:"max_events"`
+	Geography    map[string]GeoResult `json:"geography"`
+	GeoProviders []GeoProviderStatus  `json:"geo_providers"`
 }
 
 type runtime struct {
@@ -89,10 +92,11 @@ type Service struct {
 	closed        bool
 	stop          chan struct{}
 	done          chan struct{}
+	geo           *geoResolver
 }
 
 func New(manager *plugin.Manager) *Service {
-	s := &Service{rate: map[string]rateWindow{}, stop: make(chan struct{}), done: make(chan struct{})}
+	s := &Service{rate: map[string]rateWindow{}, stop: make(chan struct{}), done: make(chan struct{}), geo: newGeoResolver(nil)}
 	if manager != nil {
 		s.manager = manager
 	}
@@ -100,12 +104,23 @@ func New(manager *plugin.Manager) *Service {
 }
 
 func readSettings(dir string) (Settings, error) {
-	s, err := plugin.ReadPrivate[Settings](filepath.Join(dir, "settings.json"), 256<<10)
+	// Only the newly introduced field gets migration defaults. Missing or
+	// unknown existing policy fields must retain their strict validation.
+	disk, err := plugin.ReadPrivate[struct {
+		Settings
+		GeoLookup *GeoSettings `json:"geo_lookup"`
+	}](filepath.Join(dir, "settings.json"), 256<<10)
+	s := disk.Settings
 	if errors.Is(err, os.ErrNotExist) {
 		return Defaults(), nil
 	}
 	if err != nil {
 		return s, err
+	}
+	if disk.GeoLookup == nil {
+		s.GeoLookup = defaultGeoSettings()
+	} else {
+		s.GeoLookup = *disk.GeoLookup
 	}
 	return s, Validate(s)
 }
@@ -191,10 +206,13 @@ func (s *Service) load(ctx context.Context) (*runtime, error) {
 	s.loaded, s.revision = true, revision
 	if err != nil {
 		s.current = nil
+		s.geo.configure(Defaults(), revision, nil, nil, true)
 		return nil, err
 	}
 	s.lastError = warning
 	s.current = &runtime{config, generation, lease}
+	s.geo.configure(config, generation, lease, persisted.Geography, true)
+	persisted.Geography = nil
 	s.history = persisted
 	s.eventNext = 0
 	s.lastPrune = time.Time{}
@@ -240,6 +258,7 @@ func (s *Service) Close() {
 	}
 	worker := s.worker
 	s.mu.Unlock()
+	s.geo.close()
 	if worker {
 		<-s.done
 	}
@@ -249,7 +268,7 @@ func (s *Service) flush() {
 	s.mu.Lock()
 	current, dirty := s.current, s.dirty
 	s.mu.Unlock()
-	if current == nil || !dirty {
+	if current == nil || !dirty && !s.geo.dirty() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -257,13 +276,17 @@ func (s *Service) flush() {
 	err := s.manager.WithDataContext(ctx, plugin.WAF, false, current.generation, func(dir string, _ uint64) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.current != current || !s.dirty {
+		if s.current != current || !s.dirty && !s.geo.dirty() {
 			return nil
 		}
-		if err := plugin.WritePrivate(filepath.Join(dir, "events.json"), s.snapshotHistory()); err != nil {
+		snapshot := s.snapshotHistory()
+		var geoVersion uint64
+		snapshot.Geography, geoVersion = s.geo.snapshot()
+		if err := plugin.WritePrivate(filepath.Join(dir, "events.json"), snapshot); err != nil {
 			return err
 		}
 		s.dirty = false
+		s.geo.markFlushed(geoVersion)
 		return nil
 	})
 	if err != nil && !errors.Is(err, plugin.ErrInactive) {
@@ -305,6 +328,7 @@ func (s *Service) Save(ctx context.Context, settings Settings) (Settings, error)
 			copy := *s.current
 			copy.settings = settings
 			s.current = &copy
+			s.geo.configure(settings, copy.generation, copy.lease, nil, false)
 		} else {
 			s.loaded = false
 		}
@@ -320,6 +344,7 @@ func cloneSettings(settings Settings) Settings {
 	settings.Access = slices.Clone(settings.Access)
 	settings.Custom = slices.Clone(settings.Custom)
 	settings.GeoNetworks = slices.Clone(settings.GeoNetworks)
+	settings.GeoLookup.Providers = slices.Clone(settings.GeoLookup.Providers)
 	if settings.Access == nil {
 		settings.Access = []AccessEntry{}
 	}
@@ -328,6 +353,9 @@ func cloneSettings(settings Settings) Settings {
 	}
 	if settings.GeoNetworks == nil {
 		settings.GeoNetworks = []GeoNetwork{}
+	}
+	if settings.GeoLookup.Providers == nil {
+		settings.GeoLookup.Providers = []string{}
 	}
 	return settings
 }
@@ -366,9 +394,20 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	// Clone settings too: callers cannot mutate the runtime's rule maps/slices.
 	config := cloneSettings(r.settings)
 	history := s.snapshotHistory()
-	status := Status{r.lease != nil && r.lease.Err() == nil, config, Rules(), history.Since, now, history.Events, history.Buckets, s.lastError, MaxEvents}
+	status := Status{Enabled: r.lease != nil && r.lease.Err() == nil, Settings: config, Rules: Rules(), Since: history.Since, Now: now, Events: history.Events, Buckets: history.Buckets, LastError: s.lastError, MaxEvents: MaxEvents, Geography: map[string]GeoResult{}}
 	s.mu.Unlock()
-	annotateGeography(status.Events, config.GeoNetworks)
+	// Read cached results and schedule missing addresses; never wait on providers.
+	// Newest events get first use of the bounded queue.
+	for i := len(status.Events) - 1; i >= 0; i-- {
+		e := &status.Events[i]
+		result, ok := status.Geography[e.IP]
+		if !ok {
+			result, _ = s.geo.lookup(e.IP, r.generation, config.Version, false)
+			status.Geography[e.IP] = result
+		}
+		e.CountryCode = result.CountryCode
+	}
+	status.GeoProviders = s.geo.statuses()
 	return status, nil
 }
 
@@ -436,6 +475,7 @@ func (s *Service) Inspect(r *http.Request, ip string) Decision {
 			s.history.Events[s.eventNext] = event
 			s.eventNext = (s.eventNext + 1) % MaxEvents
 		}
+		_, _ = s.geo.lookup(ip, current.generation, current.settings.Version, false)
 	}
 	s.dirty = true
 	return result

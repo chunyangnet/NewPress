@@ -58,6 +58,15 @@ func newWAFHTTP(t *testing.T) (*Server, http.Handler, *http.Cookie, auth.Princip
 	if err := s.plugins.InstallBundled(plugin.WAF); err != nil {
 		t.Fatal(err)
 	}
+	// Existing HTTP/browser fixtures are offline. Dedicated geo tests seed
+	// documented synthetic cache entries; provider adapters use mock transports.
+	if err := s.plugins.WithData(plugin.WAF, false, 0, func(dir string, _ uint64) error {
+		settings := waf.Defaults()
+		settings.GeoLookup.Enabled = false
+		return plugin.WritePrivate(filepath.Join(dir, "settings.json"), settings)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	return s, h, cookie, p
 }
 
@@ -206,6 +215,92 @@ func TestWAFAPIAuthenticationCSRFConflictAndSimulation(t *testing.T) {
 	}
 }
 
+func TestWAFGeolocationAPIProtectsIdentityAndReturnsEvidence(t *testing.T) {
+	s, h, cookie, p := newWAFHTTP(t)
+	if err := s.plugins.SetEnabled(plugin.WAF, true); err != nil {
+		t.Fatal(err)
+	}
+	seedWAFGeography(t, s)
+	payload := func(ip string, id int64) string {
+		b, _ := json.Marshal(map[string]any{"ip": ip, "expected_user_id": id})
+		return string(b)
+	}
+	endpoint := "https://example.test/api/v1/admin/plugins/waf/geo/lookup"
+	for _, tc := range []struct {
+		name, ip, csrf, origin string
+		cookie                 *http.Cookie
+		id                     int64
+		want                   int
+	}{
+		{"login", "9.9.9.9", p.CSRFToken, "https://example.test", &http.Cookie{Name: auth.CookieName, Value: "invalid"}, p.UserID, 401},
+		{"csrf", "9.9.9.9", "", "https://example.test", cookie, p.UserID, 403},
+		{"origin", "9.9.9.9", p.CSRFToken, "https://elsewhere.test", cookie, p.UserID, 403},
+		{"identity", "9.9.9.9", p.CSRFToken, "https://example.test", cookie, p.UserID + 1, 409},
+		{"url", "https://localhost", p.CSRFToken, "https://example.test", cookie, p.UserID, 400},
+		{"zone", "fe80::1%eth0", p.CSRFToken, "https://example.test", cookie, p.UserID, 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := serveAdminCommentAPI(h, tc.cookie, tc.csrf, "POST", endpoint, payload(tc.ip, tc.id), "", tc.origin)
+			if w.Code != tc.want {
+				t.Fatal(w.Code, w.Body.String())
+			}
+		})
+	}
+	for _, tc := range []struct {
+		ip, status string
+		score      int
+	}{{"9.9.9.9", "resolved", 95}, {"9.9.9.10", "conflict", 0}, {"9.9.9.11", "unavailable", 0}, {"127.0.0.1", "private", 0}} {
+		w := serveAdminCommentAPI(h, cookie, p.CSRFToken, "POST", endpoint, payload(tc.ip, p.UserID), "", "https://example.test")
+		var result waf.GeoResult
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Status != tc.status || result.Score != tc.score {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+}
+
+// Synthetic cached answers exercise the real UI/API without contacting an
+// upstream or associating these addresses with actual attacks/locations.
+func seedWAFGeography(t *testing.T, s *Server) {
+	t.Helper()
+	state, err := s.waf.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.waf.Close()
+	state.Settings.GeoLookup = waf.GeoSettings{Enabled: true, Providers: []string{"freeipapi", "countryis", "ipwhois"}}
+	now := time.Now().UTC()
+	entries := map[string]waf.GeoResult{}
+	for i, ip := range []string{"9.9.9.9", "9.9.9.10", "9.9.9.11"} {
+		sources := []waf.GeoSource{{Provider: "freeipapi", Status: "ok", CountryCode: "US", Region: "California", City: "Mountain View", DurationMS: 126}, {Provider: "countryis", Status: "ok", CountryCode: "US", DurationMS: 208}, {Provider: "ipwhois", Status: "ok", CountryCode: "US", Region: "California", City: "Mountain View", DurationMS: 163}}
+		if i == 1 {
+			sources[1].CountryCode = "DE"
+			sources[2] = waf.GeoSource{Provider: "ipwhois", Status: "error", Message: "查询超时", DurationMS: 4000}
+		}
+		if i == 2 {
+			for n := range sources {
+				sources[n] = waf.GeoSource{Provider: sources[n].Provider, Status: "limited", Message: "接口冷却中"}
+			}
+		}
+		entries[ip] = waf.GeoResult{IP: ip, Sources: sources, QueriedAt: now, ExpiresAt: now.Add(time.Hour)}
+	}
+	var next uint64
+	for _, event := range state.Events {
+		next = max(next, event.ID)
+	}
+	next++
+	state.Events = append(state.Events, waf.Event{ID: next, IP: "9.9.9.9", Time: now, Method: "GET", Path: "/.env", RequestID: "geo-fixture", Decision: waf.Decision{Action: "block", RuleID: "sensitive", RuleName: "敏感文件保护", Severity: "high", Reason: "测试事件"}})
+	if err = s.plugins.WithData(plugin.WAF, false, 0, func(dir string, _ uint64) error {
+		if err := plugin.WritePrivate(filepath.Join(dir, "settings.json"), state.Settings); err != nil {
+			return err
+		}
+		return plugin.WritePrivate(filepath.Join(dir, "events.json"), map[string]any{"since": state.Since, "next_id": next, "events": state.Events, "buckets": state.Buckets, "geography": map[string]any{"key": "countryis,freeipapi,ipwhois", "entries": entries, "usage": map[string]any{}}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.waf = waf.New(s.plugins)
+	t.Cleanup(s.waf.Close)
+}
+
 // A real server with temporary data. Replay requests create actual WAF events;
 // browser tests may mutate only this fixture's plugin configuration.
 func TestWAFBrowserFixture(t *testing.T) {
@@ -250,6 +345,9 @@ func TestWAFBrowserFixture(t *testing.T) {
 		}
 	}
 	mux := http.NewServeMux()
+	if os.Getenv("NEWPRESS_WAF_GEO_FIXTURE") == "1" {
+		seedWAFGeography(t, s)
+	}
 	mux.HandleFunc("GET /fixture/login", func(w http.ResponseWriter, r *http.Request) {
 		loginCookie := *cookie
 		loginCookie.Secure = false

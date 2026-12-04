@@ -29,7 +29,7 @@ func TestEnvironmentSourceDefaultsAndOverridesRemainSeparate(t *testing.T) {
 	t.Setenv("NEWPRESS_OFFICIAL_PLUGIN_CATALOGS", "")
 	t.Setenv("NEWPRESS_OFFICIAL_PLUGIN_PUBLIC_KEY", "")
 	source := EnvironmentSource()
-	if len(source.URLs) != 2 || source.URLs[0] != "https://raw.githubusercontent.com/Orangefen/newpress_Plug/main/catalog.extensions-v5.json" || source.URLs[1] != "https://gitee.com/chunyangnet_0/newpress_plug/raw/main/catalog.extensions-v5.json" {
+	if len(source.URLs) != 2 || source.URLs[0] != "https://raw.githubusercontent.com/Orangefen/newpress_Plug/main/catalog.extensions-v6.json" || source.URLs[1] != "https://gitee.com/chunyangnet_0/newpress_plug/raw/main/catalog.extensions-v6.json" {
 		t.Fatalf("wrong official defaults: %+v", source)
 	}
 	if _, err := NewMarket(NewManager(t.TempDir()), source); err != nil {

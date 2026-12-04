@@ -113,7 +113,7 @@ func TestPublisherAllowsCDNInNewCatalog(t *testing.T) {
 	if err := publishForTest(t, "-key", key, "-out", out, "-schema", "2", "-sequence", "6", "-expires", time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "-packages", input); err != nil {
 		t.Fatal(err)
 	}
-	catalog := readLicensedCatalog(t, filepath.Join(out, "catalog.extensions-v5.json"), public)
+	catalog := readLicensedCatalog(t, filepath.Join(out, "catalog.extensions-v6.json"), public)
 	if len(catalog.Plugins) != 2 || !reflect.DeepEqual(catalog.Plugins[1].Manifest, cdn) {
 		t.Fatal("new catalog must support the current CDN package without changing its version")
 	}

@@ -49,7 +49,7 @@ func run() error {
 	compatible := flag.Bool("data-compatible", false, "publisher confirms updates preserve data compatibility (schema 2)")
 	notes := flag.String("notes", "", "UTF-8 release notes file, used as the default for schema 2")
 	metadata := flag.String("metadata", "", "per-release JSON metadata keyed by kind/slug@version (schema 2)")
-	catalogName := flag.String("catalog-name", "catalog.extensions-v5.json", "catalog filename")
+	catalogName := flag.String("catalog-name", "catalog.extensions-v6.json", "catalog filename")
 	themesOnly := flag.Bool("themes-only", false, "publish a theme-only catalog without bundled plugins (schema 2)")
 	noBundled := flag.Bool("no-bundled", false, "omit the generated comment-origin package; preserve reviewed historical ZIPs with -packages")
 	flag.Parse()

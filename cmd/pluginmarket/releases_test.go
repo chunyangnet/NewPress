@@ -79,7 +79,7 @@ func TestPublisherBuildsSignedMultiversionThemeCatalog(t *testing.T) {
 	if err := publishForTest(t, "-key", key, "-out", out, "-schema", "2", "-sequence", "12", "-expires", time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "-themes", first+","+next, "-data-compatible", "-metadata", metadata); err != nil {
 		t.Fatal(err)
 	}
-	envelope, err := extension.ReadJSON[plugin.SignedCatalog](filepath.Join(out, "catalog.extensions-v5.json"), 2<<20)
+	envelope, err := extension.ReadJSON[plugin.SignedCatalog](filepath.Join(out, "catalog.extensions-v6.json"), 2<<20)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,8 +2,8 @@
   "schema": 1,
   "slug": "waf",
   "name": "WAF 安全防护",
-  "version": "1.1.0",
-  "description": "应用层防护、攻击态势地图、多维交互分析、IP 访问控制与安全事件追踪。",
+  "version": "1.2.0",
+  "description": "应用层防护、攻击来源地图、IP 自动定位与多接口置信度分析。",
   "category": "tools",
   "tags": [
     "WAF",
@@ -18,6 +18,12 @@
   "entry": "builtin.json",
   "capabilities": [
     "settings.read",
-    "settings.write"
+    "settings.write",
+    "http.outbound"
+  ],
+  "outbound_hosts": [
+    "free.freeipapi.com",
+    "api.country.is",
+    "ipwho.is"
   ]
 }

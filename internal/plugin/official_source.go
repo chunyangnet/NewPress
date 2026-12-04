@@ -5,8 +5,8 @@ package plugin
 func officialSource() MarketSource {
 	return MarketSource{
 		URLs: []string{
-			"https://raw.githubusercontent.com/Orangefen/newpress_Plug/main/catalog.extensions-v5.json",
-			"https://gitee.com/chunyangnet_0/newpress_plug/raw/main/catalog.extensions-v5.json",
+			"https://raw.githubusercontent.com/Orangefen/newpress_Plug/main/catalog.extensions-v6.json",
+			"https://gitee.com/chunyangnet_0/newpress_plug/raw/main/catalog.extensions-v6.json",
 		},
 		PublicKey: "aOWw9OexcXTxEL+befgVlkmzRstzryvw8cgGwlQq9Og=",
 	}

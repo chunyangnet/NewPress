@@ -25,6 +25,27 @@ func (s *Server) registerWAFRoutes(mux routeRegistrar) {
 	mux.HandleFunc("PUT /api/v1/admin/plugins/waf/settings", s.wafSave)
 	mux.HandleFunc("POST /api/v1/admin/plugins/waf/simulate", s.wafSimulate)
 	mux.HandleFunc("GET /api/v1/admin/plugins/waf/export", s.wafExport)
+	mux.HandleFunc("POST /api/v1/admin/plugins/waf/geo/lookup", s.wafGeoLookup)
+}
+
+func (s *Server) wafGeoLookup(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireAdminJSONWrite(w, r, auth.CapabilityPluginsManage)
+	if !ok {
+		return
+	}
+	var body struct {
+		IP             string `json:"ip"`
+		ExpectedUserID int64  `json:"expected_user_id"`
+	}
+	if _, ok = s.decodeStrictAPIJSONLimit(w, r, &body, 4096, "4 KiB"); !ok || !s.pluginIdentity(w, r, p, body.ExpectedUserID) {
+		return
+	}
+	result, err := s.waf.LookupGeography(r.Context(), body.IP)
+	if err != nil {
+		s.wafError(w, r, err)
+		return
+	}
+	s.wafJSON(w, r, result)
 }
 
 func (s *Server) wafProtection(next http.Handler) http.Handler {
@@ -216,7 +237,7 @@ func (s *Server) wafExport(w http.ResponseWriter, r *http.Request) {
 	var buffer bytes.Buffer
 	buffer.WriteString("\xef\xbb\xbf")
 	csvWriter := csv.NewWriter(&buffer)
-	_ = csvWriter.Write([]string{"时间 (UTC)", "事件 ID", "来源 IP", "方法", "路径", "规则", "处理动作", "请求编号", "地区代码（本地映射）"})
+	_ = csvWriter.Write([]string{"时间 (UTC)", "事件 ID", "来源 IP", "方法", "路径", "规则", "处理动作", "请求编号", "地区代码", "定位状态", "国家置信度评分", "一致来源数", "有效来源数"})
 	safe := func(v string) string {
 		if strings.HasPrefix(v, "=") || strings.HasPrefix(v, "+") || strings.HasPrefix(v, "-") || strings.HasPrefix(v, "@") || strings.HasPrefix(v, "\t") || strings.HasPrefix(v, "\r") {
 			return "'" + v
@@ -234,7 +255,12 @@ func (s *Server) wafExport(w http.ResponseWriter, r *http.Request) {
 		if q := strings.ToLower(query.Get("q")); q != "" && !strings.Contains(strings.ToLower(e.IP+" "+e.Path+" "+e.RuleName+" "+e.RequestID), q) {
 			continue
 		}
-		_ = csvWriter.Write([]string{e.Time.UTC().Format(time.RFC3339), strconv.FormatUint(e.ID, 10), safe(e.IP), safe(e.Method), safe(e.Path), safe(e.RuleName), e.Action, safe(e.RequestID), e.CountryCode})
+		geo := state.Geography[e.IP]
+		score := ""
+		if geo.Responded > 0 {
+			score = strconv.Itoa(geo.Score)
+		}
+		_ = csvWriter.Write([]string{e.Time.UTC().Format(time.RFC3339), strconv.FormatUint(e.ID, 10), safe(e.IP), safe(e.Method), safe(e.Path), safe(e.RuleName), e.Action, safe(e.RequestID), e.CountryCode, geo.Status, score, strconv.Itoa(geo.Agreement), strconv.Itoa(geo.Responded)})
 	}
 	csvWriter.Flush()
 	access := func() error { return s.adminReadAccess(r, auth.CapabilityPluginsManage) }

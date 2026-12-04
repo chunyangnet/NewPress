@@ -60,10 +60,11 @@ type Settings struct {
 	Access        []AccessEntry   `json:"access"`
 	Custom        []CustomRule    `json:"custom"`
 	GeoNetworks   []GeoNetwork    `json:"geo_networks"`
+	GeoLookup     GeoSettings     `json:"geo_lookup"`
 }
 
 func Defaults() Settings {
-	s := Settings{Version: 1, Mode: "block", Rules: map[string]bool{}, RatePerMinute: 240, BodyLimitKiB: 64, RetentionDays: 7, Access: []AccessEntry{}, Custom: []CustomRule{}, GeoNetworks: []GeoNetwork{}}
+	s := Settings{Version: 1, Mode: "block", Rules: map[string]bool{}, RatePerMinute: 240, BodyLimitKiB: 64, RetentionDays: 7, Access: []AccessEntry{}, Custom: []CustomRule{}, GeoNetworks: []GeoNetwork{}, GeoLookup: defaultGeoSettings()}
 	for _, r := range Rules() {
 		s.Rules[r.ID] = true
 	}
@@ -83,6 +84,9 @@ func Network(v string) (netip.Prefix, error) {
 }
 
 func Validate(s Settings) error {
+	if err := validateGeoSettings(s.GeoLookup); err != nil {
+		return err
+	}
 	if err := validateGeo(s.GeoNetworks); err != nil {
 		return err
 	}

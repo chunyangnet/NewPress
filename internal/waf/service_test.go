@@ -3,6 +3,7 @@ package waf
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -19,6 +20,8 @@ func newService(t *testing.T) (*Service, *plugin.Manager) {
 		t.Fatal(err)
 	}
 	s := New(m)
+	// Unit tests never disclose fixture addresses to public providers.
+	s.geo.client = &http.Client{Transport: geoTransport(func(*http.Request) (*http.Response, error) { return nil, errors.New("offline test") })}
 	t.Cleanup(s.Close)
 	return s, m
 }

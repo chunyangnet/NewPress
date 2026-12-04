@@ -67,7 +67,7 @@ func TestPublisherSignsAndInstallsRegisteredObjectStorage(t *testing.T) {
 	if err := publishForTest(t, "-key", key, "-out", out, "-schema", "2", "-sequence", "3", "-expires", time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "-packages", input); err != nil {
 		t.Fatal(err)
 	}
-	envelope, err := extension.ReadJSON[plugin.SignedCatalog](filepath.Join(out, "catalog.extensions-v5.json"), 2<<20)
+	envelope, err := extension.ReadJSON[plugin.SignedCatalog](filepath.Join(out, "catalog.extensions-v6.json"), 2<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestPublisherRejectsUnregisteredOrLegacyHostPackages(t *testing.T) {
 			if err := publishForTest(t, "-key", key, "-out", out, "-schema", schema, "-sequence", "3", "-expires", time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "-packages", input); err == nil {
 				t.Fatal("unsafe host package was signed")
 			}
-			for _, filename := range []string{"catalog.json", "catalog.extensions-v2.json", "catalog.extensions-v5.json"} {
+			for _, filename := range []string{"catalog.json", "catalog.extensions-v2.json", "catalog.extensions-v5.json", "catalog.extensions-v6.json"} {
 				if _, err := os.Stat(filepath.Join(out, filename)); !os.IsNotExist(err) {
 					t.Fatal("failed package left a signed catalog")
 				}

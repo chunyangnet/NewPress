@@ -1,5 +1,5 @@
 import {useMemo,useState} from 'react';
-import type {WAFEvent} from './data';
+import type {GeoResult,WAFEvent} from './data';
 import {number} from './data';
 import {Canvas,arc,dot,label,line,useDarkTheme} from './canvas';
 import {Icon} from './visuals';
@@ -13,7 +13,7 @@ const mapWidth=920,mapHeight=442;
 // poles. Coordinates remain approximate country labels, never IP precision.
 const project=(x:number,y:number)=>{const lat=84-y/2.4;return [460+(x-432)*.97*Math.cos(lat*Math.PI/360),42+y*.89];};
 
-export function ThreatMap({events,onCountry,onConfigure,configured}:{events:WAFEvent[];onCountry:(code:string)=>void;onConfigure:()=>void;configured:number}) {
+export function ThreatMap({events,onCountry,onConfigure,configured,automatic,geography}:{events:WAFEvent[];onCountry:(code:string)=>void;onConfigure:()=>void;configured:number;automatic:boolean;geography:Record<string,GeoResult>}) {
  const dark=useDarkTheme();
  const [view,setView]=useState<'flows'|'heat'>('flows'),[zoom,setZoom]=useState(1),[focus,setFocus]=useState(''),[selected,setSelected]=useState('');
  const groups=useMemo(()=>rank(events,'country_code'),[events]),counts=new Map(groups.map(g=>[g.name,g.count]));
@@ -48,9 +48,9 @@ export function ThreatMap({events,onCountry,onConfigure,configured}:{events:WAFE
     markers.forEach((m,i)=>{const [x,y]=m.point;if(x!<16||x!>904||y!<18||y!>370)return;const t=stamp?(stamp/2800+i*.21)%1:.35;arc(ctx,x!,y!,5+t*12,0,Math.PI*2,`rgba(113,174,213,${.5*(1-t)})`,1);dot(ctx,x!,y!,3,active===m.code?(dark?'#fff1c5':'#477fa8'):(dark?'#abcde6':'#73a3bf'));});
    }}/>
    <div className="waf-map-hit-layer" aria-label="地图地区">{markers.map(m=>{const [x,y]=m.point;return x!>=16&&x!<=904&&y!>=18&&y!<=370?<button key={m.code} className={`waf-map-marker ${m.code===active?'is-selected':''}`} style={{left:`${x!/mapWidth*100}%`,top:`${y!/mapHeight*100}%`}} aria-label={`选择地区 ${m.name}`} onClick={()=>select(m.code)} title={`${m.name} · ${m.count} 条事件`}><span>{m.name}<b>{number(m.count)}</b></span></button>:null;})}</div>
-   {!located&&<div className="waf-map-empty"><strong>暂无已定位事件</strong><p>{unknown?`${number(unknown)} 条事件尚未匹配`:'配置 IP 归属地后可显示事件来源。'}</p><button onClick={onConfigure}>配置归属地 →</button></div>}
+   {!located&&<div className="waf-map-empty"><strong>暂无已定位事件</strong><p>{unknown?`${number(unknown)} 条事件尚未匹配`:'公网事件将在后台查询归属地。'}</p><button onClick={onConfigure}>配置归属地 →</button></div>}
    <div className="waf-map-tools"><button aria-label="放大地图" disabled={zoom>=2.2} onClick={()=>{setZoom(z=>Math.min(2.2,z+.4));if(active)setFocus(active);}}>+</button><button aria-label="缩小地图" disabled={zoom<=1} onClick={()=>setZoom(z=>Math.max(1,z-.4))}>−</button><button aria-label="重置地图" onClick={()=>{setZoom(1);setFocus('');}}>⛶</button></div><span className="waf-map-node-note">{view==='flows'?'本站防护节点 · 示意位置':'深浅反映保留事件数量'}</span>
-  </div></div><aside className="waf-map-sidebar"><div className="waf-map-sidebar-title"><span>来源地区</span></div><div className="waf-map-ranks">{known.length?known.slice(0,6).map((g,i)=><button key={g.name} className={active===g.name?'is-selected':''} onClick={()=>select(g.name)}><span className="waf-map-rank">{String(i+1).padStart(2,'0')}</span><span className="waf-map-country-name">{countryName(g.name)}<progress value={g.count} max={maximum}/></span><b>{number(g.count)}</b></button>):<p className="waf-map-wait">暂无已定位来源</p>}</div><div className="waf-map-selection"><span>当前选中</span><strong>{activeCountry?.name||'—'}<small>{active?number(counts.get(active)||0):0} 条事件</small></strong><button disabled={!active} onClick={()=>onCountry(active)}>查看该地区事件<Icon name="arrow-up-right"/></button></div><button className="waf-map-unknown" disabled={!unknown} onClick={()=>onCountry('unknown')}><span><i/>未定位来源</span><b>{number(unknown)}<Icon name="chevron-right"/></b></button></aside></div>
-  <footer><span><i/>{configured?`${configured} 条本地网段映射`:'尚未配置归属地网段'}<em>·</em>底图：Natural Earth · 地区位置示意</span><button onClick={onConfigure}>管理归属地<Icon name="arrow-up-right"/></button></footer>
+  </div></div><aside className="waf-map-sidebar"><div className="waf-map-sidebar-title"><span>来源地区</span></div><div className="waf-map-ranks">{known.length?known.slice(0,6).map((g,i)=><button key={g.name} className={active===g.name?'is-selected':''} onClick={()=>select(g.name)}><span className="waf-map-rank">{String(i+1).padStart(2,'0')}</span><span className="waf-map-country-name">{countryName(g.name)}<progress value={g.count} max={maximum}/></span><b>{number(g.count)}</b></button>):<p className="waf-map-wait">暂无已定位来源</p>}</div><div className="waf-map-selection"><span>当前选中</span><strong>{activeCountry?.name||'—'}<small>{active?number(counts.get(active)||0):0} 条事件</small></strong><span className="waf-map-confidence">{(()=>{const ips=new Set(events.filter(e=>e.country_code===active).map(e=>e.ip)),list=Object.entries(geography).filter(([ip,g])=>ips.has(ip)&&g.country_code===active).map(([,g])=>g),scores=list.filter(g=>g.responded>0);return scores.length?`国家置信度 ${Math.min(...scores.map(g=>g.score))}–${Math.max(...scores.map(g=>g.score))} 分${scores.some(g=>g.status==='conflict')?' · 存在分歧':''}`:list.some(g=>g.status==='manual')?'手动网段映射':'暂无定位结果';})()}</span><button disabled={!active} onClick={()=>onCountry(active)}>查看该地区事件<Icon name="arrow-up-right"/></button></div><button className="waf-map-unknown" disabled={!unknown} onClick={()=>onCountry('unknown')}><span><i/>未定位来源</span><b>{number(unknown)}<Icon name="chevron-right"/></b></button></aside></div>
+  <footer><span><i/>{automatic?'自动定位已开启':'自动定位已关闭'}{configured?` · ${configured} 条手动映射`:''}<em>·</em>底图：Natural Earth · 地区位置示意</span><button onClick={onConfigure}>管理归属地<Icon name="arrow-up-right"/></button></footer>
  </article>;
 }

@@ -8,8 +8,7 @@ import (
 	"newpress.local/newpress/internal/safehttp"
 )
 
-// GeoNetwork is an operator-supplied offline mapping, never a trust or access
-// decision. No IP addresses are sent to an external geolocation service.
+// GeoNetwork is an operator-supplied override, never a trust or access decision.
 type GeoNetwork struct {
 	Network string `json:"network"`
 	Country string `json:"country"`

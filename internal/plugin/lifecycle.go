@@ -26,7 +26,7 @@ func BuiltinManifest() Manifest {
 }
 
 func isBuiltin(m Manifest) bool {
-	if m.Slug == WAF && reflect.DeepEqual(m, wafLegacyManifest()) {
+	if m.Slug == WAF && (reflect.DeepEqual(m, wafLegacyManifest()) || reflect.DeepEqual(m, wafAtlasManifest())) {
 		return true
 	}
 	for _, definition := range BundledManifests() {

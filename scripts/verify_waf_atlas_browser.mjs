@@ -48,7 +48,7 @@ try{
  await (await download).saveAs(resolve(directory,'japan-events.csv'));
  const rows=(await readFile(resolve(directory,'japan-events.csv'),'utf8')).trim().split(/\r?\n/).slice(1);
  assert.equal(rows.length,state.events.filter(e=>e.country_code==='JP').length);
- assert(rows.every(row=>row.endsWith(',JP')));
+ assert(rows.every(row=>row.split(',')[8]==='JP'));
  checks.push('Map source selection, zoom, heat coloring and country-filtered CSV match real status data.');
  await overview();
  await page.getByRole('button',{name:'未定位来源',exact:false}).click();

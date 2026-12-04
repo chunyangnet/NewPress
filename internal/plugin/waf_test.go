@@ -37,6 +37,14 @@ func TestWAFLegacyInstallationRemainsAuthorized(t *testing.T) {
 }
 
 func TestWAFDistributionAndMenuLifecycle(t *testing.T) {
+	if !isBuiltin(wafAtlasManifest()) {
+		t.Fatal("1.1 descriptor no longer recognized")
+	}
+	tampered := wafAtlasManifest()
+	tampered.OutboundHosts = []string{"unreviewed.test"}
+	if isBuiltin(tampered) {
+		t.Fatal("modified 1.1 descriptor authorized")
+	}
 	manifest, err := readManifest(filepath.Join("..", "..", "examples", "plugins", WAF, "plugin.json"))
 	if err != nil || !reflect.DeepEqual(manifest, WAFManifest()) {
 		t.Fatal("distribution differs", err)
