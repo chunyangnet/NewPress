@@ -122,6 +122,17 @@ func readSettings(dir string) (Settings, error) {
 	} else {
 		s.GeoLookup = *disk.GeoLookup
 	}
+	sidecar, sidecarErr := plugin.ReadPrivate[geoSettingsDisk](filepath.Join(dir, "geo-settings.json"), 4096)
+	if sidecarErr != nil && !errors.Is(sidecarErr, os.ErrNotExist) {
+		return s, sidecarErr
+	}
+	key := policyKey(s)
+	for _, entry := range []geoSettingsEntry{sidecar.Current, sidecar.Previous} {
+		if entry.Policy == key {
+			s.GeoLookup = entry.Settings
+			break
+		}
+	}
 	return s, Validate(s)
 }
 
@@ -173,11 +184,15 @@ func (s *Service) load(ctx context.Context) (*runtime, error) {
 		persisted, e = plugin.ReadPrivate[history](filepath.Join(dir, "events.json"), 8<<20)
 		if errors.Is(e, os.ErrNotExist) {
 			persisted = history{Since: time.Now().UTC(), Events: []Event{}, Buckets: []Bucket{}}
-			return nil
-		}
-		if e != nil || len(persisted.Events) > MaxEvents || len(persisted.Buckets) > 168 {
+		} else if e != nil || len(persisted.Events) > MaxEvents || len(persisted.Buckets) > 168 {
 			persisted = history{Since: time.Now().UTC(), Events: []Event{}, Buckets: []Bucket{}}
 			warning = "历史事件文件无法读取；防护继续运行，已开始新的记录"
+		}
+		geography, geoErr := plugin.ReadPrivate[geoDisk](filepath.Join(dir, "geography.json"), 8<<20)
+		if geoErr == nil {
+			persisted.Geography = &geography
+		} else if !errors.Is(geoErr, os.ErrNotExist) {
+			warning = "定位缓存无法读取；防护继续运行，定位缓存将重新生成"
 		}
 		return nil
 	})
@@ -280,8 +295,10 @@ func (s *Service) flush() {
 			return nil
 		}
 		snapshot := s.snapshotHistory()
-		var geoVersion uint64
-		snapshot.Geography, geoVersion = s.geo.snapshot()
+		geography, geoVersion := s.geo.snapshot()
+		if err := plugin.WritePrivate(filepath.Join(dir, "geography.json"), geography); err != nil {
+			return err
+		}
 		if err := plugin.WritePrivate(filepath.Join(dir, "events.json"), snapshot); err != nil {
 			return err
 		}
@@ -319,7 +336,7 @@ func (s *Service) Save(ctx context.Context, settings Settings) (Settings, error)
 		if err != nil || len(encoded) > 256<<10 {
 			return errors.New("WAF 配置总大小不能超过 256 KiB")
 		}
-		if err = plugin.WritePrivate(filepath.Join(dir, "settings.json"), settings); err != nil {
+		if err = writeSettings(dir, previous, settings); err != nil {
 			return err
 		}
 		s.mu.Lock()

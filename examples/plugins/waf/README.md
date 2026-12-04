@@ -66,8 +66,10 @@ python scripts/build_extension.py --kind plugin --source examples/plugins/waf --
 
 ## 1.2.0 发行与兼容性
 
-正式安装包为 `packages/waf/1.2.0/waf-1.2.0.zip`，收录于 `catalog.extensions-v6.json`（schema 2，首次发行序号 7）。需要包含 WAF 1.2.0 描述、自动定位服务和 v6 目录地址的配套 NewPress 源码构建。已发布的 `v1.0.0-beta.5` 只包含 WAF 1.1.0，不能安装此描述包来增加自动定位功能。
+正式安装包为 `packages/waf/1.2.0/waf-1.2.0.zip`，收录于 `catalog.extensions-v6.json`（schema 2，首次发行序号 7）。需要 NewPress 1.0.0-beta.6 或更新版本，包含 WAF 1.2.0 描述、自动定位服务和 v6 目录地址。已发布的 `v1.0.0-beta.5` 只包含 WAF 1.1.0，不能安装此描述包来增加自动定位功能。
 
 本次发布插件包、签名目录和源码，不提供新的主程序预编译版本。构建并切换配套主程序后，在「官方插件」刷新目录并安装。已装 WAF 1.0.0 / 1.1.0 的站点由新主程序继续识别原描述，配置和防护保持可用；宿主插件的功能随主程序更新，不能使用独立插件 OTA 更新。不要通过卸载重装升级，以免清除配置和事件。
 
 v5 及更早目录保留原字节，供旧主程序继续使用。新旧目录使用同一信任公钥，升级目录序号防止回退。
+
+NewPress beta.6 将自动定位配置保存到 `geo-settings.json`，缓存和接口配额保存到 `geography.json`，保留 beta.5 可读取的 `settings.json` 和 `events.json`。回退后防护规则和事件仍可读取；定位功能在 beta.6 中提供。

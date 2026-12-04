@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Download prebuilt bundles through measured mirrors; trust only official checksums.
 set -euo pipefail
-np_source=auto np_ref=v1.0.0-beta.5 np_dir=./newpress np_commit=''
+np_source=auto np_ref=v1.0.0-beta.6 np_dir=./newpress np_commit=''
 np_args=()
 np_usage() {
-  printf '%s\n' 'NewPress 预编译部署包安装器（1.0.0-beta.5）' \
+  printf '%s\n' 'NewPress 预编译部署包安装器（1.0.0-beta.6）' \
     '用法：bash install.sh [--source auto|github] [--ref 版本标签] [--dir 新目录] [--commit 完整SHA] [-- 部署参数]' \
     '自动选择 Linux amd64 / arm64，下载并校验预编译部署包，无需 Git、Go 或 Node.js。' \
     'auto 对 GitHub 和多个加速站并行测速，github 仅使用直连；校验值只从官方仓库获取。' \
@@ -29,7 +29,7 @@ done
 case "$(uname -m)" in x86_64|amd64) np_arch=amd64 ;; aarch64|arm64) np_arch=arm64 ;; *) printf '%s\n' '仅支持 Linux amd64 / arm64。' >&2; exit 1 ;; esac
 case "$np_source" in auto|github) ;; *) printf '%s\n' '--source 只接受 auto / github；Gitee 大文件需登录，请使用 auto 自动选择 GitHub 加速站。' >&2; exit 2 ;; esac
 for np_tool in curl tar sha256sum; do command -v "$np_tool" >/dev/null || { printf '缺少 %s，请先通过系统包管理器安装。\n' "$np_tool" >&2; exit 1; }; done
-[[ "$np_ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || { printf '%s\n' '--ref 需要已发布的版本标签，例如 v1.0.0-beta.5。' >&2; exit 2; }
+[[ "$np_ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || { printf '%s\n' '--ref 需要已发布的版本标签，例如 v1.0.0-beta.6。' >&2; exit 2; }
 [[ -z "$np_commit" || "$np_commit" =~ ^[a-f0-9]{40}$ ]] || { printf '%s\n' '--commit 需要完整的 40 位提交 SHA。' >&2; exit 2; }
 [[ -n "$np_dir" && ! -e "$np_dir" && ! -L "$np_dir" ]] || { printf '%s\n' '目标目录已存在或为空，不会覆盖。' >&2; exit 1; }
 mkdir -p -- "$(dirname -- "$np_dir")"

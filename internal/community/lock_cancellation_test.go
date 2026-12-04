@@ -318,7 +318,9 @@ func TestCommunityUploadCleanupCancellation(t *testing.T) {
 					staged, _, err = files.Upload(ctx, wrapper, "locks", Actor{ID: 1, Admin: true}, "lock-cleanup-object", 999, "draft.txt", strings.NewReader("draft"), now)
 					return communityLockResult{true, err}
 				}
-				got := communityRunHeld(t, phase, "(*Files).Upload", run, unlock)
+				// Upload also waits in earlier disk/audit operations. Only the
+				// remove frame proves that the wrapper holds the cleanup lock.
+				got := communityRunHeld(t, phase, "(*Files).remove", run, unlock)
 				if phase == "allowed" {
 					if !errors.Is(got.err, ErrConflict) || files.uncertain != "" {
 						t.Fatal("rejected upload cleanup", got.err, files.uncertain)

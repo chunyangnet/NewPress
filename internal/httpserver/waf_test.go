@@ -266,8 +266,11 @@ func seedWAFGeography(t *testing.T, s *Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.waf.Close()
 	state.Settings.GeoLookup = waf.GeoSettings{Enabled: true, Providers: []string{"freeipapi", "countryis", "ipwhois"}}
+	if _, err := s.waf.Save(t.Context(), state.Settings); err != nil {
+		t.Fatal(err)
+	}
+	s.waf.Close()
 	now := time.Now().UTC()
 	entries := map[string]waf.GeoResult{}
 	for i, ip := range []string{"9.9.9.9", "9.9.9.10", "9.9.9.11"} {
@@ -290,10 +293,10 @@ func seedWAFGeography(t *testing.T, s *Server) {
 	next++
 	state.Events = append(state.Events, waf.Event{ID: next, IP: "9.9.9.9", Time: now, Method: "GET", Path: "/.env", RequestID: "geo-fixture", Decision: waf.Decision{Action: "block", RuleID: "sensitive", RuleName: "敏感文件保护", Severity: "high", Reason: "测试事件"}})
 	if err = s.plugins.WithData(plugin.WAF, false, 0, func(dir string, _ uint64) error {
-		if err := plugin.WritePrivate(filepath.Join(dir, "settings.json"), state.Settings); err != nil {
+		if err := plugin.WritePrivate(filepath.Join(dir, "geography.json"), map[string]any{"key": "countryis,freeipapi,ipwhois", "entries": entries, "usage": map[string]any{}}); err != nil {
 			return err
 		}
-		return plugin.WritePrivate(filepath.Join(dir, "events.json"), map[string]any{"since": state.Since, "next_id": next, "events": state.Events, "buckets": state.Buckets, "geography": map[string]any{"key": "countryis,freeipapi,ipwhois", "entries": entries, "usage": map[string]any{}}})
+		return plugin.WritePrivate(filepath.Join(dir, "events.json"), map[string]any{"since": state.Since, "next_id": next, "events": state.Events, "buckets": state.Buckets})
 	}); err != nil {
 		t.Fatal(err)
 	}
